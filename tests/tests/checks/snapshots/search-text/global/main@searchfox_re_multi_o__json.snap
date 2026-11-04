@@ -50,6 +50,20 @@ input_file: inputs/search-text/global/searchfox_re_multi_o__json
       ]
     },
     {
+      "file": "buildSrc/src/main/kotlin/mozsearch.gradle.kts",
+      "path_kind": "normal",
+      "matches": [
+        {
+          "line_num": 1,
+          "bounds": {
+            "start": 43,
+            "end_exclusive": 52
+          },
+          "line_str": "// This is a simplified version of https://searchfox.org/firefox-main/rev/f8af3e04c05011435304e0a491f47b854e3e2750/mobile/android/gradle/plugins/conventions/src/main/java/org/mozilla/conventions/MozsearchPlugin.kt"
+        }
+      ]
+    },
+    {
       "file": "simple_rust/simple.rs",
       "path_kind": "normal",
       "matches": [
