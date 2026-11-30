@@ -83,7 +83,7 @@ input_file: inputs/web/query/execution/simple/overs.cpp/query__class_relations__
         },
         {
           "kind": "Uses",
-          "pretty": "_ZN12DoubleSubOneC1Ev",
+          "pretty": "DoubleSubOne::DoubleSubOne",
           "facets": [],
           "by_file": [
             {
@@ -150,7 +150,7 @@ input_file: inputs/web/query/execution/simple/overs.cpp/query__class_relations__
       },
       {
         "sym": "_ZN12DoubleSubOneC1Ev",
-        "pretty": "_ZN12DoubleSubOneC1Ev",
+        "pretty": "DoubleSubOne::DoubleSubOne",
         "relation": "self",
         "parents": [],
         "definitions": 0,

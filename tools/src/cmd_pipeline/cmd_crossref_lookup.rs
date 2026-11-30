@@ -4,7 +4,7 @@ use ustr::{Ustr, ustr};
 
 use super::interface::{
     PipelineCommand, PipelineValues, SymbolCrossrefInfo, SymbolCrossrefInfoList, SymbolMetaFlags,
-    SymbolQuality, SymbolRelation,
+    SymbolQuality, SymbolRelation, fallback_pretty,
 };
 
 use crate::abstract_server::{AbstractServer, ErrorDetails, ErrorLayer, Result, ServerError};
@@ -77,6 +77,7 @@ impl PipelineCommand for CrossrefLookupCommand {
                 continue;
             };
 
+            let fallback = fallback_pretty(server, &symbol, &info).await?;
             let crossref_info = SymbolCrossrefInfo {
                 // Now that we've validted that the symbol exists via crossref
                 // lookup, we know it's safe to mint a Ustr for it if it doesn't
@@ -88,6 +89,7 @@ impl PipelineCommand for CrossrefLookupCommand {
                 quality,
                 overloads_hit: vec![],
                 flags: SymbolMetaFlags::default(),
+                fallback_pretty: fallback,
             };
             if let (true, Some(pretty)) = (self.args.exact_match, from_ident)
                 && pretty.to_lowercase() != crossref_info.get_pretty().to_lowercase()
@@ -102,6 +104,7 @@ impl PipelineCommand for CrossrefLookupCommand {
                         unknown_symbols.push(symbol);
                         continue;
                     };
+                    let fallback = fallback_pretty(server, &method_sym, &method_info).await?;
                     symbol_crossref_infos.push(SymbolCrossrefInfo {
                         symbol: method_sym,
                         crossref_info: method_info,
@@ -109,6 +112,7 @@ impl PipelineCommand for CrossrefLookupCommand {
                         quality: crossref_info.quality.clone(),
                         overloads_hit: vec![],
                         flags: SymbolMetaFlags::default(),
+                        fallback_pretty: fallback,
                     });
                 }
                 continue;

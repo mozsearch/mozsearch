@@ -562,13 +562,24 @@ pub struct SymbolCrossrefInfo {
     pub overloads_hit: Vec<OverloadInfo>,
     #[serde(rename = "type", skip_serializing_if = "SymbolMetaFlags::is_empty")]
     pub flags: SymbolMetaFlags,
+    /// Its pretty name if it has no structured record (`meta`) and its
+    /// symbol is mangled, from its jumpref (see `fallback_pretty`): ex: an
+    /// implicit constructor's, which its uses' records name but no record
+    /// defines.  (Not in the pipeline's JSON, which has the jumpref.)
+    #[serde(skip)]
+    pub fallback_pretty: Option<Ustr>,
 }
 
 impl SymbolCrossrefInfo {
     /// Return the pretty identifier for this symbol from its "meta" "pretty"
-    /// field, falling back to the symbol name if we don't have a pretty name.
+    /// field, else its `fallback_pretty`, falling back to the symbol name if
+    /// we don't have a pretty name (ex: `Uses (_ZN23nsICloneableInputStreamC1Ev)`
+    /// as a query's results' heading, for nsICloneableInputStream's implicit
+    /// constructor, before `fallback_pretty`).
     pub fn get_pretty(&self) -> Ustr {
         if let Some(s) = self.crossref_info.meta.as_ref().map(|meta| meta.pretty) {
+            s
+        } else if let Some(s) = self.fallback_pretty {
             s
         } else {
             self.symbol
@@ -585,6 +596,27 @@ impl SymbolCrossrefInfo {
             None
         }
     }
+}
+
+/// A symbol's pretty name for its `SymbolCrossrefInfo::fallback_pretty`, if
+/// its crossref data (`info`) has no structured record and it's a mangled C++
+/// symbol (`_Z...`), which isn't a name, rather than other languages', whose
+/// symbols are their names or nearly (ex: JS's `#name`): its jumpref's,
+/// which crossref names by its records (see `JumprefData::pretty`), unless
+/// that's empty or the symbol itself.
+pub async fn fallback_pretty(
+    server: &(dyn AbstractServer + Send + Sync),
+    symbol: &str,
+    info: &CrossrefData,
+) -> Result<Option<Ustr>> {
+    if info.meta.is_some() || !symbol.starts_with("_Z") {
+        return Ok(None);
+    }
+    Ok(server
+        .jumpref_lookup(symbol)
+        .await?
+        .map(|jumpref| jumpref.pretty)
+        .filter(|pretty| !pretty.is_empty() && pretty.as_str() != symbol))
 }
 
 /// A list of `SymbolCrossrefInfo`s plus a list of any unknown symbols provided

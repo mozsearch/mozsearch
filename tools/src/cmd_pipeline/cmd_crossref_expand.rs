@@ -6,7 +6,7 @@ use ustr::Ustr;
 
 use super::interface::{
     OverloadInfo, OverloadKind, PipelineCommand, PipelineValues, SymbolCrossrefInfo,
-    SymbolCrossrefInfoList, SymbolMetaFlags, SymbolRelation,
+    SymbolCrossrefInfoList, SymbolMetaFlags, SymbolRelation, fallback_pretty,
 };
 use super::transforms::path_case;
 
@@ -188,6 +188,7 @@ impl PipelineCommand for CrossrefExpandCommand {
                         unknown_symbols.push(symbol);
                         continue;
                     };
+                    let fallback = fallback_pretty(server, &symbol, &fresh_info).await?;
                     SymbolCrossrefInfo {
                         symbol,
                         crossref_info: fresh_info,
@@ -195,6 +196,7 @@ impl PipelineCommand for CrossrefExpandCommand {
                         quality,
                         overloads_hit: vec![],
                         flags: SymbolMetaFlags::default(),
+                        fallback_pretty: fallback,
                     }
                 }
             };
