@@ -64,6 +64,7 @@ impl MaybeFacetRoot {
             ResultFacetKind::PathByKind => ("Path kind".to_string(), 0, None),
             ResultFacetKind::PathBySubsystem => ("Subsystem".to_string(), 0, None),
             ResultFacetKind::PathByType => ("Type".to_string(), 0, None),
+            ResultFacetKind::PathByPlatform => ("Platforms".to_string(), 0, None),
         };
         let (compiled, breadth) = self.root.compile("".to_string(), clump_thresh, other);
         if breadth > 1 {
@@ -509,13 +510,20 @@ pub struct FacetValueView {
 
 /// A file to facet (see `file_facets`): its path, its path kind and whether
 /// that's the indexed revision's (rather than guessed from its path), and its
-/// subsystem (ex: "Firefox/Sidebar").
+/// subsystem (ex: "Firefox/Sidebar"), and the platform families whose builds
+/// analyzed or packaged it, if only some did (see `AbstractServer::path_platforms`).
 pub struct FacetFile {
     pub path: String,
     pub kind: Ustr,
     pub known: bool,
     pub subsystem: Option<Ustr>,
+    pub platforms: Vec<Ustr>,
 }
+
+/// The "Platforms" facet's value of a file which isn't platform-specific (see
+/// `FacetFile::platforms`); others' are their families, joined by "+" (ex:
+/// "android+ios").
+pub const ANY_PLATFORM: &str = "any";
 
 /// facets.js's data for a file (see facet_bar.liquid), as JSON: the values of
 /// each facet it's in (with their ancestors), and its group (a sort key and a
@@ -1081,6 +1089,7 @@ pub fn file_facets(
     let mut subsystem_facet = MaybeFacetRoot::new(ResultFacetKind::PathBySubsystem);
     let mut dir_facet = MaybeFacetRoot::new(ResultFacetKind::PathByPath);
     let mut type_facet = MaybeFacetRoot::new(ResultFacetKind::PathByType);
+    let mut platform_facet = MaybeFacetRoot::new(ResultFacetKind::PathByPlatform);
     // (A subsystem which others are in, ex: "Core/Networking" and
     // "Core/Networking/HTTP", is its group's own files, like a directory's
     // files beside its subdirectories.)
@@ -1115,6 +1124,16 @@ pub fn file_facets(
             vec![ustr(&format!("{}:", type_name)), ustr(&extension)],
             path,
         );
+        let platforms = match file.platforms.is_empty() {
+            true => ANY_PLATFORM.to_string(),
+            false => file
+                .platforms
+                .iter()
+                .map(|p| p.as_str())
+                .collect::<Vec<_>>()
+                .join("+"),
+        };
+        platform_facet.place_item(vec![ustr(&platforms)], path);
     }
 
     // The facets' values, and the values each file is in (with their
@@ -1148,6 +1167,21 @@ pub fn file_facets(
     // (A type alone at the top, or with its extensions; an extension in its
     // type, or alone at the top if its type is the only one, ex: "C/C++
     // (.h)" beside "C/C++ (.cpp)".)
+    // (Ex: "Android and iOS only", or "Not platform-specific".)
+    let platform_name = |value: &str, _parent: &str| {
+        if value == ANY_PLATFORM {
+            return "Not platform-specific".to_string();
+        }
+        let names: Vec<String> = value
+            .split('+')
+            .map(crate::file_format::repo_data_ingestion::platform_family_name)
+            .collect();
+        match names.as_slice() {
+            [one] => format!("{} only", one),
+            [first @ .., last] => format!("{} and {} only", first.join(", "), last),
+            [] => value.to_string(),
+        }
+    };
     let type_name = |value: &str, parent: &str| match value.split_once(':') {
         Some((type_name, "")) => type_name.to_string(),
         Some((type_name, extension)) if parent.is_empty() => {
@@ -1165,7 +1199,7 @@ pub fn file_facets(
         Option<ResultFacetRoot>,
         &'n dyn Fn(&str, &str) -> String,
     );
-    let facet_specs: [FacetSpec; 4] = [
+    let facet_specs: [FacetSpec; 5] = [
         ("kind", None, kind_facet.compile(), &|value, _| {
             kind_name(value)
         }),
@@ -1177,6 +1211,7 @@ pub fn file_facets(
         ),
         ("dir", Some("Directory"), dir_facet.compile(), &dir_name),
         ("type", None, type_facet.compile(), &type_name),
+        ("platform", None, platform_facet.compile(), &platform_name),
     ];
     for (key, label, root, name) in facet_specs {
         let Some(root) = root else {
@@ -1211,6 +1246,19 @@ pub fn file_facets(
                 None if group.label == UNKNOWN_SUBSYSTEM => {
                     "Files without subsystems, or not in the indexed revision".to_string()
                 }
+                None if key == "platform" && group.label == ANY_PLATFORM => {
+                    "Files every platform's builds analyze or package, or none of them (ex: tests)"
+                        .to_string()
+                }
+                None if key == "platform" => format!(
+                    "Files only {} builds analyze or package",
+                    group
+                        .label
+                        .split('+')
+                        .map(crate::file_format::repo_data_ingestion::platform_family_name)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
                 None if key == "type" => match group.label.split_once(':') {
                     Some((type_name, "")) => format!("{} files", type_name),
                     Some((type_name, extension)) => format!("{} files: {}", type_name, extension),
@@ -1728,6 +1776,7 @@ mod tests {
             kind: ustr("normal"),
             known: true,
             subsystem: subsystem.map(ustr),
+            platforms: vec![],
         };
         let files = [
             file("dom/workers/a.cpp", Some("Core/DOM/Workers")),
@@ -1780,6 +1829,61 @@ mod tests {
         );
     }
 
+    /// The "Platforms" facet: files only some platforms' builds analyze or
+    /// package, by their families, and the others, which aren't
+    /// platform-specific; and each file's value.
+    #[test]
+    fn test_platform_facet() {
+        let file = |path: &str, platforms: &[&str]| FacetFile {
+            path: path.to_string(),
+            kind: ustr("normal"),
+            known: true,
+            subsystem: None,
+            platforms: platforms.iter().map(|p| ustr(p)).collect(),
+        };
+        let files = [
+            file("netwerk/base/nsIOService.cpp", &[]),
+            file("dom/base/Document.cpp", &[]),
+            file(
+                "netwerk/system/android/nsAndroidNetworkLinkService.cpp",
+                &["android"],
+            ),
+            file("widget/android/nsAppShell.cpp", &["android"]),
+            file("mobile/shared/Shared.cpp", &["android", "ios"]),
+            file("widget/nsBaseWidget.cpp", &["linux", "mac", "windows"]),
+        ];
+        let (facets, data) = file_facets(&files, &PathKinds(vec![]), &[]);
+        let facet = facets.into_iter().find(|f| f.key == "platform").unwrap();
+        assert_eq!(facet.label, "Platforms");
+        let values: Vec<(String, String, u32)> = facet
+            .values
+            .iter()
+            .map(|v| (v.value.clone(), v.name.clone(), v.count))
+            .collect();
+        assert_eq!(
+            values,
+            vec![
+                ("android".to_string(), "Android only".to_string(), 2),
+                ("any".to_string(), "Not platform-specific".to_string(), 2),
+                (
+                    "android+ios".to_string(),
+                    "Android and iOS only".to_string(),
+                    1
+                ),
+                (
+                    "linux+mac+windows".to_string(),
+                    "Linux, Mac and Windows only".to_string(),
+                    1
+                ),
+            ]
+        );
+        assert!(
+            data["widget/android/nsAppShell.cpp"]
+                .facets
+                .contains(r#""platform":["android"]"#)
+        );
+    }
+
     #[test]
     fn test_type_facet() {
         let file = |path: &str| FacetFile {
@@ -1787,6 +1891,7 @@ mod tests {
             kind: ustr("normal"),
             known: true,
             subsystem: None,
+            platforms: vec![],
         };
         let type_values = |paths: &[&str]| -> Option<Vec<String>> {
             let files: Vec<FacetFile> = paths.iter().map(|path| file(path)).collect();

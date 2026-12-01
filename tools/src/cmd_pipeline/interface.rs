@@ -1102,6 +1102,10 @@ pub enum ResultFacetKind {
     /// We're faceting paths by their file type (ex: "C/C++"), whose groups
     /// are "Type:" and "Type:.extension"; see `facets::file_type`.
     PathByType,
+    /// We're faceting paths by the platform families whose builds analyzed or
+    /// packaged them, if only some did (ex: "android+ios"), else "any"; see
+    /// `ConcisePerFileInfo::platforms`.
+    PathByPlatform,
 }
 
 /// A context-sensitive facet for results.  Facets are only created when

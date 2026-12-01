@@ -444,6 +444,56 @@ pub struct ConcisePerFileInfo<T: Ord> {
     pub description: Option<String>,
     pub info: Value,
     pub coverage: Option<code_coverage_report::NodeMetadata>,
+    /// The platform families (see `platform_family`) whose builds analyzed
+    /// or packaged the file, if only some of the tree's did (see
+    /// `RepoIngestion::ingest_platforms`), ex: `["android"]` for
+    /// netwerk/system/android's files; none for a file every platform's
+    /// builds do, or none of them (ex: tests, or JS no build packages), which
+    /// isn't platform-specific.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub platforms: Vec<T>,
+}
+
+/// The family of a platform the tree's builds are for (see
+/// `ConcisePerFileInfo::platforms`): "android", "ios", "linux", "mac" or
+/// "windows" (ex: of "android-aarch64", "macosx64-aarch64-opt" or "win64"),
+/// else its name's first part.
+pub fn platform_family(platform: &str) -> String {
+    let first = platform.split('-').next().unwrap_or(platform);
+    match first {
+        "android" => "android",
+        "ios" => "ios",
+        "linux" | "linux64" | "linux32" => "linux",
+        "macosx" | "macosx64" | "mac" => "mac",
+        "win" | "win64" | "win32" => "windows",
+        _ => first,
+    }
+    .to_string()
+}
+
+/// The order of platform families, for listing them (others after these,
+/// alphabetically).
+pub fn platform_family_order(family: &str) -> (usize, &str) {
+    let order = ["android", "ios", "linux", "mac", "windows"];
+    (
+        order
+            .iter()
+            .position(|f| *f == family)
+            .unwrap_or(order.len()),
+        family,
+    )
+}
+
+/// A platform family's name for people (ex: "iOS"), see `platform_family`.
+pub fn platform_family_name(family: &str) -> String {
+    match family {
+        "android" => "Android".to_string(),
+        "ios" => "iOS".to_string(),
+        "linux" => "Linux".to_string(),
+        "mac" => "Mac".to_string(),
+        "windows" => "Windows".to_string(),
+        _ => family.to_string(),
+    }
 }
 
 impl ConcisePerFileInfo<Ustr> {
@@ -458,6 +508,7 @@ impl ConcisePerFileInfo<Ustr> {
             description: None,
             info: json!({}),
             coverage: None,
+            platforms: vec![],
         }
     }
 }
@@ -761,6 +812,109 @@ impl RepoIngestion {
                 }
             }
         }
+    }
+
+    /// Note the platform families (see `platform_family`) whose builds
+    /// analyzed or packaged each file, from the index's lists of the tree's
+    /// platforms' builds' files, which the tree's configuration writes from
+    /// their artifacts: each platform's analyzed files
+    /// (`analysis-files-PLATFORM.list`, ex: its C++, Rust, Java and Kotlin
+    /// files, with `./` prefixes) and its build's chrome map
+    /// (`PLATFORM.chrome-map.json`, whose third object maps the build's
+    /// packaged files to their sources, ex: JS modules, CSS, headers, as its
+    /// moz.build files' conditions chose them), for the files only some of
+    /// the families have (see `ConcisePerFileInfo::platforms`).  The tree's
+    /// platforms are those with analyzed files' lists (not other chrome maps,
+    /// ex: the tests tree's fixtures).  Returns the families, and how many
+    /// files only some of them have.
+    pub fn ingest_platforms(&mut self, index_path: &str) -> (Vec<String>, usize) {
+        // (Each platform's files: its name, its file, and whether it's its
+        // chrome map.)
+        let mut found: Vec<(String, std::path::PathBuf, bool)> = vec![];
+        if let Ok(entries) = fs::read_dir(index_path) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if let Some(platform) = name
+                    .strip_prefix("analysis-files-")
+                    .and_then(|rest| rest.strip_suffix(".list"))
+                {
+                    found.push((platform.to_string(), entry.path(), false));
+                } else if let Some(platform) = name.strip_suffix(".chrome-map.json") {
+                    found.push((platform.to_string(), entry.path(), true));
+                }
+            }
+        }
+        // (Only the platforms with analyzed files' lists.)
+        let listed: std::collections::HashSet<String> = found
+            .iter()
+            .filter(|(_, _, is_chrome_map)| !is_chrome_map)
+            .map(|(platform, _, _)| platform.clone())
+            .collect();
+        let sources: Vec<(String, std::path::PathBuf, bool)> = found
+            .into_iter()
+            .filter(|(platform, _, _)| listed.contains(platform))
+            .map(|(platform, file, is_chrome_map)| {
+                (platform_family(&platform), file, is_chrome_map)
+            })
+            .collect();
+        let mut families: Vec<String> = sources
+            .iter()
+            .map(|(family, _, _)| family.clone())
+            .collect();
+        families.sort_by(|a, b| platform_family_order(a).cmp(&platform_family_order(b)));
+        families.dedup();
+        if families.len() < 2 || families.len() > 32 {
+            return (families, 0);
+        }
+        // (Each file's families, as bits of their indices in `families`.)
+        let mut built: std::collections::HashMap<Ustr, u32> = std::collections::HashMap::new();
+        let concise = &self.state.concise_per_file;
+        let mut note = |path: &str, bit: u32| {
+            let path = path.strip_prefix("./").unwrap_or(path);
+            if let Some(path) = ustr::existing_ustr(path)
+                && concise.get(&path).is_some_and(|info| !info.is_dir)
+            {
+                *built.entry(path).or_default() |= bit;
+            }
+        };
+        for (family, file, is_chrome_map) in &sources {
+            let bit = 1 << families.iter().position(|f| f == family).unwrap();
+            let Ok(text) = fs::read_to_string(file) else {
+                continue;
+            };
+            if *is_chrome_map {
+                let Ok(map) = from_str::<Value>(&text) else {
+                    continue;
+                };
+                let packaged = map.get(2).and_then(Value::as_object);
+                for source in packaged.into_iter().flat_map(|packaged| packaged.values()) {
+                    if let Some(path) = source.get(0).and_then(Value::as_str) {
+                        note(path, bit);
+                    }
+                }
+            } else {
+                for line in text.lines() {
+                    note(line, bit);
+                }
+            }
+        }
+        let every = (1u32 << families.len()) - 1;
+        let mut specific = 0;
+        for (path, bits) in built {
+            if bits == every {
+                continue;
+            }
+            if let Some(info) = self.state.concise_per_file.get_mut(&path) {
+                info.platforms = families
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| bits & (1 << i) != 0)
+                    .map(|(_, family)| ustr(family))
+                    .collect();
+                specific += 1;
+            }
+        }
+        (families, specific)
     }
 
     pub fn ingest_dir_list(&mut self, dirs: &Vec<Ustr>, tree_config: &TreeConfig) {
@@ -1250,6 +1404,92 @@ impl IngestionState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Files' platform families, from the index's lists of each platform's
+    /// analyzed files and its build's chrome map's packaged files: those only
+    /// some families have, but not those every family has, or none.
+    #[test]
+    fn test_ingest_platforms() {
+        let dir = std::env::temp_dir().join(format!("mozsearch-platforms-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let shared = "./netwerk/base/nsIOService.cpp\n";
+        for (platform, extra) in [
+            (
+                "android-aarch64",
+                "./netwerk/system/android/nsAndroidNetworkLinkService.cpp\n",
+            ),
+            ("linux64", "./widget/gtk/nsWindow.cpp\n"),
+            ("linux64-opt", "./widget/gtk/nsWindow.cpp\n"),
+            ("win64", "./widget/windows/nsWindow.cpp\n"),
+        ] {
+            fs::write(
+                dir.join(format!("analysis-files-{}.list", platform)),
+                format!("{}{}", shared, extra),
+            )
+            .unwrap();
+        }
+        // (A chrome map's third object maps packaged files to their sources.)
+        fs::write(
+            dir.join("android-aarch64.chrome-map.json"),
+            r#"[{}, {}, {"dist/bin/modules/Store.sys.mjs": ["toolkit/components/passwordmgr/storage-geckoview.sys.mjs", null], "dist/bin/modules/Shared.sys.mjs": ["toolkit/modules/Shared.sys.mjs", null]}, {}]"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("linux64.chrome-map.json"),
+            r#"[{}, {}, {"dist/bin/modules/Shared.sys.mjs": ["toolkit/modules/Shared.sys.mjs", null]}, {}]"#,
+        )
+        .unwrap();
+        // (A chrome map of no platform with a list, ex: a test's fixture,
+        // doesn't count.)
+        fs::write(
+            dir.join("test.chrome-map.json"),
+            r#"[{}, {}, {"dist/bin/x.js": ["toolkit/modules/Shared.sys.mjs", null]}, {}]"#,
+        )
+        .unwrap();
+        let mut ingestion = RepoIngestion::new("").unwrap();
+        let paths = [
+            "netwerk/base/nsIOService.cpp",
+            "netwerk/system/android/nsAndroidNetworkLinkService.cpp",
+            "widget/gtk/nsWindow.cpp",
+            "widget/windows/nsWindow.cpp",
+            "toolkit/components/passwordmgr/storage-geckoview.sys.mjs",
+            "toolkit/modules/Shared.sys.mjs",
+            "dom/tests/test_thing.html",
+        ];
+        for path in paths {
+            ingestion
+                .state
+                .with_file_info(&ustr(path), false, |_, _| {});
+        }
+        let (families, specific) = ingestion.ingest_platforms(dir.to_str().unwrap());
+        assert_eq!(families, vec!["android", "linux", "windows"]);
+        assert_eq!(specific, 5);
+        let platforms = |path: &str| -> Vec<String> {
+            ingestion.state.concise_per_file[&ustr(path)]
+                .platforms
+                .iter()
+                .map(|p| p.to_string())
+                .collect()
+        };
+        assert!(platforms("netwerk/base/nsIOService.cpp").is_empty());
+        assert_eq!(
+            platforms("netwerk/system/android/nsAndroidNetworkLinkService.cpp"),
+            vec!["android"]
+        );
+        assert_eq!(platforms("widget/gtk/nsWindow.cpp"), vec!["linux"]);
+        assert_eq!(platforms("widget/windows/nsWindow.cpp"), vec!["windows"]);
+        assert_eq!(
+            platforms("toolkit/components/passwordmgr/storage-geckoview.sys.mjs"),
+            vec!["android"]
+        );
+        assert_eq!(
+            platforms("toolkit/modules/Shared.sys.mjs"),
+            vec!["android", "linux"]
+        );
+        assert!(platforms("dom/tests/test_thing.html").is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn test_is_minified() {

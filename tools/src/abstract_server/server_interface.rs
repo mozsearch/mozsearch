@@ -427,6 +427,15 @@ pub trait AbstractServer {
         None
     }
 
+    /// The platform families whose builds analyzed or packaged the file at
+    /// `path` in the indexed revision, if only some did (see
+    /// `ConcisePerFileInfo::platforms`), for results' "Platforms" facet and
+    /// the query language's `platform:` and `platform-only:`.  None for files
+    /// which aren't platform-specific (or servers that don't say).
+    fn path_platforms(&self, _path: &str) -> Vec<Ustr> {
+        vec![]
+    }
+
     /// Whether the file at `path` in the indexed revision is minified (see
     /// `repo_data_ingestion::is_minified`), so that results don't show its
     /// lines (see `cmd_augment_results`).  (Remote servers don't say, rather

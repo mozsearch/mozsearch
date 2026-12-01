@@ -193,6 +193,11 @@ impl AbstractServer for TryOverlay {
         }))
     }
 
+    // (The indexed revision's; the push's added files' are none.)
+    fn path_platforms(&self, path: &str) -> Vec<Ustr> {
+        self.base.path_platforms(path)
+    }
+
     fn file_facet_info(&self, path: &str) -> Option<(Ustr, Option<Ustr>)> {
         self.base.file_facet_info(path)
     }
@@ -555,6 +560,7 @@ impl AbstractServer for TryOverlay {
                         description: None,
                         info: Value::Null,
                         coverage: None,
+                        platforms: vec![],
                     },
                 });
             }

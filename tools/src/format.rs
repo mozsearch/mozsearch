@@ -7377,6 +7377,7 @@ pub fn rev_dir_data(
                 description: None,
                 info: serde_json::Value::Null,
                 coverage: coverage_info,
+                platforms: vec![],
             };
 
             Ok(FileMatch {
@@ -9833,6 +9834,7 @@ fn explore_facets_with(
                 kind,
                 known,
                 subsystem: map.and_then(|map| map.subsystem(&file.path)),
+                platforms: vec![],
             }
         })
         .collect();

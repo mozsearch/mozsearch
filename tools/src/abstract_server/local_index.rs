@@ -808,6 +808,13 @@ impl AbstractServer for LocalIndex {
             .map(|info| (info.path_kind, info.subsystem))
     }
 
+    fn path_platforms(&self, path: &str) -> Vec<Ustr> {
+        self.file_lookup_map()
+            .lookup_file_from_str(path)
+            .map(|info| info.platforms.clone())
+            .unwrap_or_default()
+    }
+
     fn is_minified(&self, path: &str) -> bool {
         self.file_lookup_map()
             .lookup_file_from_str(path)

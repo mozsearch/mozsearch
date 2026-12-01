@@ -719,6 +719,13 @@ fn ingest_files(
             cfg.maybe_read_file_from_given_root(tree_name, root, file)
         })
         .unwrap();
+    // (The platforms whose builds analyzed or packaged each file, if only
+    // some did; see `ConcisePerFileInfo::platforms`.)
+    let (families, specific) = ingestion.ingest_platforms(&tree_config.paths.index_path);
+    println!(
+        "Platforms: {} files only some of {:?} build",
+        specific, families
+    );
 
     // After this point we will only have the concise information populated.
     // We're doing this to minimize our peak memory usage here, but if we find

@@ -84,6 +84,7 @@ fn results_file_facets(
                 kind: pk_group.path_kind,
                 known: info.is_some(),
                 subsystem: info.and_then(|(_, subsystem)| subsystem),
+                platforms: server.path_platforms(path),
             });
         }
     }
@@ -308,6 +309,7 @@ fn history_grep_facets(server: &(dyn AbstractServer + Send + Sync), grep: &Histo
         .map(|row| {
             let (kind, known, subsystem) = server.path_facet_info(&row.path);
             FacetFile {
+                platforms: server.path_platforms(&row.path),
                 path: row.path.clone(),
                 kind,
                 known,
