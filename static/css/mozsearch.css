@@ -8104,6 +8104,24 @@ textarea.monospace {
   color: var(--page-subtle-foreground);
 }
 
+/* A patch's commit message after its summary, which its heading has. */
+.tr-patch-message {
+  margin: 0.5em 0.5em 0;
+  padding: 0.3em 0.75em;
+  border-inline-start: 3px solid var(--page-border-color);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 20em;
+  overflow-y: auto;
+}
+
+/* A patch's files renamed or copied without changes, which none of its
+   sections have. */
+.tr-unchanged-files ul {
+  margin: 0.25em 0 0.5em;
+  padding-inline-start: 2em;
+}
+
 .tr-section-head {
   position: sticky;
   top: calc(var(--header-height) + var(--breadcrumbs-height) + var(--tr-patch-head-height));

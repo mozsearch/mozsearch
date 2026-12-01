@@ -941,6 +941,9 @@ pub struct ReviewPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     pub summary: String,
+    /// Its commit message's lines after its summary's (see `message_body`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message: String,
     pub author: String,
     pub date: String,
     pub backout: bool,
@@ -1440,6 +1443,19 @@ fn review_file(
 }
 
 /// The bugs and Phabricator revision a commit's message names.
+/// A commit message's lines after its summary's (its first line), for its
+/// patch's review, without its trailing "Differential Revision:" line, whose
+/// revision the patch's heading links (see `message_refs`).
+fn message_body(message: &str) -> String {
+    let body = message.split_once('\n').map_or("", |(_, body)| body);
+    body.lines()
+        .filter(|line| !line.starts_with("Differential Revision: "))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
 fn message_refs(summary: &str, message: &str) -> (Vec<u64>, Option<u64>) {
     lazy_static! {
         static ref BUG: regex::Regex = regex::Regex::new(r"(?i)\bbug\s*(\d{3,9})\b").unwrap();
@@ -1599,6 +1615,7 @@ pub async fn review_view(
             rev: commit.rev.clone(),
             shown,
             summary,
+            message: message_body(&diff.message),
             author: diff.author,
             date: diff.date,
             backout: commit.backout,
@@ -4345,6 +4362,36 @@ fn hunk_html(
 
 /// A file's hunks of a section, under their definitions, in the file's
 /// order.
+/// A file's status in its heading: new, removed, renamed (or swapped, with a
+/// file renamed from it in the patch), copied, or binary.
+fn file_status_html(patch: &ReviewPatch, file: &ReviewFile) -> String {
+    let old_path = file.old_path.as_deref().unwrap_or("");
+    let swapped = file.status == "renamed"
+        && patch.files.iter().any(|other| {
+            other.path == old_path
+                && other.status == "renamed"
+                && other.old_path.as_deref() == Some(file.path.as_str())
+        });
+    match file.status.as_str() {
+        "added" => r#" <span class="tr-file-status tr-file-added">new file</span>"#.to_string(),
+        "removed" => r#" <span class="tr-file-status tr-file-removed">removed</span>"#.to_string(),
+        "renamed" if swapped => format!(
+            r#" <span class="tr-file-status">swapped with {}</span>"#,
+            escape(old_path)
+        ),
+        "renamed" => format!(
+            r#" <span class="tr-file-status">renamed from {}</span>"#,
+            escape(old_path)
+        ),
+        "copied" => format!(
+            r#" <span class="tr-file-status">copied from {}</span>"#,
+            escape(old_path)
+        ),
+        "binary" => r#" <span class="tr-file-status">binary</span>"#.to_string(),
+        _ => String::new(),
+    }
+}
+
 fn file_html(
     tree: &str,
     view: &ReviewView,
@@ -4487,20 +4534,7 @@ fn file_html(
             )
         })
         .collect();
-    let status = match file.status.as_str() {
-        "added" => r#" <span class="tr-file-status tr-file-added">new file</span>"#.to_string(),
-        "removed" => r#" <span class="tr-file-status tr-file-removed">removed</span>"#.to_string(),
-        "renamed" => format!(
-            r#" <span class="tr-file-status">renamed from {}</span>"#,
-            escape(file.old_path.as_deref().unwrap_or(""))
-        ),
-        "copied" => format!(
-            r#" <span class="tr-file-status">copied from {}</span>"#,
-            escape(file.old_path.as_deref().unwrap_or(""))
-        ),
-        "binary" => r#" <span class="tr-file-status">binary</span>"#.to_string(),
-        _ => String::new(),
-    };
+    let status = file_status_html(patch, file);
     format!(
         r#"<section class="tr-file" data-part="{id}" id="{element}" data-path="{path}" data-facets="{facets}"><h5 class="tr-file-head">{anchor}<a href="/{tree}/rev/{rev}/{link}?stack={stack}">{path}</a>{status} {strip}</h5>{children}{truncated}</section>"#,
         id = escape(&file.id),
@@ -4591,8 +4625,37 @@ fn patch_html(tree: &str, view: &ReviewView, i: usize) -> String {
                 .any(|f| f.hunks.iter().any(|h| h.section == *section))
         })
         .collect();
-    if present.is_empty() {
+    if !patch.message.is_empty() {
+        html.push_str(&format!(
+            r#"<div class="tr-patch-message">{}</div>"#,
+            escape(&patch.message)
+        ));
+    }
+    // (Its files renamed or copied without changes, which have no hunks for
+    // its sections, ex: a header whose content a patch swaps with another's.)
+    let unchanged: Vec<&ReviewFile> = patch
+        .files
+        .iter()
+        .filter(|f| f.hunks.is_empty() && matches!(f.status.as_str(), "renamed" | "copied"))
+        .collect();
+    if present.is_empty() && unchanged.is_empty() {
         html.push_str(r#"<p class="tr-note">It changes no text.</p>"#);
+    }
+    if !unchanged.is_empty() {
+        let stack = review_stack_path(&view.push);
+        html.push_str(r#"<div class="tr-unchanged-files"><h4 class="tr-section-head"><span class="tr-section-label">Renamed or copied without changes</span></h4><ul>"#);
+        for file in unchanged {
+            html.push_str(&format!(
+                r#"<li><a href="/{tree}/rev/{rev}/{link}?stack={stack}">{path}</a>{status}</li>"#,
+                tree = escape(tree),
+                rev = escape(view.semantic_head.as_deref().unwrap_or(&patch.rev)),
+                link = crate::url_encode_path::url_encode_path(&file.path),
+                stack = escape(&stack),
+                path = escape(&file.path),
+                status = file_status_html(patch, file),
+            ));
+        }
+        html.push_str("</ul></div>");
     }
     for section in &present {
         html.push_str(&format!(
@@ -5471,6 +5534,7 @@ Binary files img.png and img.png differ
             shown: None,
             parent: None,
             summary: String::new(),
+            message: String::new(),
             author: String::new(),
             date: String::new(),
             backout: false,
@@ -5508,6 +5572,79 @@ Binary files img.png and img.png differ
                 .collect(),
             files_left_out: 0,
         }
+    }
+
+    /// A patch's commit message after its summary (without its Phabricator
+    /// trailer), and its files renamed or copied without changes, which its
+    /// sections don't have: swapped files say so.
+    #[test]
+    fn test_patch_message_and_unchanged_files() {
+        assert_eq!(
+            message_body(
+                "Swap the GPU actor file names\n\nNo changes to file contents are made\n\nDifferential Revision: https://phabricator.services.mozilla.com/D1\n"
+            ),
+            "No changes to file contents are made"
+        );
+        assert_eq!(message_body("Just a summary"), "");
+        let mut swap = patch("ssss", &["gfx/Child.cpp"], 3, 2);
+        swap.message = "No changes to file contents are made <b>".to_string();
+        swap.files[0].status = "renamed".to_string();
+        swap.files[0].old_path = Some("gfx/Parent.cpp".to_string());
+        for (path, old, status) in [
+            ("gfx/Child.h", "gfx/Parent.h", "renamed"),
+            ("gfx/Parent.h", "gfx/Child.h", "renamed"),
+            ("dom/Inner.h", "dom/Window.h", "copied"),
+        ] {
+            swap.files.push(ReviewFile {
+                id: format!("f:ssss:{}", path),
+                path: path.to_string(),
+                old_path: Some(old.to_string()),
+                status: status.to_string(),
+                hunks: vec![],
+                ..swap.files[0].clone()
+            });
+        }
+        let view = ReviewView {
+            push: "ssss".to_string(),
+            key: String::new(),
+            indices: vec![],
+            patches: vec![swap],
+            groups: vec![],
+            task_selections: 0,
+            truncated: false,
+            semantic_head: None,
+            semantic_failure: None,
+            semantic_trunk: None,
+            landed: vec![],
+            slicing: None,
+            sym_infos: None,
+            blame_infos: vec![],
+            later: vec![],
+            moved: vec![],
+            moved_to: vec![],
+            block_sym_info: None,
+            landed_of: None,
+            semantic_pending: None,
+        };
+        let html = patch_html("tests", &view, 0);
+        assert!(html.contains(
+            r#"<div class="tr-patch-message">No changes to file contents are made &lt;b&gt;</div>"#
+        ));
+        assert!(html.contains("Renamed or copied without changes"));
+        assert!(html.contains(
+            r#"gfx/Child.h</a> <span class="tr-file-status">swapped with gfx/Parent.h</span>"#
+        ));
+        assert!(html.contains(
+            r#"gfx/Parent.h</a> <span class="tr-file-status">swapped with gfx/Child.h</span>"#
+        ));
+        assert!(html.contains(
+            r#"dom/Inner.h</a> <span class="tr-file-status">copied from dom/Window.h</span>"#
+        ));
+        // (A changed file's heading, in its section.)
+        assert!(
+            html.contains(r#"<span class="tr-file-status">renamed from gfx/Parent.cpp</span>"#)
+        );
+        assert!(!html.contains("It changes no text."));
     }
 
     #[test]
