@@ -114,6 +114,15 @@ cat $INDEX_ROOT/c-input-files | \
     parallel --halt 2 -q \
     $MOZSEARCH_PATH/tests/tests/build-c.sh {} $OBJDIR "$PLATFORMS"
 
+# Each platform's analyzed files, as firefox's configuration lists them (see
+# its process-tc-artifacts.sh), for files' platforms (see the tools'
+# `RepoIngestion::ingest_platforms`).
+for PLATFORM in ${PLATFORMS}
+do
+  (cd $INDEX_ROOT/analysis-$PLATFORM && find . -not \( -name __GENERATED__ -prune \) -type f) \
+    > $INDEX_ROOT/analysis-files-$PLATFORM.list
+done
+
 ## moz.build generated files
 echo "Performing build::cp-generated step for $TREE_NAME : $(date +"%Y-%m-%dT%H:%M:%S%z")"
 

@@ -7,6 +7,7 @@ pub mod full_grep;
 pub mod highlight;
 pub mod interface;
 pub mod parser;
+pub mod platforms;
 pub mod recency_html;
 pub mod symbol_graph;
 pub mod transforms;

@@ -1,0 +1,48 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(frb).unwrap()"
+input_file: inputs/web/query/execution/simple/cpp/platform-windows.cpp/query__platform_probe_only_windows__json
+---
+{
+  "path_kind_results": [
+    {
+      "path_kind": "normal",
+      "file_names": [],
+      "kind_groups": [
+        {
+          "kind": "Definitions",
+          "pretty": "platforms::platform_probe",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "cpp/platform-windows.cpp",
+              "line_spans": [
+                {
+                  "key_line": 8,
+                  "line_range": [
+                    8,
+                    8
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >int</span> <span class=\"syn_def\" data-symbols=\"_ZN9platforms14platform_probeEv\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">platform_probe</mark></span>() { <span class=\"syn_reserved\" >return</span> 1; }\n</code>\n</div>\n",
+                  "context": "platforms",
+                  "contextsym": "NS_platforms",
+                  "hits": [
+                    [
+                      4,
+                      18
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "content_type": "text/html",
+  "text_pattern": {
+    "re": "platform_probe",
+    "case_sensitive": false
+  }
+}

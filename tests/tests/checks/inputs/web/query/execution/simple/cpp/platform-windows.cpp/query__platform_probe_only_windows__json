@@ -1,0 +1,1 @@
+query "platform_probe platform-only:windows" | normalize-unstable-data

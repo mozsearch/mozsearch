@@ -34,6 +34,20 @@ input_file: inputs/search-text/global/searchfox_plain__json
       ]
     },
     {
+      "file": "cpp/platform-windows.cpp",
+      "path_kind": "normal",
+      "matches": [
+        {
+          "line_num": 1,
+          "bounds": {
+            "start": 3,
+            "end_exclusive": 12
+          },
+          "line_str": "// searchfox-test-platforms: win64 win64-opt"
+        }
+      ]
+    },
+    {
       "file": "fluent/test.ftl",
       "path_kind": "normal",
       "matches": [

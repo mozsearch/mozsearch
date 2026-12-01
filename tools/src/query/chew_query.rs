@@ -416,6 +416,9 @@ pub fn chew_query(full_arg_str: &str) -> Result<QueryPipelineGroupBuilder> {
     // first's alone, which the steps' args keep; see `PipelineArgs::merge`.)
     let mut ifdefs: Vec<String> = vec![];
     let mut ifndefs: Vec<String> = vec![];
+    // (And `platform:`'s and `platform-only:`'s, likewise.)
+    let mut platforms: Vec<String> = vec![];
+    let mut platforms_only: Vec<String> = vec![];
     // (The bare words (and other text: a negated word, a qualified name, a
     // word that isn't a term's), which are one phrase, in their order, as a
     // person's search's are (see `normalize`): several default terms gave
@@ -459,6 +462,12 @@ pub fn chew_query(full_arg_str: &str) -> Result<QueryPipelineGroupBuilder> {
                 }
                 Some(key) if key == "ifdef" && !is_qualified_name(&value) => ifdefs.push(value),
                 Some(key) if key == "ifndef" && !is_qualified_name(&value) => ifndefs.push(value),
+                Some(key) if key == "platform" && !is_qualified_name(&value) => {
+                    platforms.push(value)
+                }
+                Some(key) if key == "platform-only" && !is_qualified_name(&value) => {
+                    platforms_only.push(value)
+                }
                 Some(key) if QUERY_CORE.term.contains_key(&key) && !is_qualified_name(&value) => {
                     builder.ingest_term(&key, &value)?;
                 }
@@ -481,6 +490,12 @@ pub fn chew_query(full_arg_str: &str) -> Result<QueryPipelineGroupBuilder> {
     }
     if !ifdefs.is_empty() {
         builder.ingest_term("ifdef", &ifdefs.join(","))?;
+    }
+    if !platforms.is_empty() {
+        builder.ingest_term("platform", &platforms.join(","))?;
+    }
+    if !platforms_only.is_empty() {
+        builder.ingest_term("platform-only", &platforms_only.join(","))?;
     }
     if !ifndefs.is_empty() {
         builder.ingest_term("ifndef", &ifndefs.join(","))?;
@@ -893,6 +908,20 @@ mod tests {
 
     /// Repeated `ifndef:` (and `ifdef:`) terms are one term, of all of their
     /// values, as their comma-separated lists are, rather than the first's.
+    /// `platform:` and `platform-only:` amend the file, text and semantic
+    /// searches, and repeated, they're one term, as `ifdef:`s are.
+    #[test]
+    fn test_platform_terms() {
+        let plan = values("platform_probe platform-only:windows platform-only:linux platform:mac");
+        assert_eq!(
+            plan.matches(r#""platform-only":["windows,linux""#).count(),
+            3,
+            "{}",
+            plan
+        );
+        assert_eq!(plan.matches(r#""platform":["mac""#).count(), 3, "{}", plan);
+    }
+
     #[test]
     fn test_repeated_ifdefs() {
         let repeated =

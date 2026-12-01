@@ -8,6 +8,7 @@ use super::{
 };
 
 use crate::abstract_server::{AbstractServer, FileMatches, Result};
+use crate::cmd_pipeline::platforms::{PLATFORM_FETCH_FACTOR, PlatformFilter};
 
 #[derive(Clone, Debug, PartialEq, ValueEnum)]
 pub enum GroupFilesBy {
@@ -48,6 +49,17 @@ pub struct SearchFiles {
 
     #[clap(long, short, value_parser, value_enum)]
     group_by: Option<GroupFilesBy>,
+
+    /// Keep only results in files these platforms' builds analyze or package
+    /// (comma-separated families, ex: `android`; the query language's
+    /// `platform:`), or which aren't platform-specific (see `PlatformFilter`).
+    #[clap(long, value_parser)]
+    platform: Option<String>,
+
+    /// Keep only results in files only these platforms' builds analyze or
+    /// package (`platform-only:`, ex: `android,ios`).
+    #[clap(long, value_parser)]
+    platform_only: Option<String>,
 }
 
 #[derive(Debug)]
@@ -95,16 +107,30 @@ impl PipelineCommand for SearchFilesCommand {
             self.args.limit
         };
 
-        // (One more than the limit, to know if there were more.)
+        // (One more than the limit, to know if there were more; with a platform
+        // filter, which only applies to the files the server lists, more.)
+        let filter = PlatformFilter::from_args(
+            self.args.platform.as_deref(),
+            self.args.platform_only.as_deref(),
+        );
+        let fetch_limit = match filter {
+            Some(_) => (use_limit * PLATFORM_FETCH_FACTOR).min(FILE_MATCH_LIMIT),
+            None => use_limit,
+        };
         let mut matches = server
             .search_files(
                 &pathre_pattern,
                 &also_pathre_pattern,
                 &not_pathre_pattern,
                 self.args.include_dirs,
-                use_limit + 1,
+                fetch_limit + 1,
             )
             .await?;
+        if let Some(filter) = &filter {
+            matches
+                .file_matches
+                .retain(|file| filter.keeps(&server.path_platforms(&file.path)));
+        }
         matches.limit_hit = matches.file_matches.len() > use_limit;
         matches.file_matches.truncate(use_limit);
 

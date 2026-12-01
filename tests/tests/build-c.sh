@@ -14,6 +14,14 @@ SRC_FILE=$1
 OBJDIR=$2
 PLATFORMS=$3
 
+# (A file only some platforms' builds compile says so on its first line, ex:
+# `// searchfox-test-platforms: win64 win64-opt`, for files' platforms; see the
+# tools' `ConcisePerFileInfo::platforms`.)
+ONLY_PLATFORMS=$(sed -n '1s|^// searchfox-test-platforms: ||p' "$SRC_FILE")
+if [ -n "$ONLY_PLATFORMS" ]; then
+    PLATFORMS=$ONLY_PLATFORMS
+fi
+
 for PLATFORM in ${PLATFORMS}
 do
     if echo $SRC_FILE | grep $OBJDIR > /dev/null; then

@@ -580,6 +580,41 @@ command = "search-text"
 amend = true
 args.ifndef = "$0"
 
+# Only the results in the files these platforms' builds analyze or package
+# (comma-separated families: android, ios, linux, mac, windows, or mobile or
+# desktop; ex: `platform:android`), or which aren't platform-specific (see
+# per-file info's platforms); and with `platform-only:`, only those in files
+# only their builds do (ex: `platform-only:mobile`, for when a facet isn't
+# enough, as the result limits keep its files out): of the files, the text
+# and the semantic results.  Repeated, they're one term, of all their values.
+[term.platform]
+[[term.platform.group.file-search]]
+command = "search-files"
+amend = true
+args.platform = "$0"
+[[term.platform.group.text-search]]
+command = "search-text"
+amend = true
+args.platform = "$0"
+[[term.platform.group.semantic-search]]
+command = "crossref-expand"
+amend = true
+args.platform = "$0"
+
+[term.platform-only]
+[[term.platform-only.group.file-search]]
+command = "search-files"
+amend = true
+args.platform-only = "$0"
+[[term.platform-only.group.text-search]]
+command = "search-text"
+amend = true
+args.platform-only = "$0"
+[[term.platform-only.group.semantic-search]]
+command = "crossref-expand"
+amend = true
+args.platform-only = "$0"
+
 [term.ifdef]
 [[term.ifdef.group.semantic-search]]
 command = "crossref-expand"

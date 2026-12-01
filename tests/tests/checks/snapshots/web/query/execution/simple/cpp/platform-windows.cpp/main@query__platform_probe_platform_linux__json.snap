@@ -1,0 +1,104 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(frb).unwrap()"
+input_file: inputs/web/query/execution/simple/cpp/platform-windows.cpp/query__platform_probe_platform_linux__json
+---
+{
+  "path_kind_results": [
+    {
+      "path_kind": "normal",
+      "file_names": [],
+      "kind_groups": [
+        {
+          "kind": "Definitions",
+          "pretty": "platforms::platform_probe_user",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "cpp/platform-shared.cpp",
+              "line_spans": [
+                {
+                  "key_line": 8,
+                  "line_range": [
+                    8,
+                    8
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >int</span> <span class=\"syn_def\" data-symbols=\"_ZN9platforms19platform_probe_userEv\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">platform_probe_user</mark></span>() { <span class=\"syn_reserved\" >return</span> <span data-symbols=\"_ZN9platforms21platform_probe_sharedEv\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-match\">platform_probe</mark>_shared</span>(); }\n</code>\n</div>\n",
+                  "context": "platforms",
+                  "contextsym": "NS_platforms",
+                  "hits": [
+                    [
+                      4,
+                      23
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "platforms::platform_probe_shared",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "cpp/platform-shared.cpp",
+              "line_spans": [
+                {
+                  "key_line": 6,
+                  "line_range": [
+                    6,
+                    6
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >int</span> <span class=\"syn_def\" data-symbols=\"_ZN9platforms21platform_probe_sharedEv\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">platform_probe_shared</mark></span>() { <span class=\"syn_reserved\" >return</span> 2; }\n</code>\n</div>\n",
+                  "context": "platforms",
+                  "contextsym": "NS_platforms",
+                  "hits": [
+                    [
+                      4,
+                      25
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Uses",
+          "pretty": "platforms::platform_probe_shared",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "cpp/platform-shared.cpp",
+              "line_spans": [
+                {
+                  "key_line": 8,
+                  "line_range": [
+                    8,
+                    8
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >int</span> <span class=\"syn_def\" data-symbols=\"_ZN9platforms19platform_probe_userEv\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-match\">platform_probe</mark>_user</span>() { <span class=\"syn_reserved\" >return</span> <span data-symbols=\"_ZN9platforms21platform_probe_sharedEv\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">platform_probe_shared</mark></span>(); }\n</code>\n</div>\n",
+                  "context": "platforms::platform_probe_user",
+                  "contextsym": "_ZN9platforms19platform_probe_userEv",
+                  "hits": [
+                    [
+                      35,
+                      56
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "content_type": "text/html",
+  "text_pattern": {
+    "re": "platform_probe",
+    "case_sensitive": false
+  }
+}

@@ -9,6 +9,7 @@ use super::interface::{
     SymbolCrossrefInfoList, SymbolMetaFlags, SymbolRelation, fallback_pretty,
 };
 use super::transforms::path_case;
+use crate::cmd_pipeline::platforms::PlatformFilter;
 use crate::file_format::analysis::SearchResult;
 use crate::tree_sitter_support::preprocessor::PpAssumptions;
 
@@ -55,6 +56,17 @@ pub struct CrossrefExpand {
     /// (`ifndef:`; ex: `DEBUG`, for what a release build compiles).
     #[clap(long, value_parser)]
     pub ifndef: Option<String>,
+
+    /// Keep only results in files these platforms' builds analyze or package
+    /// (comma-separated families, ex: `android`; the query language's
+    /// `platform:`), or which aren't platform-specific (see `PlatformFilter`).
+    #[clap(long, value_parser)]
+    pub platform: Option<String>,
+
+    /// Keep only results in files only these platforms' builds analyze or
+    /// package (`platform-only:`, ex: `android,ios`).
+    #[clap(long, value_parser)]
+    pub platform_only: Option<String>,
 }
 
 impl CrossrefExpand {
@@ -385,6 +397,16 @@ impl PipelineCommand for CrossrefExpandCommand {
         if let Some(keep) = self.args.path_filter()? {
             for info in &mut expanded {
                 info.crossref_info.retain_paths(&keep);
+            }
+        }
+        // (And those in the files of the platforms asked for.)
+        if let Some(filter) = PlatformFilter::from_args(
+            self.args.platform.as_deref(),
+            self.args.platform_only.as_deref(),
+        ) {
+            for info in &mut expanded {
+                info.crossref_info
+                    .retain_paths(&|path| filter.keeps(&server.path_platforms(path)));
             }
         }
         // (And their lines compiled under the macros' assumptions: not in

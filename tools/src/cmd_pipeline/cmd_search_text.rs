@@ -10,9 +10,10 @@ use super::{
 use crate::abstract_server::{
     AbstractServer, ErrorDetails, ErrorLayer, Result, ServerError, TextPattern,
 };
+use crate::cmd_pipeline::platforms::{PLATFORM_FETCH_FACTOR, PlatformFilter};
 use crate::query_limits::{QueryLimits, Tier};
-use crate::tree_sitter_support::preprocessor::{ConditionalStacks, PpAssumptions, is_c_family};
 use crate::regex_plan::{self, RegexPlan};
+use crate::tree_sitter_support::preprocessor::{ConditionalStacks, PpAssumptions, is_c_family};
 
 /// Perform a fulltext search against our livegrep/codesearch server over gRPC.
 /// This is local-only at this time.
@@ -73,6 +74,17 @@ pub struct SearchText {
     /// (`ifndef:`; ex: `DEBUG`, for what a release build compiles).
     #[clap(long, value_parser)]
     ifndef: Option<String>,
+
+    /// Keep only results in files these platforms' builds analyze or package
+    /// (comma-separated families, ex: `android`; the query language's
+    /// `platform:`), or which aren't platform-specific (see `PlatformFilter`).
+    #[clap(long, value_parser)]
+    platform: Option<String>,
+
+    /// Keep only results in files only these platforms' builds analyze or
+    /// package (`platform-only:`, ex: `android,ios`).
+    #[clap(long, value_parser)]
+    platform_only: Option<String>,
 }
 
 #[derive(Debug)]
@@ -95,6 +107,16 @@ impl SearchTextCommand {
         server: &(dyn AbstractServer + Send + Sync),
         values: PipelineValues,
     ) -> Result<PipelineValues> {
+        // (The files of the platforms asked for.)
+        let values = match (self.platform_filter(), values) {
+            (Some(filter), PipelineValues::TextMatches(mut matches)) => {
+                matches
+                    .by_file
+                    .retain(|file| filter.keeps(&server.path_platforms(&file.file)));
+                PipelineValues::TextMatches(matches)
+            }
+            (_, values) => values,
+        };
         let Some(assumptions) =
             PpAssumptions::from_lists(self.args.ifdef.as_deref(), self.args.ifndef.as_deref())
         else {
@@ -117,6 +139,24 @@ impl SearchTextCommand {
         }
         matches.by_file.retain(|file| !file.matches.is_empty());
         Ok(PipelineValues::TextMatches(matches))
+    }
+
+    fn platform_filter(&self) -> Option<PlatformFilter> {
+        PlatformFilter::from_args(
+            self.args.platform.as_deref(),
+            self.args.platform_only.as_deref(),
+        )
+    }
+
+    /// The most matches to ask the server for: as many as asked for, or, with
+    /// a platform filter, which only applies to its matches, more (see
+    /// `PLATFORM_FETCH_FACTOR`; codesearch's default is 4000).
+    fn fetch_limit(&self) -> usize {
+        match (self.platform_filter(), self.args.limit) {
+            (None, limit) => limit,
+            (Some(_), 0) => 4000 * PLATFORM_FETCH_FACTOR,
+            (Some(_), limit) => limit * PLATFORM_FETCH_FACTOR,
+        }
     }
 
     pub fn new(args: SearchText) -> Self {
@@ -214,7 +254,7 @@ impl PipelineCommand for SearchTextCommand {
                 !self.args.case_sensitive,
                 &pathre_pattern,
                 self.args.not_pathre.as_deref().unwrap_or_default(),
-                self.args.limit,
+                self.fetch_limit(),
             )
             .await;
         let mut matches = match (searched, &self.args.re, &self.plan) {
