@@ -134,6 +134,9 @@ pub fn commit_info_json(
         let mut obj = Map::new();
 
         obj.insert("header".to_owned(), json!(msg));
+        // External tools can query HEAD to learn which revision was indexed;
+        // the blame UI itself only needs the parent.
+        obj.insert("rev".to_owned(), json!(commit.id().to_string()));
 
         let parents = commit.parent_ids().collect::<Vec<_>>();
         if parents.len() == 1 {

@@ -9,6 +9,7 @@ add_task(async function test_RefNames() {
     ["/tests/rev/main/README.md", /^\/tests\/rev\/[0-9a-f]{40}\/README\.md$/],
     ["/tests/diff/main/README.md", /^\/tests\/diff\/[0-9a-f]{40}\/README\.md$/],
     ["/tests/commit/main", /^\/tests\/commit\/[0-9a-f]{40}$/],
+    ["/tests/commit-info/HEAD", /^\/tests\/commit-info\/[0-9a-f]{40}$/],
     // (A ref name with slashes.)
     ["/tests/rev/refs/heads/main/README.md", /^\/tests\/rev\/[0-9a-f]{40}\/README\.md$/],
   ]) {

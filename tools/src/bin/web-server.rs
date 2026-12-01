@@ -158,8 +158,8 @@ impl WebResponse {
     }
 }
 
-/// A `/rev/`, `/diff/` or `/commit/` URL whose revision is a ref name rather
-/// than a commit id (see `git_ops::is_ref_name`), as a redirect to the same
+/// A `/rev/`, `/diff/`, `/commit/` or `/commit-info/` URL whose revision is a
+/// ref name rather than a commit id (see `git_ops::is_ref_name`), as a redirect to the same
 /// URL with the ref's commit's id (the tree's server's `map_rev` of the "ref"
 /// kind), so that the page is a permalink.  As a ref name can have slashes
 /// (ex: `release/esr128`), it's the fewest of the URL's segments after its
@@ -983,7 +983,8 @@ fn handle(cfg: &config::Config, req: WebRequest) -> WebResponse {
     // the first two for those comparing revisions, each maybe several,
     // comma-separated, and those of an explore page's or a try push's files'
     // stack strips and excerpts (after `explore/bug/{bugs}/stack-strip/`, ex).
-    // (`rev`, `diff` and `commit` redirect ref names; see `redirect_ref_name`.)
+    // (`rev`, `diff`, `commit` and `commit-info` redirect ref names; see
+    // `redirect_ref_name`.)
     let rev_segments = match (&kind[..], path.get(4)) {
         ("rev-hyperblame" | "rev-rendered" | "rev-canvas" | "rev-algorithm" | "history", _) => 2..3,
         ("rev-outline" | "outline-diff" | "interdiff", _) => 2..4,
@@ -1642,6 +1643,11 @@ fn handle(cfg: &config::Config, req: WebRequest) -> WebResponse {
         "commit-info" => {
             if path.len() < 3 {
                 return WebResponse::not_found();
+            }
+            // (A ref name, ex: `HEAD`, redirects to its commit's id, whose
+            // info has it as `rev`.)
+            if !path[2].split(',').all(git_ops::is_hex_rev) {
+                return redirect_ref_name(tree_name, kind, req.path);
             }
 
             // (Over the tree's server.)
