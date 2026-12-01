@@ -1,0 +1,124 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(frb).unwrap()"
+input_file: inputs/web/query/execution/simple/macro.cpp/query__const_macro__json
+---
+{
+  "path_kind_results": [
+    {
+      "path_kind": "normal",
+      "file_names": [],
+      "kind_groups": [
+        {
+          "kind": "Definitions",
+          "pretty": "CONST_MACRO",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "macro.cpp",
+              "line_spans": [
+                {
+                  "key_line": 10,
+                  "line_range": [
+                    10,
+                    10
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >#define</span> <span class=\"syn_def\" data-symbols=\"M_b42801c9a44abeec\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">CONST_MACRO</mark></span> 15\n</code>\n</div>\n",
+                  "context": "",
+                  "contextsym": "",
+                  "hits": [
+                    [
+                      8,
+                      19
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Uses",
+          "pretty": "CONST_MACRO",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "macro.cpp",
+              "line_spans": [
+                {
+                  "key_line": 14,
+                  "line_range": [
+                    14,
+                    14
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >#define</span> <span class=\"syn_def\" data-symbols=\"M_f43901c9a44abeec\" data-confidences=\"[&quot;concrete&quot;]\">NESTED_MACRO</span> <span data-symbols=\"M_b42801c9a44abeec\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">CONST_MACRO</mark></span>\n</code>\n</div>\n",
+                  "context": "",
+                  "contextsym": "",
+                  "hits": [
+                    [
+                      21,
+                      32
+                    ]
+                  ]
+                },
+                {
+                  "key_line": 18,
+                  "line_range": [
+                    18,
+                    18
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\"><span data-symbols=\"M_33c101c9a44abeec\" data-confidences=\"[&quot;concrete&quot;]\">EMPTY_MACRO</span> <span class=\"syn_reserved\" >int</span> <span class=\"syn_def\" data-symbols=\"_Z1i\" data-confidences=\"[&quot;concrete&quot;]\">i</span> = <span data-symbols=\"M_b42801c9a44abeec\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">CONST_MACRO</mark></span>;\n</code>\n</div>\n",
+                  "context": "",
+                  "contextsym": "",
+                  "hits": [
+                    [
+                      20,
+                      31
+                    ]
+                  ]
+                },
+                {
+                  "key_line": 24,
+                  "line_range": [
+                    24,
+                    24
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\"><span data-symbols=\"M_33c101c9a44abeec\" data-confidences=\"[&quot;concrete&quot;]\">EMPTY_MACRO</span> <span class=\"syn_reserved\" >int</span> <span class=\"syn_def\" data-symbols=\"_Z1l\" data-confidences=\"[&quot;concrete&quot;]\">l</span> = <span data-symbols=\"M_b42801c9a44abeec,M_f43901c9a44abeec\" data-confidences=\"[&quot;concrete&quot;,&quot;concrete&quot;]\"><mark class=\"query-hit\">NESTED_MACRO</mark></span>;\n</code>\n</div>\n",
+                  "context": "",
+                  "contextsym": "",
+                  "hits": [
+                    [
+                      20,
+                      32
+                    ]
+                  ]
+                },
+                {
+                  "key_line": 28,
+                  "line_range": [
+                    28,
+                    28
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\"><span data-symbols=\"M_33c101c9a44abeec\" data-confidences=\"[&quot;concrete&quot;]\">EMPTY_MACRO</span> <span class=\"syn_reserved\" >int</span> <span class=\"syn_def\" data-symbols=\"_Z1n\" data-confidences=\"[&quot;concrete&quot;]\">n</span> = <span data-symbols=\"M_c86801c9a44abeec,M_097901c9a44abeec\" data-confidences=\"[&quot;concrete&quot;,&quot;concrete&quot;]\">NESTED_MACRO_WITH_ARG</span>(<span data-symbols=\"M_b42801c9a44abeec\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">CONST_MACRO</mark></span>);\n</code>\n</div>\n",
+                  "context": "",
+                  "contextsym": "",
+                  "hits": [
+                    [
+                      42,
+                      53
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "content_type": "text/html",
+  "text_pattern": {
+    "re": "CONST_MACRO",
+    "case_sensitive": false
+  }
+}

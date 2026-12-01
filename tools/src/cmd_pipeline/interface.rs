@@ -563,9 +563,10 @@ pub struct SymbolCrossrefInfo {
     #[serde(rename = "type", skip_serializing_if = "SymbolMetaFlags::is_empty")]
     pub flags: SymbolMetaFlags,
     /// Its pretty name if it has no structured record (`meta`) and its
-    /// symbol is mangled, from its jumpref (see `fallback_pretty`): ex: an
+    /// symbol isn't a name, from its jumpref (see `fallback_pretty`): ex: an
     /// implicit constructor's, which its uses' records name but no record
-    /// defines.  (Not in the pipeline's JSON, which has the jumpref.)
+    /// defines, or a macro's.  (Not in the pipeline's JSON, which has the
+    /// jumpref.)
     #[serde(skip)]
     pub fallback_pretty: Option<Ustr>,
 }
@@ -575,7 +576,8 @@ impl SymbolCrossrefInfo {
     /// field, else its `fallback_pretty`, falling back to the symbol name if
     /// we don't have a pretty name (ex: `Uses (_ZN23nsICloneableInputStreamC1Ev)`
     /// as a query's results' heading, for nsICloneableInputStream's implicit
-    /// constructor, before `fallback_pretty`).
+    /// constructor, or `Uses (M_535b75830d291d76)`, for MOZ_CRASH, before
+    /// `fallback_pretty`).
     pub fn get_pretty(&self) -> Ustr {
         if let Some(s) = self.crossref_info.meta.as_ref().map(|meta| meta.pretty) {
             s
@@ -598,18 +600,37 @@ impl SymbolCrossrefInfo {
     }
 }
 
+/// Whether a symbol is a C or C++ one which isn't a name (see the clang
+/// plugin's `getMangledName` and its macros' symbols): a mangled one
+/// (`_Z...`); a macro's (`M_` and its definition's location's hash); a local
+/// variable's (`V_...`), a `main` function's (`MF_...`) or a lambda's
+/// (`L_...`), by their locations; or an anonymous type's, typedef's or
+/// namespace's (`T_`, `TA_` or `NS_` and its location's hash).  Unlike other
+/// languages' symbols, which are their names or nearly (ex: JS's `#name`),
+/// or other C++ symbols, which have their qualified names (ex:
+/// `T_mozilla::dom::Element`).
+pub fn is_unnamed_cpp_symbol(symbol: &str) -> bool {
+    let location_hash =
+        |rest: &str| rest.len() == 16 && rest.bytes().all(|b| b.is_ascii_hexdigit());
+    ["_Z", "M_", "V_", "MF_", "L_"]
+        .iter()
+        .any(|prefix| symbol.starts_with(prefix))
+        || ["T_", "TA_", "NS_"]
+            .iter()
+            .any(|prefix| symbol.strip_prefix(prefix).is_some_and(location_hash))
+}
+
 /// A symbol's pretty name for its `SymbolCrossrefInfo::fallback_pretty`, if
-/// its crossref data (`info`) has no structured record and it's a mangled C++
-/// symbol (`_Z...`), which isn't a name, rather than other languages', whose
-/// symbols are their names or nearly (ex: JS's `#name`): its jumpref's,
-/// which crossref names by its records (see `JumprefData::pretty`), unless
-/// that's empty or the symbol itself.
+/// its crossref data (`info`) has no structured record and it isn't a name
+/// (see `is_unnamed_cpp_symbol`): its jumpref's, which crossref names by its
+/// records (see `JumprefData::pretty`), unless that's empty or the symbol
+/// itself.
 pub async fn fallback_pretty(
     server: &(dyn AbstractServer + Send + Sync),
     symbol: &str,
     info: &CrossrefData,
 ) -> Result<Option<Ustr>> {
-    if info.meta.is_some() || !symbol.starts_with("_Z") {
+    if info.meta.is_some() || !is_unnamed_cpp_symbol(symbol) {
         return Ok(None);
     }
     Ok(server
@@ -2005,6 +2026,38 @@ impl ServerPipelineGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The C and C++ symbols which aren't names, whose headings take their
+    /// jumprefs' pretty names (see `fallback_pretty`), and those which are.
+    #[test]
+    fn test_is_unnamed_cpp_symbol() {
+        for sym in [
+            "_ZN23nsICloneableInputStreamC1Ev",
+            "M_535b75830d291d76",
+            "V_bdf4c32139c79980_0",
+            "MF_a79a77f5abe8cfda",
+            "L_a79a77f5abe8cfda",
+            "T_a79a77f5abe8cfda",
+            "TA_a79a77f5abe8cfda",
+            "NS_a79a77f5abe8cfda",
+        ] {
+            assert!(is_unnamed_cpp_symbol(sym), "{}", sym);
+        }
+        for sym in [
+            "T_mozilla::dom::Element",
+            "TA_nsresult",
+            "NS_mozilla::dom",
+            "F_<T_JSErrorReport>_exnType",
+            "E_<T_mozilla::dom::CallerType>_System",
+            "XPIDL_nsICloneableInputStream",
+            "#name",
+            "MOZ_CRASH",
+            // (A named type's which looks like a hash, but for its length.)
+            "T_abcdef",
+        ] {
+            assert!(!is_unnamed_cpp_symbol(sym), "{}", sym);
+        }
+    }
 
     /// Rendered excerpts' helpers: rows' line numbers linked, and hits' texts
     /// marked in the excerpts' text (not their tags, nor across them).
