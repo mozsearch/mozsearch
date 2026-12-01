@@ -30,6 +30,12 @@ add_task(async function test_FieldLayoutColumns() {
   const lineCell = frame.contentDocument.querySelector(".line-cell");
   is(TestUtils.isShown(lineCell), true,
      "line cells are shown by default");
+  // (A field's line is its source's HTML, as a listing's: its symbols are
+  // elements, rather than its markup's text.)
+  const lineCode = frame.contentDocument.querySelector("td.line-cell code");
+  ok(lineCode.querySelector("[data-symbols]"), "A field's line has its symbols");
+  ok(!lineCode.textContent.includes("<span"),
+     `A field's line is its code, not its markup: ${lineCode.textContent}`);
 
   TestUtils.clickCheckbox(nameCheckbox);
 
