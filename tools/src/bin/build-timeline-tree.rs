@@ -135,6 +135,7 @@ use tools::file_format::history::rev_summaries::{
 use tools::file_format::history::rev_token_index::{self, rev_token_index_path};
 use tools::file_format::history::syntax_files::token_file_lines;
 use tools::file_format::history::syntax_files_struct::{FileStructureHeader, FileStructureRow};
+use tools::file_format::history::syntax_symdex::{SymdexHeader, SymdexRecord, symdex_file_path};
 use tools::file_format::history::timeline_annotated::{
     self, EncodedFile, HyperLineData, PATH_UNCHANGED, RemovalMarker, encode_annotated,
     encode_annotated_from,
@@ -163,7 +164,7 @@ use tools::hyperblame::consolidation::{
 };
 use tools::hyperblame::inference::{
     FileChangeInput, FileChangeKind, FileInference, InferenceConfig, PairingSupport, RemovedFate,
-    TokenOrigin, diff_token_lines, infer_revision,
+    TokenOrigin, diff_token_lines, infer_revision, is_content,
 };
 use tools::hyperblame::landing::{LandingDates, PushDates, commit_seconds, iso_seconds};
 use tools::hyperblame::pairing::{
@@ -1028,6 +1029,176 @@ fn sanitize(path: &Path) -> std::borrow::Cow<'_, str> {
     result
 }
 
+/// Copies of files a revision doesn't change (see `unmodified_copy_source`):
+/// an identical file is a copy, whether in its source's directory or not (by
+/// the symdex); a changed one only if the revision's message says it copies;
+/// and an unrelated one is an addition either way.
+#[test]
+fn test_unmodified_copies() {
+    use tools::tree_sitter_support::cst_tokenizer::{
+        default_profile_for_path, hypertokenize_with_profile,
+    };
+
+    let _ = env_logger::builder().is_test(true).try_init();
+    let dir = std::env::temp_dir().join(format!("mozsearch-copies-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let repo = Repository::init_bare(&dir).unwrap();
+    // (A syntax tree of sources: their token files, structure and symdex.)
+    let syntax_tree = |sources: &[(&str, String)]| -> Oid {
+        let mut blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        let mut symdex: BTreeMap<String, Vec<SymdexRecord>> = BTreeMap::new();
+        for (path, source) in sources {
+            let profile = default_profile_for_path(Path::new(path)).unwrap();
+            let tokenized = hypertokenize_with_profile(profile.clone(), source).unwrap();
+            blobs.insert(
+                format!("files/{}", path),
+                tokenized.tokenized.join("\n").into_bytes(),
+            );
+            let header = FileStructureHeader {
+                lang: Some(profile.lang.to_string()),
+                namespace: Some(profile.namespace.to_string()),
+                ..Default::default()
+            };
+            blobs.insert(
+                format!("files-struct/{}", path),
+                record_file_contents_to_string(&header, &tokenized.structure).into_bytes(),
+            );
+            for row in tokenized.structure {
+                symdex
+                    .entry(symdex_file_path(profile.namespace, &row.pretty))
+                    .or_default()
+                    .push(SymdexRecord {
+                        file_row: row,
+                        path: path.to_string(),
+                    });
+            }
+        }
+        for (path, mut records) in symdex {
+            records.sort();
+            blobs.insert(
+                path,
+                record_file_contents_to_string(&SymdexHeader {}, &records).into_bytes(),
+            );
+        }
+        let empty = repo
+            .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+            .unwrap();
+        let mut update = git2::build::TreeUpdateBuilder::new();
+        for (path, contents) in &blobs {
+            update.upsert(path, repo.blob(contents).unwrap(), git2::FileMode::Blob);
+        }
+        update.create_updated(&repo, &empty).unwrap()
+    };
+    let methods = |names: &[&str], body: &str| -> String {
+        let mut source = String::from("#include \"Window.h\"\n\nnamespace mozilla {\n\n");
+        for name in names {
+            source.push_str(&format!(
+                "void Window::{}(int aWidth, int aHeight) {{\n  // Resizes the window to the given size first.\n  mWidth = aWidth;\n  mHeight = aHeight;\n  {};\n}}\n\n",
+                name, body
+            ));
+        }
+        source.push_str("}  // namespace mozilla\n");
+        source
+    };
+    let names = [
+        "Open", "Close", "Resize", "Move", "Focus", "Blur", "Show", "Hide",
+    ];
+    let window = methods(&names, "Resize(aWidth, aHeight)");
+    let parent_sources = vec![
+        ("dom/Window.cpp", window.clone()),
+        (
+            "other/Unrelated.cpp",
+            "int unrelated() { return 1; }\n".to_string(),
+        ),
+    ];
+    // (The outer window's methods do something else after the same start.)
+    let outer = methods(&names, "Notify(aWidth)");
+    let other = methods(
+        &[
+            "Ping", "Pong", "Bounce", "Drop", "Catch", "Throw", "Spin", "Toss",
+        ],
+        "Count(aHeight)",
+    )
+    .replace("Window", "Gadget");
+    // (A rewrite of the same methods, which only shares their names.)
+    let mut rewrite = String::from("namespace mozilla {\n");
+    for name in names {
+        rewrite.push_str(&format!(
+            "void Window::{}(int aWidth, int aHeight) {{\n  if (!mVisible) {{ return; }}\n  gfx::Rect rect = Bounds(aWidth, aHeight);\n  Dispatch(rect, kRepaintFlags | kSyncFlags);\n  NotifyObservers(\"window-{}\");\n}}\n",
+            name,
+            name.to_lowercase()
+        ));
+    }
+    rewrite.push_str("}\n");
+    let mut sources = parent_sources.clone();
+    sources.extend([
+        ("dom/WindowInner.cpp", window.clone()),
+        ("gfx/WindowCopy.cpp", window.clone()),
+        ("dom/WindowOuter.cpp", outer),
+        ("dom/Gadget.cpp", other),
+        ("widget/WindowRewrite.cpp", rewrite),
+    ]);
+    let sig = git2::Signature::new("t", "t@example.com", &git2::Time::new(0, 0)).unwrap();
+    let parent_tree = repo.find_tree(syntax_tree(&parent_sources)).unwrap();
+    let parent = repo
+        .find_commit(
+            repo.commit(None, &sig, &sig, "parent", &parent_tree, &[])
+                .unwrap(),
+        )
+        .unwrap();
+    let tree = repo.find_tree(syntax_tree(&sources)).unwrap();
+    let commit = repo
+        .find_commit(
+            repo.commit(None, &sig, &sig, "child", &tree, &[&parent])
+                .unwrap(),
+        )
+        .unwrap();
+
+    let pairings = |message: &str| -> BTreeMap<String, (FileChangeKind, Option<String>)> {
+        let RevisionChanges::Linear { files, .. } =
+            preprocess_linear(&repo, &commit, &InferenceConfig::default(), message).unwrap()
+        else {
+            panic!("not linear");
+        };
+        files
+            .into_iter()
+            .map(|file| {
+                (
+                    file.new_path.unwrap_or_default(),
+                    (file.kind, file.old_path),
+                )
+            })
+            .collect()
+    };
+    let copy = |path: &str| (FileChangeKind::Copied, Some(path.to_string()));
+    let added = (FileChangeKind::Added, None);
+
+    let unhinted = pairings("Add window variants");
+    // (The source is unchanged.)
+    assert!(!unhinted.contains_key("dom/Window.cpp"));
+    assert_eq!(unhinted["dom/WindowInner.cpp"], copy("dom/Window.cpp"));
+    assert_eq!(unhinted["gfx/WindowCopy.cpp"], copy("dom/Window.cpp"));
+    assert_eq!(unhinted["dom/WindowOuter.cpp"], added);
+    assert_eq!(unhinted["dom/Gadget.cpp"], added);
+
+    let hinted = pairings("Copy Window.cpp to WindowInner.cpp and WindowOuter.cpp");
+    assert_eq!(hinted["dom/WindowInner.cpp"], copy("dom/Window.cpp"));
+    assert_eq!(hinted["dom/WindowOuter.cpp"], copy("dom/Window.cpp"));
+    assert_eq!(hinted["dom/Gadget.cpp"], added);
+    // (Not even a copy which is then an addition: its tokens' origins are its
+    // own.)
+    assert_eq!(hinted["widget/WindowRewrite.cpp"], added);
+    assert_eq!(unhinted["widget/WindowRewrite.cpp"], added);
+
+    assert!(says_copies(
+        "Bug 1416384 - Part 1: Copy nsGlobalWindow.{h,cpp} to ..."
+    ));
+    assert!(!says_copies(
+        "Swap the GPU, RDD and VR actor source file names"
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn test_restore_backed_out_records() {
     use tools::file_format::history::timeline_annotated::HyperTokenRef;
@@ -1327,11 +1498,175 @@ fn delta_kind(status: Delta) -> Option<FileChangeKind> {
     }
 }
 
-/// Process a non-merge revision (including root revisions).
+/// The fewest tokens an added file has for its copy from a file the revision
+/// doesn't change to be looked for (see `unmodified_copy_source`): smaller
+/// files are often the same as others without being their copies (ex: empty
+/// `__init__.py`s, license files, tests' identical fixtures).
+const MIN_UNMODIFIED_COPY_TOKENS: usize = 100;
+
+/// The most of a revision's added files whose copies from files it doesn't
+/// change are looked for (see `unmodified_copy_source`), ex: of a vendored
+/// library's thousands.
+const MAX_UNMODIFIED_COPY_FILES: usize = 500;
+
+/// The most of an added file's symbols whose symdex files are read to find the
+/// files that defined them (see `unmodified_copy_source`).
+const MAX_COPY_SYMDEX_LOOKUPS: usize = 24;
+
+/// The time preprocessing threads spent looking for copies from unchanged
+/// files (see `unmodified_copy_source`), in nanoseconds, and for how many
+/// added files, for `--pairings`.
+static COPY_SEARCH_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static COPY_SEARCH_FILES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether a commit's message says it copies files (ex: "Copy
+/// nsGlobalWindow.{h,cpp} to nsGlobalWindow{Inner,Outer}.{h,cpp}"), for
+/// `unmodified_copy_source`.
+fn says_copies(message: &str) -> bool {
+    message.split(|c: char| !c.is_alphanumeric()).any(|word| {
+        matches!(
+            word.to_lowercase().as_str(),
+            "copy"
+                | "copies"
+                | "copied"
+                | "copying"
+                | "duplicate"
+                | "duplicated"
+                | "fork"
+                | "forked"
+        )
+    })
+}
+
+/// The source of an added file's copy from a file the revision doesn't change,
+/// which libgit2's copy detection doesn't consider (copying only from changed
+/// files, unless it compares every added file with every file, as git's
+/// `--find-copies-harder` does): a file of the parent revision with its
+/// extension, in its directory or which defined its symbols (some of them,
+/// by the parent's symdex; ex: a class's methods, which a copy of its file
+/// defines too), whose content is the same; or, if the commit's message says
+/// it copies (see `says_copies`), the one which defined the most of them (at
+/// least half of those looked up, and 2), if most of the added file's content
+/// tokens are unchanged from it (as `keeps_copy` checks a copy's content, after
+/// which a copy it makes an addition still has its unchanged tokens' origins
+/// in its source, which shouldn't be a file which only shares its symbols'
+/// names).  And whether it's the same.
+#[allow(clippy::too_many_arguments)]
+fn unmodified_copy_source(
+    repo: &Repository,
+    parent_root: &git2::Tree,
+    parent_files: &git2::Tree,
+    new_path: &str,
+    new_id: Oid,
+    new_lines: &[&str],
+    namespace: &str,
+    symbols: &BTreeSet<String>,
+    copies_said: bool,
+) -> Option<(String, bool)> {
+    let path = Path::new(new_path);
+    let extension = path.extension();
+    let same_kind =
+        |candidate: &str| candidate != new_path && Path::new(candidate).extension() == extension;
+    let blob_at = |candidate: &str| {
+        parent_files
+            .get_path(Path::new(candidate))
+            .ok()
+            .filter(|entry| entry.kind() == Some(ObjectType::Blob))
+            .map(|entry| entry.id())
+    };
+
+    // (Its directory's files.)
+    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
+    let dir_tree = match dir {
+        Some(dir) => parent_files
+            .get_path(dir)
+            .ok()
+            .and_then(|entry| entry.to_object(repo).ok())
+            .and_then(|object| object.into_tree().ok()),
+        None => Some(parent_files.clone()),
+    };
+    if let Some(dir_tree) = dir_tree {
+        for entry in dir_tree.iter() {
+            if entry.id() != new_id || entry.kind() != Some(ObjectType::Blob) {
+                continue;
+            }
+            let Ok(name) = entry.name() else {
+                continue;
+            };
+            let candidate = match dir {
+                Some(dir) => format!("{}/{}", dir.to_string_lossy(), name),
+                None => name.to_string(),
+            };
+            if same_kind(&candidate) {
+                return Some((candidate, true));
+            }
+        }
+    }
+
+    // (The files which defined its symbols, by how many.)
+    let step = symbols.len().div_ceil(MAX_COPY_SYMDEX_LOOKUPS).max(1);
+    let looked_up: Vec<&String> = symbols.iter().step_by(step).collect();
+    let mut definers: BTreeMap<String, usize> = BTreeMap::new();
+    for pretty in &looked_up {
+        let Some(contents) = path_blob_string(
+            repo,
+            Some(parent_root),
+            &symdex_file_path(namespace, pretty),
+        ) else {
+            continue;
+        };
+        let parsed: Option<(SymdexHeader, Vec<SymdexRecord>)> =
+            read_record_file_contents(contents.as_bytes());
+        let Some((_, records)) = parsed else {
+            continue;
+        };
+        let paths: BTreeSet<String> = records
+            .into_iter()
+            .map(|record| record.path)
+            .filter(|candidate| same_kind(candidate))
+            .collect();
+        for candidate in paths {
+            *definers.entry(candidate).or_default() += 1;
+        }
+    }
+    // (The most shared first, then by path.)
+    let mut ranked: Vec<(String, usize)> = definers.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    if let Some((candidate, _)) = ranked
+        .iter()
+        .find(|(candidate, _)| blob_at(candidate) == Some(new_id))
+    {
+        return Some((candidate.clone(), true));
+    }
+    match ranked.first() {
+        Some((candidate, count)) if copies_said && *count >= 2 && *count * 2 >= looked_up.len() => {
+            let old = path_blob_string(repo, Some(parent_files), candidate)?;
+            // (Its content tokens, as `keeps_copy` counts them.)
+            let unchanged = diff_token_lines(&token_file_lines(&old), new_lines)
+                .iter()
+                .map(|op| match op {
+                    similar::DiffOp::Equal { new_index, len, .. } => new_lines
+                        [*new_index..new_index + len]
+                        .iter()
+                        .filter(|line| is_content(line))
+                        .count(),
+                    _ => 0,
+                })
+                .sum::<usize>();
+            let content = new_lines.iter().filter(|line| is_content(line)).count();
+            (content > 0 && unchanged * 2 >= content).then(|| (candidate.clone(), false))
+        }
+        _ => None,
+    }
+}
+
+/// Process a non-merge revision (including root revisions), whose source
+/// commit's message is `message`.
 fn preprocess_linear(
     repo: &Repository,
     commit: &git2::Commit,
     config: &InferenceConfig,
+    message: &str,
 ) -> Result<RevisionChanges, git2::Error> {
     let cur_root = commit.tree()?;
     let cur_files = subtree(repo, &cur_root, "files");
@@ -1353,6 +1688,8 @@ fn preprocess_linear(
         new_path: Option<String>,
         old_contents: String,
         new_contents: String,
+        /// The new file's blob, for `unmodified_copy_source`.
+        new_id: Oid,
         old_struct: FilesStruct,
         new_struct: FilesStruct,
         /// The namespace for inference purposes.  This comes from the
@@ -1418,9 +1755,68 @@ fn preprocess_linear(
                 Some(_) => blob_string(repo, delta.new_file().id()),
                 None => String::new(),
             },
+            new_id: delta.new_file().id(),
             old_path,
             new_path,
         });
+    }
+
+    // Copies of files the revision doesn't change (see
+    // `unmodified_copy_source`), which are then copies as libgit2's are: the
+    // checks below keep them only if most of their content was copied.
+    if let (Some(parent_root), Some(parent_files)) = (&parent_root, &parent_files) {
+        let copies_said = says_copies(message);
+        let added: Vec<usize> = pending
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                p.kind == FileChangeKind::Added
+                    && token_file_lines(&p.new_contents).len() >= MIN_UNMODIFIED_COPY_TOKENS
+            })
+            .map(|(idx, _)| idx)
+            .take(MAX_UNMODIFIED_COPY_FILES)
+            .collect();
+        let searching = Instant::now();
+        COPY_SEARCH_FILES.fetch_add(added.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        for idx in added {
+            let p = &pending[idx];
+            let new_path = p.new_path.clone().unwrap_or_default();
+            let Some((source, same)) = unmodified_copy_source(
+                repo,
+                parent_root,
+                parent_files,
+                &new_path,
+                p.new_id,
+                &token_file_lines(&p.new_contents),
+                &p.namespace,
+                &p.new_struct.symbols,
+                copies_said,
+            ) else {
+                continue;
+            };
+            info!(
+                "Copy of unchanged {} -> {} ({})",
+                source,
+                new_path,
+                if same {
+                    "the same content"
+                } else {
+                    "the message says it copies"
+                }
+            );
+            let old_contents =
+                path_blob_string(repo, Some(parent_files), &source).unwrap_or_default();
+            let old_struct = load_files_struct(repo, parent_structs.as_ref(), &source);
+            let p = &mut pending[idx];
+            p.kind = FileChangeKind::Copied;
+            p.old_contents = old_contents;
+            p.old_struct = old_struct;
+            p.old_path = Some(source);
+        }
+        COPY_SEARCH_NANOS.fetch_add(
+            searching.elapsed().as_nanos() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 
     let mut inferences = infer_revision(&inputs_for(&pending), config);
@@ -1516,6 +1912,7 @@ fn preprocess_linear(
                 new_path: None,
                 old_contents: std::mem::take(&mut p.old_contents),
                 new_contents: String::new(),
+                new_id: Oid::ZERO_SHA1,
                 old_struct,
                 new_struct: FilesStruct::default(),
             });
@@ -2094,7 +2491,7 @@ fn thread_preprocess_revision(
     };
 
     let mut changes = if commit.parent_count() <= 1 {
-        preprocess_linear(syntax_repo, &commit, config)?
+        preprocess_linear(syntax_repo, &commit, config, &message)?
     } else {
         preprocess_merge(syntax_repo, &commit, config)?
     };
@@ -4655,6 +5052,84 @@ impl UnfinishedRevision {
     }
 }
 
+/// `--pairings SOURCE_REPO SYNTAX_REPO < SOURCE_REVS`: each linear source
+/// revision's file pairings (renames and copies), as its preprocessing decides
+/// them, and how long that took, without writing anything (ex: to check
+/// changes to the pairings on a tree's history; on THREADS threads, 4 by
+/// default), and then the time spent looking for copies from unchanged files
+/// (see `unmodified_copy_source`).
+fn print_pairings(source_path: &str, syntax_path: &str) {
+    let revs: Vec<Oid> = std::io::stdin()
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|line| Oid::from_str(line.trim()).ok())
+        .collect();
+    let threads = env::var("THREADS")
+        .ok()
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(4)
+        .max(1);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let started = Instant::now();
+    thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                let source = Repository::open(source_path).unwrap();
+                let syntax = Repository::open(syntax_path).unwrap();
+                let mapping = SourceMapping::open(&syntax, &NotesRefs::from_env(&syntax, "HEAD"));
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&rev) = revs.get(i) else {
+                        break;
+                    };
+                    let Some(commit) = mapping
+                        .lookup(&syntax, rev)
+                        .and_then(|syntax_rev| syntax.find_commit(syntax_rev).ok())
+                    else {
+                        println!("{} has no syntax commit", rev);
+                        continue;
+                    };
+                    if commit.parent_count() > 1 {
+                        println!("{} is a merge", rev);
+                        continue;
+                    }
+                    let message = source
+                        .find_commit(rev)
+                        .map(|c| c.message().unwrap_or("").to_string())
+                        .unwrap_or_default();
+                    let start = Instant::now();
+                    let changes =
+                        preprocess_linear(&syntax, &commit, &InferenceConfig::default(), &message);
+                    let elapsed = start.elapsed().as_secs_f64();
+                    let Ok(RevisionChanges::Linear { files, .. }) = changes else {
+                        println!("{} failed", rev);
+                        continue;
+                    };
+                    let mut out = format!("{} {:.3}s {} files", rev, elapsed, files.len());
+                    for file in &files {
+                        if matches!(file.kind, FileChangeKind::Renamed | FileChangeKind::Copied) {
+                            out.push_str(&format!(
+                                "\n  {:?} {} -> {}",
+                                file.kind,
+                                file.old_path.as_deref().unwrap_or_default(),
+                                file.new_path.as_deref().unwrap_or_default()
+                            ));
+                        }
+                    }
+                    println!("{}", out);
+                }
+            });
+        }
+    });
+    println!(
+        "{} revisions in {:.1}s; looking for copies from unchanged files: {:.3}s (threads' time) for {} added files",
+        revs.len(),
+        started.elapsed().as_secs_f64(),
+        COPY_SEARCH_NANOS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e9,
+        COPY_SEARCH_FILES.load(std::sync::atomic::Ordering::Relaxed)
+    );
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     // The history repos are ours and git fast-import already hashed what it
@@ -4677,6 +5152,10 @@ fn main() {
     unsafe { git2::opts::set_cache_max_size(4 << 30) }.unwrap();
 
     let args: Vec<_> = env::args().collect();
+    if args.len() == 4 && args[1] == "--pairings" {
+        print_pairings(&args[2], &args[3]);
+        return;
+    }
     if args.len() != 5 {
         eprintln!(
             "Usage: {} SOURCE_REPO SYNTAX_REPO TIMELINE_REPO REV_SUMMARIES_DIR",

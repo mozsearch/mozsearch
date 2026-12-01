@@ -296,7 +296,10 @@ pub struct PairingSupport {
     pub supported: u32,
 }
 
-fn is_content(line: &str) -> bool {
+/// Whether a token line is content (see `PairingSupport`): an identifier,
+/// a string, a comment's or text's word, but not punctuation, a keyword or
+/// boilerplate.
+pub fn is_content(line: &str) -> bool {
     matches!(
         split_token_line(line).effective_class(),
         TokenClass::Identifier | TokenClass::String | TokenClass::Comment | TokenClass::Text

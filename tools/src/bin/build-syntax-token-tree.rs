@@ -53,7 +53,7 @@ use tools::file_format::history::io_helpers::{
     read_record_file_contents, record_file_contents_to_string,
 };
 use tools::file_format::history::syntax_files_struct::{FileStructureHeader, FileStructureRow};
-use tools::file_format::history::syntax_symdex::{SymdexHeader, SymdexRecord};
+use tools::file_format::history::syntax_symdex::{SymdexHeader, SymdexRecord, symdex_file_path};
 use tools::git_notes::{NotesReader, NotesWriter};
 use tools::git_ops::{fast_import_git, history_compute_threads};
 use tools::history_stop::{STOPPED_EXIT_CODE, stop_requested};
@@ -66,7 +66,6 @@ use tools::source_mapping::{
     NOTES_BATCH_SIZE, NotesRefs, SourceMapping, notes_writer, point_branch_at,
     require_notes_for_existing_branch,
 };
-use tools::tree_sitter_support::boilerplate::escape_controls;
 use tools::tree_sitter_support::cst_tokenizer::{
     ContextMode, HyperTokenized, LanguageProfile, TOKENIZER_VERSION, hypertokenize_with_options,
 };
@@ -1471,108 +1470,6 @@ fn process_source_tree_changes(
     Ok(())
 }
 
-/// The directories grouping a pretty identifier's symdex files: three levels
-/// named by pairs of its first six characters (lowercased, and padded with "_"),
-/// like `timeline_tokens::token_timeline_path`, so that a namespace's directory
-/// doesn't get an entry for every top-level symbol, which git fast-import
-/// handles slowly.
-fn symdex_prefix_dir(pretty: &str) -> String {
-    let mut prefix: Vec<char> = pretty
-        .chars()
-        .flat_map(char::to_lowercase)
-        .take(6)
-        .map(|c| {
-            if c.is_alphanumeric() || c == '_' || c == '$' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    while prefix.len() < 6 {
-        prefix.push('_');
-    }
-    prefix
-        .chunks(2)
-        .map(|pair| pair.iter().collect::<String>())
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-#[test]
-fn test_symdex_prefix_dir() {
-    assert_eq!(symdex_prefix_dir("mozilla::dom::Foo"), "mo/zi/ll");
-    assert_eq!(symdex_prefix_dir("test_foo"), "te/st/_f");
-    assert_eq!(symdex_prefix_dir("Ab"), "ab/__/__");
-    assert_eq!(symdex_prefix_dir("../x.y"), "__/_x/_y");
-}
-
-/// The most bytes a path component of a symdex file can have (before its last
-/// one gets ".ndjson"); see `symdex_path_for_pretty`.
-const MAX_SYMDEX_SEGMENT_BYTES: usize = 128;
-
-/// Convert a pretty identifier into a relative path by turning each "::"
-/// delimited segment into a path component.  Segments are escaped so they
-/// can't introduce additional path components or be "." or "..", which is
-/// possible for things like INI section names.  Segments longer than
-/// `MAX_SYMDEX_SEGMENT_BYTES` are shortened to a prefix and a hash of the whole
-/// segment (the records have the whole pretty identifier): file systems limit
-/// names to 255 bytes, and firefox has many longer ones (ex: the section names
-/// of web-platform-tests metadata for WebGPU's conformance tests, which are
-/// test URLs with long queries).
-fn symdex_path_for_pretty(pretty: &str) -> String {
-    pretty
-        .split("::")
-        .map(|segment| {
-            // (Control characters too, which paths can't have, ex: NUL;
-            // tokenizers escape them in symbols' names anyway.)
-            let escaped = segment.replace('%', "%25").replace('/', "%2F");
-            let escaped = escape_controls(&escaped).into_owned();
-            let escaped = match escaped.as_str() {
-                "" | "." | ".." => escaped.replace('.', "%2E") + "%",
-                _ => escaped,
-            };
-            if escaped.len() <= MAX_SYMDEX_SEGMENT_BYTES {
-                return escaped;
-            }
-            let hash = Oid::hash_object(git2::ObjectType::Blob, segment.as_bytes())
-                .unwrap()
-                .to_string();
-            let mut end = MAX_SYMDEX_SEGMENT_BYTES - 17;
-            while !escaped.is_char_boundary(end) {
-                end -= 1;
-            }
-            format!("{}~{}", &escaped[..end], &hash[..16])
-        })
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-#[test]
-fn test_symdex_path_for_pretty() {
-    // (Control characters, which paths can't have.)
-    assert_eq!(symdex_path_for_pretty("#i\u{0}5"), "#i%005");
-    assert_eq!(
-        symdex_path_for_pretty("mozilla::dom::Foo"),
-        "mozilla/dom/Foo"
-    );
-    assert_eq!(
-        symdex_path_for_pretty("../x/test.html::a%20b"),
-        "..%2Fx%2Ftest.html/a%2520b"
-    );
-    assert_eq!(symdex_path_for_pretty("a::..::b"), "a/%2E%2E%/b");
-    assert_eq!(symdex_path_for_pretty("a::::b"), "a/%/b");
-    // Long segments are shortened, differently for different segments.
-    let long = format!("x.html?q={}", "é".repeat(100));
-    let other = format!("{}é", long);
-    let path = symdex_path_for_pretty(&format!("{}::b", long));
-    let (first, rest) = path.split_once('/').unwrap();
-    assert_eq!(rest, "b");
-    assert!(first.len() <= MAX_SYMDEX_SEGMENT_BYTES && first.starts_with("x.html?q=é"));
-    assert_ne!(first, symdex_path_for_pretty(&other));
-    assert_eq!(path, symdex_path_for_pretty(&format!("{}::b", long)));
-}
-
 /// Process the symdex data populated by `process_source_tree_changes` by
 /// modifying the contents of the "symdex" subtree of the syntax repo.
 ///
@@ -1609,12 +1506,7 @@ fn process_symdex_tree(
             if notes.files_to_filter.is_empty() && notes.symdex_records.is_empty() {
                 continue;
             }
-            let sym_path = PathBuf::from(format!(
-                "symdex/{}/{}/{}.ndjson",
-                lang,
-                symdex_prefix_dir(&pretty),
-                symdex_path_for_pretty(&pretty)
-            ));
+            let sym_path = PathBuf::from(symdex_file_path(&lang, &pretty));
             // The symdex starts out as the first parent's, even for merges,
             // whose other parents' versions of files are in `notes` (see
             // `note_propagated_records`).
