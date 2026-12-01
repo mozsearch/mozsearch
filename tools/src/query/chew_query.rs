@@ -410,6 +410,12 @@ pub fn chew_query(full_arg_str: &str) -> Result<QueryPipelineGroupBuilder> {
     // `Traverse::trees`.)
     let mut trees: Vec<String> = vec![];
     let mut excluded_trees: Vec<String> = vec![];
+    // (The macros assumed defined, `ifdef:`, and undefined, `ifndef:`, each
+    // as one term, of all of their values: ex: `ifndef:DEBUG
+    // ifndef:NIGHTLY_BUILD` as `ifndef:DEBUG,NIGHTLY_BUILD`, rather than the
+    // first's alone, which the steps' args keep; see `PipelineArgs::merge`.)
+    let mut ifdefs: Vec<String> = vec![];
+    let mut ifndefs: Vec<String> = vec![];
     // (The bare words (and other text: a negated word, a qualified name, a
     // word that isn't a term's), which are one phrase, in their order, as a
     // person's search's are (see `normalize`): several default terms gave
@@ -451,6 +457,8 @@ pub fn chew_query(full_arg_str: &str) -> Result<QueryPipelineGroupBuilder> {
                 Some(key) if key == "tree" && !is_qualified_name(&value) => {
                     trees.extend(value.split(',').map(str::to_string))
                 }
+                Some(key) if key == "ifdef" && !is_qualified_name(&value) => ifdefs.push(value),
+                Some(key) if key == "ifndef" && !is_qualified_name(&value) => ifndefs.push(value),
                 Some(key) if QUERY_CORE.term.contains_key(&key) && !is_qualified_name(&value) => {
                     builder.ingest_term(&key, &value)?;
                 }
@@ -470,6 +478,12 @@ pub fn chew_query(full_arg_str: &str) -> Result<QueryPipelineGroupBuilder> {
     }
     if !excluded_trees.is_empty() {
         builder.ingest_term("not-tree", &excluded_trees.join(","))?;
+    }
+    if !ifdefs.is_empty() {
+        builder.ingest_term("ifdef", &ifdefs.join(","))?;
+    }
+    if !ifndefs.is_empty() {
+        builder.ingest_term("ifndef", &ifndefs.join(","))?;
     }
     // (Groups, not non-capturing ones, which livegrep's `-file:` can't
     // parse.)
@@ -821,6 +835,25 @@ mod tests {
     /// The values the query's groups' commands get.
     fn values(query: &str) -> String {
         serde_json::to_string(&chew_query(query).unwrap().groups).unwrap()
+    }
+
+    /// Repeated `ifndef:` (and `ifdef:`) terms are one term, of all of their
+    /// values, as their comma-separated lists are, rather than the first's.
+    #[test]
+    fn test_repeated_ifdefs() {
+        let repeated =
+            values("MOZ_CRASH ifndef:DEBUG ifndef:MOZ_DIAGNOSTIC_ASSERT_ENABLED,NIGHTLY_BUILD");
+        assert_eq!(
+            repeated,
+            values("MOZ_CRASH ifndef:DEBUG,MOZ_DIAGNOSTIC_ASSERT_ENABLED,NIGHTLY_BUILD")
+        );
+        assert!(
+            repeated.contains("\"ifndef\":[\"DEBUG,MOZ_DIAGNOSTIC_ASSERT_ENABLED,NIGHTLY_BUILD\"")
+        );
+        assert!(
+            values("Foo ifdef:XP_WIN ifdef:NIGHTLY_BUILD")
+                .contains("\"ifdef\":[\"XP_WIN,NIGHTLY_BUILD\"")
+        );
     }
 
     #[test]

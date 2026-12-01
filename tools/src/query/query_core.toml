@@ -558,7 +558,8 @@ args.case-sensitive = true
 # text and the semantic results the query searches, if it does.
 # Only the lines compiled with macros undefined (`ifndef:DEBUG`, ex: the
 # uses of `MOZ_CRASH` a release build compiles, outside `#ifdef DEBUG`s) or
-# defined (`ifdef:XP_WIN`), comma-separated, by their preprocessor
+# defined (`ifdef:XP_WIN`), comma-separated or repeated (chew_query joins
+# them: `ifndef:DEBUG ifndef:NIGHTLY_BUILD`), by their preprocessor
 # conditionals: a line in a branch whose condition can't hold then (ex:
 # `defined(DEBUG)`, or `DEBUG`, its value) is left out, but not one whose
 # conditions they don't decide (ex: other macros').  Of the semantic results,
