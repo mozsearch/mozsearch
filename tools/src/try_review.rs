@@ -15,7 +15,7 @@
 //! (which the CDN's browser check could answer; see waf-notes.md), but for
 //! the review's marks, which are the browser's (IndexedDB).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -56,7 +56,7 @@ pub struct FileDiff {
     /// Its path before, if it's renamed (or copied).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_path: Option<String>,
-    /// "added", "removed", "renamed", "changed", or "binary".
+    /// "added", "removed", "renamed", "copied", "changed", or "binary".
     pub status: String,
     pub hunks: Vec<Hunk>,
 }
@@ -411,7 +411,7 @@ pub fn parse_diff(text: &str) -> Vec<FileDiff> {
             file.status = "renamed".to_string();
         } else if let Some(path) = line.strip_prefix("copy from ") {
             file.old_path = Some(diff_path(path));
-            file.status = "renamed".to_string();
+            file.status = "copied".to_string();
         } else if let Some(path) = line
             .strip_prefix("rename to ")
             .or_else(|| line.strip_prefix("copy to "))
@@ -486,14 +486,128 @@ pub fn commit_diff_data(
     let date = chrono::DateTime::from_timestamp(time.seconds(), 0)
         .map(|date| date.to_rfc3339())
         .unwrap_or_default();
+    let mut files = parse_diff(&crate::git_ops::decode_bytes(output.stdout));
+    if let (Some(history), Some(parent)) = (&git.history, &parent) {
+        files = history_paired(
+            files,
+            &|path| history.continued_from(commit.id(), path),
+            &|old_path, path| {
+                pair_diff(
+                    tree_config.get_git_path().ok()?,
+                    parent,
+                    old_path,
+                    &rev,
+                    path,
+                )
+            },
+        );
+    }
     Ok(CommitDiff {
         rev,
         parent,
         author: author.name().unwrap_or("").to_string(),
         date,
         message: String::from_utf8_lossy(commit.message_bytes()).into_owned(),
-        files: parse_diff(&crate::git_ops::decode_bytes(output.stdout)),
+        files,
     })
+}
+
+/// The most of a commit's files whose changes are those from the files the
+/// history continued them from (see `history_paired`).
+const MAX_HISTORY_PAIRS: usize = 200;
+
+/// A commit's files' changes (git's, `git diff-tree -M`'s) as its history
+/// pairs its files: a file the history continued from another file in the
+/// commit (see `TreeHistory::continued_from`) which git shows as added (ex: a
+/// copy of a file the commit doesn't change, which git only finds with
+/// `--find-copies-harder`) or as changed (ex: one of two files whose contents
+/// the commit swaps, which git only pairs with `-B`, which shows other files'
+/// big changes as whole rewrites) has its changes from that file
+/// (`pair_diff`'s): it's renamed if git shows that file as removed (which is
+/// then the rename's), or the history continued that file from another too
+/// (ex: swapped files), else copied.  `continued_from` gives the path a file
+/// was continued from, and `pair_diff` the changes of a pair of files.
+pub fn history_paired(
+    files: Vec<FileDiff>,
+    continued_from: &dyn Fn(&str) -> Option<String>,
+    pair_diff: &dyn Fn(&str, &str) -> Option<FileDiff>,
+) -> Vec<FileDiff> {
+    let mut pairs: HashMap<String, String> = HashMap::new();
+    for file in &files {
+        if pairs.len() >= MAX_HISTORY_PAIRS {
+            break;
+        }
+        if matches!(file.status.as_str(), "added" | "changed")
+            && let Some(old_path) = continued_from(&file.path)
+        {
+            pairs.insert(file.path.clone(), old_path);
+        }
+    }
+    if pairs.is_empty() {
+        return files;
+    }
+    let removed: HashSet<String> = files
+        .iter()
+        .filter(|file| file.status == "removed")
+        .map(|file| file.path.clone())
+        .collect();
+    let renamed_from: HashSet<&String> = pairs
+        .values()
+        .filter(|old_path| removed.contains(*old_path) || pairs.contains_key(*old_path))
+        .collect();
+    let mut paired = vec![];
+    for file in files {
+        if file.status == "removed" && renamed_from.contains(&file.path) {
+            continue;
+        }
+        let Some(old_path) = pairs.get(&file.path) else {
+            paired.push(file);
+            continue;
+        };
+        // (An identical copy's diff is empty.)
+        let mut pair = pair_diff(old_path, &file.path).unwrap_or_default();
+        pair.path = file.path;
+        pair.old_path = Some(old_path.clone());
+        pair.status = if renamed_from.contains(old_path) {
+            "renamed"
+        } else {
+            "copied"
+        }
+        .to_string();
+        paired.push(pair);
+    }
+    paired
+}
+
+/// The changes from `old_path` in `parent` to `path` in `rev`, as
+/// `commit_diff_data` gets a commit's (with the system git, and its options),
+/// for `history_paired`.
+fn pair_diff(
+    git_path: &str,
+    parent: &str,
+    old_path: &str,
+    rev: &str,
+    path: &str,
+) -> Option<FileDiff> {
+    let output = std::process::Command::new("git")
+        .arg("diff")
+        .arg("--patience")
+        .arg("--no-prefix")
+        .arg(format!("-U{}", CONTEXT_LINES))
+        .arg(format!("{}:{}", parent, old_path))
+        .arg(format!("{}:{}", rev, path))
+        .current_dir(git_path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(
+        parse_diff(&crate::git_ops::decode_bytes(output.stdout))
+            .into_iter()
+            .next()
+            .unwrap_or_default(),
+    )
 }
 
 /// A hunk of a diff with all of its file as context (ex: the data API's
@@ -4380,6 +4494,10 @@ fn file_html(
             r#" <span class="tr-file-status">renamed from {}</span>"#,
             escape(file.old_path.as_deref().unwrap_or(""))
         ),
+        "copied" => format!(
+            r#" <span class="tr-file-status">copied from {}</span>"#,
+            escape(file.old_path.as_deref().unwrap_or(""))
+        ),
         "binary" => r#" <span class="tr-file-status">binary</span>"#.to_string(),
         _ => String::new(),
     };
@@ -5274,6 +5392,66 @@ Binary files img.png and img.png differ
         assert_eq!(files[2].old_path.as_deref(), Some("old.txt"));
         assert_eq!(files[2].status, "renamed");
         assert_eq!(files[3].status, "binary");
+    }
+
+    /// A commit's files as its history pairs them (see `history_paired`): a
+    /// copy of a file it doesn't change, files whose contents it swaps, and a
+    /// rename git found too; the others are as git shows them.
+    #[test]
+    fn test_history_paired() {
+        let file = |path: &str, status: &str| FileDiff {
+            path: path.to_string(),
+            status: status.to_string(),
+            hunks: vec![Hunk::default()],
+            ..FileDiff::default()
+        };
+        let files = vec![
+            file("dom/Inner.cpp", "added"),
+            file("gfx/Child.h", "changed"),
+            file("gfx/Parent.h", "changed"),
+            file("new.txt", "added"),
+            file("old.txt", "removed"),
+            file("plain.cpp", "changed"),
+        ];
+        let continued_from = |path: &str| -> Option<String> {
+            match path {
+                "dom/Inner.cpp" => Some("dom/Window.cpp"),
+                "gfx/Child.h" => Some("gfx/Parent.h"),
+                "gfx/Parent.h" => Some("gfx/Child.h"),
+                "new.txt" => Some("old.txt"),
+                _ => None,
+            }
+            .map(str::to_string)
+        };
+        // (Identical files' changes are none.)
+        let pair_diff = |old: &str, _path: &str| -> Option<FileDiff> {
+            (old != "dom/Window.cpp").then(|| FileDiff {
+                hunks: vec![Hunk::default(), Hunk::default()],
+                ..FileDiff::default()
+            })
+        };
+        let paired = history_paired(files, &continued_from, &pair_diff);
+        let summary: Vec<(&str, Option<&str>, &str, usize)> = paired
+            .iter()
+            .map(|f| {
+                (
+                    f.path.as_str(),
+                    f.old_path.as_deref(),
+                    f.status.as_str(),
+                    f.hunks.len(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("dom/Inner.cpp", Some("dom/Window.cpp"), "copied", 0),
+                ("gfx/Child.h", Some("gfx/Parent.h"), "renamed", 2),
+                ("gfx/Parent.h", Some("gfx/Child.h"), "renamed", 2),
+                ("new.txt", Some("old.txt"), "renamed", 2),
+                ("plain.cpp", None, "changed", 1),
+            ]
+        );
     }
 
     #[test]

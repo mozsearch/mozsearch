@@ -143,6 +143,22 @@ impl TreeHistory {
             .flatten()
     }
 
+    /// The path `path`'s file was continued from in `source_rev`, if the
+    /// history renamed or copied it from another file in that revision: its
+    /// file sentinel's predecessor's path (see `timeline_annotated`), ex: of
+    /// a copy of a file the revision doesn't change, which git's diffs
+    /// (without `--find-copies-harder`) show as an addition, or of one of two
+    /// files whose contents the revision swaps, which they show as rewrites.
+    pub fn continued_from(&self, source_rev: Oid, path: &str) -> Option<String> {
+        let annotated = self.annotated(source_rev, path)?;
+        let mut sentinel = decode_annotated(&annotated).ok()?.into_iter().next()?;
+        sentinel.introduced.resolve_path(path);
+        let mut predecessor = sentinel.predecessor?;
+        predecessor.resolve_path(path);
+        (sentinel.introduced.source_rev == source_rev.to_string() && predecessor.path != path)
+            .then(|| predecessor.path.into_owned())
+    }
+
     /// The history representation of `path` as of `timeline_commit`, or None
     /// if the history doesn't have the file (ex: binary files, or files the
     /// history configuration excludes).
