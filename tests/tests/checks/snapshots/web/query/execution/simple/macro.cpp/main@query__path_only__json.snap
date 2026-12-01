@@ -1,0 +1,20 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(frb).unwrap()"
+input_file: inputs/web/query/execution/simple/macro.cpp/query__path_only__json
+---
+{
+  "path_kind_results": [
+    {
+      "path_kind": "normal",
+      "file_names": [
+        "cpp/range-from-macro.cpp",
+        "cpp/range-with-macro.cpp",
+        "enummacro.cpp",
+        "macro.cpp"
+      ],
+      "kind_groups": []
+    }
+  ],
+  "content_type": "text/html"
+}

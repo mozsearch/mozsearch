@@ -534,6 +534,22 @@ pub fn chew_query(full_arg_str: &str) -> Result<QueryPipelineGroupBuilder> {
                 .is_none_or(|group| group.junction.as_deref() != Some("compile"))
         });
     }
+    // (A query of only paths, ex: `path:dom/quota/`, has a file search of
+    // its own, of the files in them, which `pathre:` amends, as it does a
+    // query's searches.)
+    if builder.groups.is_empty()
+        && builder.amends.iter().any(|(group, command, args)| {
+            group == "file-search"
+                && command == "search-files"
+                && args.named_args.contains_key("pathre")
+        })
+    {
+        builder.ensure_pipeline_step(
+            "file-search".to_string(),
+            "search-files".to_string(),
+            PipelineArgs::default(),
+        );
+    }
     // (Amending the steps the terms added.)
     for (group_name, command, args) in std::mem::take(&mut builder.amends) {
         if let Some(segment) = builder.groups.get_mut(&group_name).and_then(|group| {
@@ -835,6 +851,44 @@ mod tests {
     /// The values the query's groups' commands get.
     fn values(query: &str) -> String {
         serde_json::to_string(&chew_query(query).unwrap().groups).unwrap()
+    }
+
+    /// `path:` amends the query's searches: an identifier's or a symbol's has
+    /// no text search (which, without text, was an error), nor a file search
+    /// (of every file in the path), but a query of only paths lists their
+    /// files.
+    #[test]
+    fn test_path_amends() {
+        for query in [
+            "id:MOZ_CRASH path:dom",
+            "symbol:_ZL12MOZ_NoReturni path:dom",
+        ] {
+            let plan = values(query);
+            assert!(
+                !plan.contains("search-text") && !plan.contains("search-files"),
+                "{}",
+                plan
+            );
+            assert!(plan.contains("\"pathre\":[\"dom"), "{}", plan);
+        }
+        let files = values("path:dom/quota/");
+        assert!(
+            files.contains("search-files") && !files.contains("search-text"),
+            "{}",
+            files
+        );
+        assert!(files.contains("\"pathre\":[\"dom/quota/"), "{}", files);
+        // (Text is still searched in the paths: the files' paths, their
+        // text, the semantic results and the token's removals.)
+        let text = values("Foo path:dom/");
+        assert!(
+            text.contains("search-text") && text.contains("search-files"),
+            "{}",
+            text
+        );
+        assert_eq!(text.matches("\"pathre\":[\"dom/").count(), 4, "{}", text);
+        // (A query of only paths left out has no search.)
+        assert_eq!(values("-path:dom/"), "{}");
     }
 
     /// Repeated `ifndef:` (and `ifdef:`) terms are one term, of all of their

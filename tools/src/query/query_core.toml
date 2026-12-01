@@ -473,11 +473,15 @@ args.subclass-local-limit = "$0"
 # "validateprincipal" in their paths), the text in those files, and the
 # semantic results' in them (once their symbols are expanded, ex: the
 # overrides in them).  The token's history is the whole tree's, so with a
-# path, the results have no note of its removals.
+# path, the results have no note of its removals.  (Amending the searches,
+# but a query of only paths, ex: `path:dom/quota/`, lists their files; see
+# chew_query.rs.  So `id:Foo path:dom/` has no text search, which without
+# text was an error.)
 [term.pathre]
 incremental = true
 [[term.pathre.group.file-search]]
 command = "search-files"
+amend = true
 args.pathre = "$0"
 [[term.pathre.group.semantic-search]]
 command = "crossref-expand"
@@ -489,6 +493,7 @@ amend = true
 args.pathre = "$0"
 [[term.pathre.group.text-search]]
 command = "search-text"
+amend = true
 args.pathre = "$0"
 [[term.pathre.group.history-grep]]
 command = "history-grep"

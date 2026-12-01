@@ -1,0 +1,1 @@
+query "path:macro.cpp" | normalize-unstable-data
