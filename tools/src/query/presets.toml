@@ -1,0 +1,19 @@
+# Query presets: `/{tree}/query/{preset}?q=...` runs the query with its
+# preset's terms added (`default`, the query page's, adds none), ex: a team's
+# or a platform's scope, which the page names, and whose query box and links
+# keep it (see pipeline-server.rs's `handle_query`).
+
+# (An experiment, for people working on mobile platforms' code, ex:
+# GeckoView's: the results in the files Android's or iOS's builds analyze or
+# package, or which aren't platform-specific, rather than those only other
+# platforms' do, ex: desktop front-end code; see the `platform:` term.  The
+# results' "Platforms" facet narrows them to those only theirs do, and the
+# `platform-only:` term, if the result limits keep those out.)
+[preset.mobile]
+terms = "platform:mobile"
+description = "the files Android's or iOS's builds analyze or package, or which aren't platform-specific"
+
+# (Android's alone, ex: GeckoView's and Fenix's, without iOS's.)
+[preset.android]
+terms = "platform:android"
+description = "the files Android's builds analyze or package, or which aren't platform-specific"

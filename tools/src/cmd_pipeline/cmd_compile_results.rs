@@ -1462,6 +1462,8 @@ mod tests {
                 "interpretation": null.clone(),
                 "dwim": null.clone(),
                 "preset": "default",
+                "preset_terms": "",
+                "preset_description": "",
                 "tree": "tests",
                 "search_tree": "tests",
                 "search_url": "/tests/search",

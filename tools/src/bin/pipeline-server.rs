@@ -516,9 +516,18 @@ async fn handle_query(
         }
     };
 
-    if preset.as_str() != "default" {
-        return Ok((StatusCode::NOT_FOUND, format!("No such preset: {}", preset)).into_response());
-    }
+    // (A preset's terms, which the query gets; see query/presets.toml.)
+    let preset_def = match preset.as_str() {
+        "default" => None,
+        name => match tools::query::presets::preset(name) {
+            Some(preset_def) => Some(preset_def),
+            None => {
+                return Ok(
+                    (StatusCode::NOT_FOUND, format!("No such preset: {}", preset)).into_response(),
+                );
+            }
+        },
+    };
 
     let maybe_log = params.contains_key("debug");
     let logged_span: Option<LoggedSpan> = if maybe_log {
@@ -527,11 +536,21 @@ async fn handle_query(
         None
     };
 
-    let query = match params.get("q") {
+    let user_query = match params.get("q") {
         Some(q) => q,
         None => {
             return Ok((StatusCode::BAD_REQUEST, "No 'q' parameter, no results!").into_response());
         }
+    };
+    // (What runs, with the preset's terms; the page and its links have the
+    // person's own query, which the preset's page adds them to.)
+    let with_preset;
+    let query: &String = match preset_def {
+        Some(preset_def) => {
+            with_preset = format!("{} {}", user_query, preset_def.terms);
+            &with_preset
+        }
+        None => user_query,
     };
 
     // A query in a try push's context, `rev` being the head of its stack
@@ -715,7 +734,10 @@ async fn handle_query(
     // person; see `tools::typos`.)
     let corrections =
         match make_html && too_expensive.is_none() && problem.is_none() && finds_nothing(&result) {
-            true => server.typo_corrections(query).await.unwrap_or_default(),
+            true => server
+                .typo_corrections(user_query)
+                .await
+                .unwrap_or_default(),
             false => vec![],
         };
 
@@ -769,7 +791,7 @@ async fn handle_query(
         };
         let graph_facets = match &result {
             PipelineValues::GraphInput(graphs) => {
-                graph_facets_value(&tree, &preset, query, rev.map(String::as_str), graphs)
+                graph_facets_value(&tree, &preset, user_query, rev.map(String::as_str), graphs)
             }
             _ => Value::Null,
         };
@@ -820,10 +842,13 @@ async fn handle_query(
         // What the query was before it was normalized (by `/search`; see
         // web-server.rs's `query_url`), and what normalizing changed, if it's
         // reproducible (else the input is only shown).
-        let interpretation = match params.get("input").filter(|input| input.trim() != query) {
+        let interpretation = match params
+            .get("input")
+            .filter(|input| input.trim() != user_query)
+        {
             Some(input) => {
                 let normalization = normalize_input(input);
-                let changes = match &normalization.query == query {
+                let changes = match &normalization.query == user_query {
                     true => normalization.changes,
                     false => vec![],
                 };
@@ -834,7 +859,9 @@ async fn handle_query(
 
         let globals = liquid::object!({
             "results": result_value,
-            "query": query.clone(),
+            "query": user_query.clone(),
+            "preset_terms": preset_def.map_or("", |preset_def| preset_def.terms.as_str()),
+            "preset_description": preset_def.map_or("", |preset_def| preset_def.description.as_str()),
             "interpretation": interpretation,
             "dwim": dwim.map(|target| json!({ "url": target.url, "description": target.description })),
             "preset": preset.clone(),

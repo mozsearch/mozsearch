@@ -33,6 +33,12 @@
     {%- else %}
     {% include 'navigation_panel.liquid' expanded: false, panel: null %}
     {%- endif %}
+    {%- if preset_terms != "" %}
+    <div class="query-preset">
+      The {{ preset | escape }} preset's results: {{ preset_description | escape }}
+      (<code>{{ preset_terms | escape }}</code>; <a href="/{{ tree }}/query/default?q={{ query | url_encode }}">without it</a>).
+    </div>
+    {%- endif %}
     {%- if search_rev != empty %}
     <div class="query-try-context">
       Searching try push <a href="/{{tree}}/{{ try_push_path | escape }}">{{ try_push | escape }}</a>

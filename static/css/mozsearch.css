@@ -3846,6 +3846,7 @@ h2.sp-called-heading {
 }
 /* A query in a try push's context (see query_results.liquid). */
 .query-try-context,
+.query-preset,
 .query-interpretation,
 .query-too-expensive,
 .query-problem {
