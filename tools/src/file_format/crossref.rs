@@ -219,6 +219,35 @@ impl CrossrefData {
             }
         }
     }
+
+    /// Keep only the results' lines `keep` keeps (ex: those a query's
+    /// `ifndef:` doesn't leave out, by their preprocessor conditionals; see
+    /// `PpAssumptions`), and their files and kinds with any left.
+    pub fn retain_lines(&mut self, keep: &dyn Fn(&crate::file_format::analysis::SearchResult) -> bool) {
+        for results in [
+            &mut self.uses,
+            &mut self.definitions,
+            &mut self.assignments,
+            &mut self.declarations,
+            &mut self.forwards,
+            &mut self.idl,
+            &mut self.idl_partial,
+            &mut self.glean,
+            &mut self.aliases,
+            &mut self.doc_defs,
+            &mut self.doc_uses,
+        ] {
+            if let Some(list) = results {
+                for result in list.iter_mut() {
+                    result.lines.retain(|line| keep(line));
+                }
+                list.retain(|result| !result.lines.is_empty());
+                if list.is_empty() {
+                    *results = None;
+                }
+            }
+        }
+    }
 }
 
 /// What a try push changes about a symbol's crossref data (see `try_delta`):

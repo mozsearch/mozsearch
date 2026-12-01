@@ -1,0 +1,98 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(frb).unwrap()"
+input_file: inputs/web/query/execution/simple/cpp/context-menu-search-merge.cpp/query__func__json
+---
+{
+  "path_kind_results": [
+    {
+      "path_kind": "normal",
+      "file_names": [],
+      "kind_groups": [
+        {
+          "kind": "Definitions",
+          "pretty": "search_merge::func",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "cpp/context-menu-search-merge.cpp",
+              "line_spans": [
+                {
+                  "key_line": 47,
+                  "line_range": [
+                    47,
+                    47
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >void</span> <span class=\"syn_def\" data-symbols=\"_ZN12search_merge4funcERKNS_3ns31CE,_ZN12search_merge4funcERKNS_3ns21CE,_ZN12search_merge4funcERKNS_3ns11CE\" data-confidences=\"[&quot;concrete&quot;,&quot;concrete&quot;,&quot;concrete&quot;]\"><mark class=\"query-hit\">func</mark></span>(<span class=\"syn_reserved\" >const</span> <span data-symbols=\"M_95d287f5abe8cfda,M_55c187f5abe8cfda,M_a79a77f5abe8cfda\" data-confidences=\"[&quot;concrete&quot;,&quot;concrete&quot;,&quot;concrete&quot;]\">ns</span>::<span class=\"syn_type syn_type syn_type\" data-symbols=\"T_search_merge::ns1::C,T_search_merge::ns2::C,T_search_merge::ns3::C\" data-confidences=\"[&quot;concrete&quot;,&quot;concrete&quot;,&quot;concrete&quot;]\">C</span>&amp; <span data-symbols=\"V_bdf4c32139c79980_0\" data-confidences=\"[&quot;concrete&quot;]\">p</span>) {\n</code>\n</div>\n",
+                  "context": "search_merge",
+                  "contextsym": "NS_search_merge",
+                  "hits": [
+                    [
+                      5,
+                      9
+                    ]
+                  ],
+                  "pp": [
+                    "defined(DEBUG)"
+                  ]
+                },
+                {
+                  "key_line": 54,
+                  "line_range": [
+                    54,
+                    54
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >void</span> <span class=\"syn_def\" data-symbols=\"_ZN12search_merge4funcERKNS_3ns41CE\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">func</mark></span>(<span class=\"syn_reserved\" >const</span> <span data-symbols=\"M_831b87f5abe8cfda\" data-confidences=\"[&quot;concrete&quot;]\">ns</span>::<span class=\"syn_type\" data-symbols=\"T_search_merge::ns4::C\" data-confidences=\"[&quot;concrete&quot;]\">C</span>&amp; <span data-symbols=\"V_af5b9af7948532ad_0\" data-confidences=\"[&quot;concrete&quot;]\">p</span>) {\n</code>\n</div>\n",
+                  "context": "search_merge",
+                  "contextsym": "NS_search_merge",
+                  "hits": [
+                    [
+                      5,
+                      9
+                    ]
+                  ],
+                  "pp": [
+                    "!defined(DEBUG)"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Uses",
+          "pretty": "search_merge::func",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "cpp/context-menu-search-merge.cpp",
+              "line_spans": [
+                {
+                  "key_line": 61,
+                  "line_range": [
+                    61,
+                    61
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span data-symbols=\"_ZN12search_merge4funcERKNS_3ns31CE,_ZN12search_merge4funcERKNS_3ns41CE,_ZN12search_merge4funcERKNS_3ns21CE,_ZN12search_merge4funcERKNS_3ns11CE\" data-confidences=\"[&quot;concrete&quot;,&quot;concrete&quot;,&quot;concrete&quot;,&quot;concrete&quot;]\"><mark class=\"query-hit\">func</mark></span>(<span data-symbols=\"V_715397f5abe8cfda_d16b2\" data-confidences=\"[&quot;concrete&quot;]\">x</span>);\n</code>\n</div>\n",
+                  "context": "search_merge::caller",
+                  "contextsym": "_ZN12search_merge6callerEv",
+                  "hits": [
+                    [
+                      0,
+                      4
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "content_type": "text/html",
+  "text_pattern": {
+    "re": "search_merge::func",
+    "case_sensitive": false
+  }
+}

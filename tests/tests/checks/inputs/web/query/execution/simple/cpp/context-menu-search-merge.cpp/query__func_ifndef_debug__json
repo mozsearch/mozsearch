@@ -1,0 +1,1 @@
+query "ifndef:DEBUG 'search_merge::func'" | normalize-unstable-data

@@ -5,7 +5,7 @@
 //! be faceted by) what they're conditional on.  From the text alone, so for
 //! every branch, whether or not a build compiles it, and for any revision.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use super::cst_tokenizer::{default_profile_for_path, ends_in_block_comment};
@@ -453,6 +453,288 @@ fn is_identifier(text: &str) -> bool {
         && !text.starts_with(|c: char| c.is_ascii_digit())
 }
 
+/// What a query assumes of macros, for its results' lines' preprocessor
+/// conditionals (see `ConditionalStacks`; the query language's `ifdef:` and
+/// `ifndef:`): which it assumes are defined, and which aren't (ex:
+/// `ifndef:DEBUG`, for what a release build compiles).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PpAssumptions {
+    pub defined: HashSet<String>,
+    pub undefined: HashSet<String>,
+}
+
+impl PpAssumptions {
+    /// The assumptions of `ifdef` and `ifndef` lists of macros (each
+    /// comma-separated, ex: `DEBUG,MOZ_DEBUG`), if they name any.
+    pub fn from_lists(ifdef: Option<&str>, ifndef: Option<&str>) -> Option<Self> {
+        let names = |list: Option<&str>| -> HashSet<String> {
+            list.unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        let assumptions = PpAssumptions {
+            defined: names(ifdef),
+            undefined: names(ifndef),
+        };
+        (!assumptions.defined.is_empty() || !assumptions.undefined.is_empty())
+            .then_some(assumptions)
+    }
+
+    /// Whether a line in the branches of `stack` (its conditions, outermost
+    /// first) can't be compiled, as one of its conditions can't hold under
+    /// the assumptions (ex: `defined(DEBUG)`, or `DEBUG`, a macro's value,
+    /// with `DEBUG` undefined); a condition they don't decide (ex: of other
+    /// macros, or a comparison of a macro assumed defined) doesn't.
+    pub fn excludes(&self, stack: &[String]) -> bool {
+        stack
+            .iter()
+            .any(|condition| self.holds(condition) == Some(false))
+    }
+
+    /// Whether a normalized condition (see `normalize_condition`) holds under
+    /// the assumptions: true or false, or None if they don't decide it (or
+    /// it isn't one this understands).
+    pub fn holds(&self, condition: &str) -> Option<bool> {
+        let tokens = pp_tokens(condition)?;
+        let mut parser = PpParser {
+            tokens: &tokens,
+            at: 0,
+            assumptions: self,
+        };
+        let value = parser.or()?;
+        // (All of it, or it isn't understood.)
+        (parser.at == tokens.len()).then_some(value)?
+    }
+}
+
+/// A token of a preprocessor condition (see `PpAssumptions::holds`).
+#[derive(Clone, Debug, PartialEq)]
+enum PpToken {
+    Ident(String),
+    Number(i64),
+    Not,
+    And,
+    Or,
+    Open,
+    Close,
+    /// Another operator (ex: `==`, `+`), whose expressions aren't decided.
+    Op,
+}
+
+/// A condition's tokens, if it's made of what they are.
+fn pp_tokens(condition: &str) -> Option<Vec<PpToken>> {
+    let chars: Vec<char> = condition.chars().collect();
+    let mut tokens = vec![];
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if c.is_whitespace() {
+            i += 1;
+        } else if c.is_ascii_alphabetic() || c == '_' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            tokens.push(PpToken::Ident(chars[start..i].iter().collect()));
+        } else if c.is_ascii_digit() {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '\'') {
+                i += 1;
+            }
+            let text: String = chars[start..i].iter().filter(|c| **c != '\'').collect();
+            let digits = text.trim_end_matches(|c: char| matches!(c, 'u' | 'U' | 'l' | 'L'));
+            let value = match digits
+                .strip_prefix("0x")
+                .or_else(|| digits.strip_prefix("0X"))
+            {
+                Some(hex) => i64::from_str_radix(hex, 16).ok(),
+                None => digits.parse::<i64>().ok(),
+            };
+            match value {
+                Some(value) => tokens.push(PpToken::Number(value)),
+                None => tokens.push(PpToken::Op),
+            }
+        } else if (c == '&' && next == Some('&')) || (c == '|' && next == Some('|')) {
+            tokens.push(match c {
+                '&' => PpToken::And,
+                _ => PpToken::Or,
+            });
+            i += 2;
+        } else if c == '!' && next != Some('=') {
+            tokens.push(PpToken::Not);
+            i += 1;
+        } else if c == '(' {
+            tokens.push(PpToken::Open);
+            i += 1;
+        } else if c == ')' {
+            tokens.push(PpToken::Close);
+            i += 1;
+        } else if "=!<>+-*/%&|^?:~".contains(c) {
+            // (Two-character operators are one.)
+            i += match (c, next) {
+                ('=' | '!' | '<' | '>', Some('=')) | ('<', Some('<')) | ('>', Some('>')) => 2,
+                _ => 1,
+            };
+            tokens.push(PpToken::Op);
+        } else {
+            return None;
+        }
+    }
+    Some(tokens)
+}
+
+/// A recursive-descent parser of a condition's tokens, whose values are
+/// three-valued (`Some(true)`, `Some(false)`, or `None`, undecided), wrapped
+/// once more for whether it parsed (`None`, it didn't).
+struct PpParser<'a> {
+    tokens: &'a [PpToken],
+    at: usize,
+    assumptions: &'a PpAssumptions,
+}
+
+impl PpParser<'_> {
+    fn peek(&self) -> Option<&PpToken> {
+        self.tokens.get(self.at)
+    }
+
+    fn or(&mut self) -> Option<Option<bool>> {
+        let mut value = self.and()?;
+        while self.peek() == Some(&PpToken::Or) {
+            self.at += 1;
+            let other = self.and()?;
+            value = match (value, other) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (Some(false), Some(false)) => Some(false),
+                _ => None,
+            };
+        }
+        Some(value)
+    }
+
+    fn and(&mut self) -> Option<Option<bool>> {
+        let mut value = self.unary()?;
+        while self.peek() == Some(&PpToken::And) {
+            self.at += 1;
+            let other = self.unary()?;
+            value = match (value, other) {
+                (Some(false), _) | (_, Some(false)) => Some(false),
+                (Some(true), Some(true)) => Some(true),
+                _ => None,
+            };
+        }
+        Some(value)
+    }
+
+    fn unary(&mut self) -> Option<Option<bool>> {
+        if self.peek() == Some(&PpToken::Not) {
+            self.at += 1;
+            return self.unary().map(|value| value.map(|value| !value));
+        }
+        let value = self.primary()?;
+        // (An operand of another operator, ex: `X >= 3`: undecided, through
+        // the end of its operands, up to the next `&&` or `||`, or the `)`
+        // closing a group it's in.)
+        if self.peek() == Some(&PpToken::Op) {
+            let mut depth = 0;
+            while let Some(token) = self.peek() {
+                match token {
+                    PpToken::And | PpToken::Or if depth == 0 => break,
+                    PpToken::Close if depth == 0 => break,
+                    PpToken::Open => depth += 1,
+                    PpToken::Close => depth -= 1,
+                    _ => {}
+                }
+                self.at += 1;
+            }
+            return Some(None);
+        }
+        Some(value)
+    }
+
+    fn primary(&mut self) -> Option<Option<bool>> {
+        match self.peek()?.clone() {
+            PpToken::Open => {
+                self.at += 1;
+                let value = self.or()?;
+                if self.peek() != Some(&PpToken::Close) {
+                    return None;
+                }
+                self.at += 1;
+                Some(value)
+            }
+            PpToken::Number(n) => {
+                self.at += 1;
+                Some(Some(n != 0))
+            }
+            PpToken::Ident(name) if name == "defined" => {
+                self.at += 1;
+                let parenthesized = self.peek() == Some(&PpToken::Open);
+                if parenthesized {
+                    self.at += 1;
+                }
+                let Some(PpToken::Ident(macro_name)) = self.peek().cloned() else {
+                    return None;
+                };
+                self.at += 1;
+                if parenthesized {
+                    if self.peek() != Some(&PpToken::Close) {
+                        return None;
+                    }
+                    self.at += 1;
+                }
+                Some(self.defined(&macro_name))
+            }
+            PpToken::Ident(name) => {
+                self.at += 1;
+                // (A function-like macro's call, ex: `__has_feature(x)`:
+                // undecided.)
+                if self.peek() == Some(&PpToken::Open) {
+                    let mut depth = 0;
+                    while let Some(token) = self.peek().cloned() {
+                        self.at += 1;
+                        match token {
+                            PpToken::Open => depth += 1,
+                            PpToken::Close => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    return Some(None);
+                }
+                // (A macro's value: an undefined one's is 0; a defined one's
+                // isn't known, ex: `#define FOO 0`.)
+                Some(match name.as_str() {
+                    "true" => Some(true),
+                    "false" => Some(false),
+                    _ => match self.defined(&name) {
+                        Some(false) => Some(false),
+                        _ => None,
+                    },
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn defined(&self, name: &str) -> Option<bool> {
+        if self.assumptions.defined.contains(name) {
+            Some(true)
+        } else if self.assumptions.undefined.contains(name) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -595,5 +877,51 @@ mod tests {
             normalize_condition("defined  FOO&&BAR >  1"),
             "defined(FOO)&&BAR > 1"
         );
+    }
+
+    /// What a query's `ifdef:` and `ifndef:` leave out: lines a condition
+    /// of whose stack can't hold under their assumptions.
+    #[test]
+    fn test_pp_assumptions() {
+        let release = PpAssumptions::from_lists(None, Some("DEBUG")).unwrap();
+        let holds = |condition: &str| release.holds(condition);
+        assert_eq!(holds("defined(DEBUG)"), Some(false));
+        assert_eq!(holds("!defined(DEBUG)"), Some(true));
+        assert_eq!(
+            holds("DEBUG"),
+            Some(false),
+            "an undefined macro's value is 0"
+        );
+        assert_eq!(holds("defined(DEBUG) && defined(XP_WIN)"), Some(false));
+        assert_eq!(holds("defined(DEBUG) || defined(XP_WIN)"), None);
+        assert_eq!(holds("!(defined(DEBUG) || defined(XP_WIN))"), None);
+        assert_eq!(
+            holds("defined(XP_WIN)"),
+            None,
+            "another macro's isn't decided"
+        );
+        assert_eq!(holds("MOZ_X >= 3 && defined(DEBUG)"), Some(false));
+        assert_eq!(holds("MOZ_X >= 3 || defined(DEBUG)"), None);
+        assert_eq!(holds("(defined(DEBUG) && FOO == 1) || 0"), Some(false));
+        assert_eq!(
+            holds("__has_feature(address_sanitizer) && !defined(DEBUG)"),
+            None
+        );
+        assert_eq!(holds("1"), Some(true));
+        assert_eq!(holds("0"), Some(false));
+        assert_eq!(holds("defined DEBUG"), Some(false));
+        assert_eq!(holds("defined(DEBUG"), None, "(not understood)");
+        assert!(release.excludes(&["defined(XP_WIN)".to_string(), "defined(DEBUG)".to_string()]));
+        assert!(!release.excludes(&["defined(XP_WIN)".to_string(), "!defined(DEBUG)".to_string()]));
+        assert!(!release.excludes(&[]));
+        // (And macros assumed defined, whose values aren't known.)
+        let windows = PpAssumptions::from_lists(Some("XP_WIN, MOZ_X"), None).unwrap();
+        assert_eq!(windows.holds("!defined(XP_WIN)"), Some(false));
+        assert_eq!(windows.holds("XP_WIN"), None);
+        assert_eq!(
+            windows.holds("defined(MOZ_X) && defined(XP_WIN)"),
+            Some(true)
+        );
+        assert_eq!(PpAssumptions::from_lists(Some(" , "), None), None);
     }
 }

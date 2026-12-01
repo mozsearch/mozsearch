@@ -9,6 +9,7 @@ use super::interface::{
     SymbolCrossrefInfoList, SymbolMetaFlags, SymbolRelation, fallback_pretty,
 };
 use super::transforms::path_case;
+use crate::tree_sitter_support::preprocessor::PpAssumptions;
 
 use crate::abstract_server::{AbstractServer, ErrorDetails, ErrorLayer, Result, ServerError};
 
@@ -42,6 +43,17 @@ pub struct CrossrefExpand {
     /// a query's file search does.
     #[clap(long, value_parser)]
     pub case_sensitive: bool,
+
+    /// Keep only the results' lines compiled with these macros defined
+    /// (comma-separated; the query language's `ifdef:`), by their
+    /// preprocessor conditionals (see `PpAssumptions`).
+    #[clap(long, value_parser)]
+    pub ifdef: Option<String>,
+
+    /// Keep only the results' lines compiled with these macros undefined
+    /// (`ifndef:`; ex: `DEBUG`, for what a release build compiles).
+    #[clap(long, value_parser)]
+    pub ifndef: Option<String>,
 }
 
 impl CrossrefExpand {
@@ -372,6 +384,15 @@ impl PipelineCommand for CrossrefExpandCommand {
         if let Some(keep) = self.args.path_filter()? {
             for info in &mut expanded {
                 info.crossref_info.retain_paths(&keep);
+            }
+        }
+        // (And their lines compiled under the macros' assumptions.)
+        if let Some(assumptions) =
+            PpAssumptions::from_lists(self.args.ifdef.as_deref(), self.args.ifndef.as_deref())
+        {
+            for info in &mut expanded {
+                info.crossref_info
+                    .retain_lines(&|line| !assumptions.excludes(&line.pp_stack()));
             }
         }
 

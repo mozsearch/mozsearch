@@ -556,6 +556,34 @@ args.case-sensitive = true
 # The paths to leave out, a regexp: `-path:`'s and `-pathre:`'s, which
 # chew_query combines (only these terms can be negated), from the files, the
 # text and the semantic results the query searches, if it does.
+# Only the lines compiled with macros undefined (`ifndef:DEBUG`, ex: the
+# uses of `MOZ_CRASH` a release build compiles, outside `#ifdef DEBUG`s) or
+# defined (`ifdef:XP_WIN`), comma-separated, by their preprocessor
+# conditionals: a line in a branch whose condition can't hold then (ex:
+# `defined(DEBUG)`, or `DEBUG`, its value) is left out, but not one whose
+# conditions they don't decide (ex: other macros').  Of the semantic results,
+# and of the text's matches in C-family files (see
+# tree_sitter_support/preprocessor.rs's `PpAssumptions`).
+[term.ifndef]
+[[term.ifndef.group.semantic-search]]
+command = "crossref-expand"
+amend = true
+args.ifndef = "$0"
+[[term.ifndef.group.text-search]]
+command = "search-text"
+amend = true
+args.ifndef = "$0"
+
+[term.ifdef]
+[[term.ifdef.group.semantic-search]]
+command = "crossref-expand"
+amend = true
+args.ifdef = "$0"
+[[term.ifdef.group.text-search]]
+command = "search-text"
+amend = true
+args.ifdef = "$0"
+
 [term.not-pathre]
 [[term.not-pathre.group.file-search]]
 command = "search-files"

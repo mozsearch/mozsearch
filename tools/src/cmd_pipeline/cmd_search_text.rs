@@ -11,6 +11,7 @@ use crate::abstract_server::{
     AbstractServer, ErrorDetails, ErrorLayer, Result, ServerError, TextPattern,
 };
 use crate::query_limits::{QueryLimits, Tier};
+use crate::tree_sitter_support::preprocessor::{ConditionalStacks, PpAssumptions, is_c_family};
 use crate::regex_plan::{self, RegexPlan};
 
 /// Perform a fulltext search against our livegrep/codesearch server over gRPC.
@@ -61,6 +62,17 @@ pub struct SearchText {
     /// `cmd_compile_results::Tally`).
     #[clap(long, value_parser)]
     tally: Option<String>,
+
+    /// Keep only matches on C-family files' lines compiled with these macros
+    /// defined (comma-separated; the query language's `ifdef:`), by the
+    /// files' preprocessor conditionals (see `PpAssumptions`).
+    #[clap(long, value_parser)]
+    ifdef: Option<String>,
+
+    /// Keep only matches on lines compiled with these macros undefined
+    /// (`ifndef:`; ex: `DEBUG`, for what a release build compiles).
+    #[clap(long, value_parser)]
+    ifndef: Option<String>,
 }
 
 #[derive(Debug)]
@@ -74,6 +86,39 @@ pub struct SearchTextCommand {
 }
 
 impl SearchTextCommand {
+    /// Text matches (`values`) on C-family files' lines compiled under the
+    /// `ifdef` and `ifndef` macros' assumptions, if any (see
+    /// `PpAssumptions`), by the files' conditionals (each file's source read
+    /// once, for those with matches); others' files' are kept.
+    async fn retain_compiled(
+        &self,
+        server: &(dyn AbstractServer + Send + Sync),
+        values: PipelineValues,
+    ) -> Result<PipelineValues> {
+        let Some(assumptions) =
+            PpAssumptions::from_lists(self.args.ifdef.as_deref(), self.args.ifndef.as_deref())
+        else {
+            return Ok(values);
+        };
+        let PipelineValues::TextMatches(mut matches) = values else {
+            return Ok(values);
+        };
+        for file in &mut matches.by_file {
+            if !is_c_family(&file.file) {
+                continue;
+            }
+            let Ok(source) = server.fetch_raw_source(&file.file).await else {
+                continue;
+            };
+            let stacks = ConditionalStacks::new(&source);
+            file.matches.retain(|m| {
+                !assumptions.excludes(stacks.at_line(m.line_num.saturating_sub(1) as usize))
+            });
+        }
+        matches.by_file.retain(|file| !file.matches.is_empty());
+        Ok(PipelineValues::TextMatches(matches))
+    }
+
     pub fn new(args: SearchText) -> Self {
         let plan = args
             .re
@@ -160,7 +205,8 @@ impl PipelineCommand for SearchTextCommand {
         if let (Some(re), Some(plan)) = (&self.args.re, &self.plan)
             && !plan.livegrep_can_run()
         {
-            return self.full_grep(server, re, plan, &pathre_pattern).await;
+            let grepped = self.full_grep(server, re, plan, &pathre_pattern).await?;
+            return self.retain_compiled(server, grepped).await;
         }
         let searched = server
             .search_text(
@@ -180,7 +226,10 @@ impl PipelineCommand for SearchTextCommand {
                 })),
                 Some(re),
                 Some(plan),
-            ) => return self.full_grep(server, re, plan, &pathre_pattern).await,
+            ) => {
+                let grepped = self.full_grep(server, re, plan, &pathre_pattern).await?;
+                return self.retain_compiled(server, grepped).await;
+            }
             (Err(err), _, _) => return Err(err),
         };
         if let Some(whole) = &whole_text {
@@ -214,7 +263,8 @@ impl PipelineCommand for SearchTextCommand {
             tally: self.args.tally.clone(),
         });
 
-        Ok(PipelineValues::TextMatches(matches))
+        self.retain_compiled(server, PipelineValues::TextMatches(matches))
+            .await
     }
 
     /// A pattern livegrep can't run is an expensive search (see `full_grep`).
