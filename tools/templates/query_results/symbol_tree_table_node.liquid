@@ -59,7 +59,9 @@
           {%- if first == false -%}
             <br>
           {%- endif -%}
-          <code>{{- line | escape -}}</code>
+          {%- comment -%}(The formatter's HTML of the line, as a source
+            listing's, whose text it escaped; see `fetch_formatted_lines`.){%- endcomment -%}
+          <code>{{- line -}}</code>
           {%- assign first = false -%}
         {%- endfor -%}
       </td>
