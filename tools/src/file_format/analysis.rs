@@ -1620,6 +1620,16 @@ pub struct SearchResult {
     /// `AnalysisTarget::ctxtra`), joined by newlines like `pp`.
     #[serde(default, skip_serializing_if = "Ustr::is_empty", with = "pp_stack")]
     pub ctxtra: Ustr,
+    /// For a C-family result inside macros' expansions (ex: a function that
+    /// MOZ_ASSERT's expansion calls, at the MOZ_ASSERT), if each expansion
+    /// (each platform's) has a macro defined in a preprocessor conditional's
+    /// branch, the key of their conditions in the tree's `pp-expansions.json`
+    /// (see `PpExpansions`, `PpAssumptions::excludes_expansions`).  A key the
+    /// tree's table doesn't have (ex: a try push's result's) says nothing.
+    /// (While crossref reads the analysis, the expansions' macros instead,
+    /// each expansion's comma-separated, joined by newlines.)
+    #[serde(default, skip_serializing_if = "Ustr::is_empty")]
+    pub ppx: Ustr,
 }
 
 impl SearchResult {

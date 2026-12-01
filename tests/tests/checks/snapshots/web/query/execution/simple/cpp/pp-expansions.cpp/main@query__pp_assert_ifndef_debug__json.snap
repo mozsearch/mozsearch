@@ -1,0 +1,75 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(frb).unwrap()"
+input_file: inputs/web/query/execution/simple/cpp/pp-expansions.cpp/query__pp_assert_ifndef_debug__json
+---
+{
+  "path_kind_results": [
+    {
+      "path_kind": "normal",
+      "file_names": [],
+      "kind_groups": [
+        {
+          "kind": "Definitions",
+          "pretty": "PP_ASSERT",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "cpp/pp-expansions.cpp",
+              "line_spans": [
+                {
+                  "key_line": 20,
+                  "line_range": [
+                    20,
+                    20
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >#  define</span> <span class=\"syn_def\" data-symbols=\"M_a0a0941a8d258744\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">PP_ASSERT</mark></span>(expr) \\\n</code>\n</div>\n",
+                  "context": "",
+                  "contextsym": "",
+                  "hits": [
+                    [
+                      10,
+                      19
+                    ]
+                  ],
+                  "pp": [
+                    "!defined(DEBUG)"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Uses",
+          "pretty": "PP_ASSERT",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "cpp/pp-expansions.cpp",
+              "line_spans": [
+                {
+                  "key_line": 33,
+                  "line_range": [
+                    33,
+                    33
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span data-symbols=\"M_b4a0831a8d258744,M_a0a0941a8d258744\" data-confidences=\"[&quot;concrete&quot;,&quot;concrete&quot;]\"><mark class=\"query-hit\">PP_ASSERT</mark></span>(<span data-symbols=\"V_dbb4d9109a8de175_0\" data-confidences=\"[&quot;concrete&quot;]\">aValue</span> > 0);\n</code>\n</div>\n",
+                  "context": "pp_expansions_user",
+                  "contextsym": "_Z18pp_expansions_useri",
+                  "hits": [
+                    [
+                      0,
+                      9
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "content_type": "text/html"
+}

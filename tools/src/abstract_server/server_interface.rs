@@ -6,6 +6,7 @@ use futures_core::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 use ustr::{Ustr, UstrMap, ustr};
 
 use crate::file_format::chunked_gzip::{Row, extract_rows};
@@ -20,6 +21,7 @@ use crate::hyperblame::journals::JournalKind;
 use crate::hyperblame::token_history::{TokenHistory, TokenHistoryOptions};
 use crate::hyperblame::token_timeline::{TokenTimeline, TokenTimelineOptions};
 use crate::js_environments::scope::EnvironmentScope;
+use crate::tree_sitter_support::preprocessor::PpExpansions;
 
 pub type Result<T> = std::result::Result<T, ServerError>;
 
@@ -561,6 +563,15 @@ pub trait AbstractServer {
     /// Retrieve the JSON contents of the jumpref database for the given
     /// symbol.
     async fn jumpref_lookup(&self, symbol: &str) -> Result<Option<JumprefData>>;
+
+    /// The conditions of the macro expansions that the tree's C-family
+    /// results are inside, by their keys (see `SearchResult::ppx`), for the
+    /// query language's `ifdef:` and `ifndef:`.  None for trees without them
+    /// (or servers that don't have them, so their results' expansions leave
+    /// none out).
+    async fn pp_expansions(&self) -> Result<Arc<PpExpansions>> {
+        Ok(Arc::default())
+    }
 
     /// Look symbols' crossref entries up ahead of the calls of
     /// `crossref_lookup` that are about to (one at a time), where that's

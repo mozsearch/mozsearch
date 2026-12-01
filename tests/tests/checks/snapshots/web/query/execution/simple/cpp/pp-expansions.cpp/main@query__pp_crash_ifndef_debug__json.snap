@@ -1,0 +1,88 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(frb).unwrap()"
+input_file: inputs/web/query/execution/simple/cpp/pp-expansions.cpp/query__pp_crash_ifndef_debug__json
+---
+{
+  "path_kind_results": [
+    {
+      "path_kind": "normal",
+      "file_names": [],
+      "kind_groups": [
+        {
+          "kind": "Declarations",
+          "pretty": "pp_crash",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "cpp/pp-expansions.cpp",
+              "line_spans": [
+                {
+                  "key_line": 9,
+                  "line_range": [
+                    9,
+                    9
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >void</span> <span class=\"syn_def\" data-symbols=\"_Z8pp_crashv\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">pp_crash</mark></span>();\n</code>\n</div>\n",
+                  "context": "",
+                  "contextsym": "",
+                  "hits": [
+                    [
+                      5,
+                      13
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Uses",
+          "pretty": "pp_crash",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "cpp/pp-expansions.cpp",
+              "line_spans": [
+                {
+                  "key_line": 28,
+                  "line_range": [
+                    28,
+                    28
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\">      <span data-symbols=\"_Z8pp_crashv\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">pp_crash</mark></span>();               \\\n</code>\n</div>\n",
+                  "context": "pp_expansions_user",
+                  "contextsym": "_Z18pp_expansions_useri",
+                  "hits": [
+                    [
+                      0,
+                      8
+                    ]
+                  ]
+                },
+                {
+                  "key_line": 34,
+                  "line_range": [
+                    34,
+                    34
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-NORM\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"NORM\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span data-symbols=\"M_6eb420188c915d9\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">PP_RELEASE_ASSERT</mark></span>(<span data-symbols=\"V_dbb4d9109a8de175_0\" data-confidences=\"[&quot;concrete&quot;]\">aValue</span> &lt; 100);\n</code>\n</div>\n",
+                  "context": "pp_expansions_user",
+                  "contextsym": "_Z18pp_expansions_useri",
+                  "hits": [
+                    [
+                      0,
+                      17
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "content_type": "text/html"
+}

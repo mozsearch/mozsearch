@@ -510,6 +510,51 @@ impl PpAssumptions {
     }
 }
 
+impl PpAssumptions {
+    /// Whether a result inside macros' expansions whose conditions are
+    /// `expansions` (see `PpExpansions`) can't be compiled: each expansion
+    /// (each platform's) has a macro whose definition is in a branch that
+    /// can't be (ex: a function MOZ_ASSERT calls in debug builds, whose
+    /// MOZ_ASSERT is in an `#ifdef DEBUG`, with `DEBUG` undefined, but not
+    /// one MOZ_RELEASE_ASSERT calls).  (Where a definition's other branch
+    /// leads, which no indexed build compiled, isn't known.)
+    pub fn excludes_expansions(&self, expansions: &[Vec<String>]) -> bool {
+        !expansions.is_empty()
+            && expansions
+                .iter()
+                .all(|conditions| self.excludes(conditions))
+    }
+}
+
+/// The conditions of the macro expansions that C-family results are inside
+/// (see `SearchResult::ppx`), by their keys (see `pp_expansions_key`): for
+/// each of a result's expansions (each platform's, of the macros expanded),
+/// the conditions of the branches its macros' definitions are in (see
+/// `ConditionalStacks`), sorted.  Crossref writes a tree's, as
+/// `pp-expansions.json`.
+pub type PpExpansions = HashMap<String, Vec<Vec<String>>>;
+
+/// The key of a result's expansions' conditions (see `PpExpansions`), which
+/// are sorted and distinct: a hash of them (64-bit FNV-1a, in hex), so that
+/// equal conditions have equal keys wherever crossref saw them (ex: a try
+/// push's results', whose keys the tree's table may not have; see
+/// `SearchResult::ppx`).
+pub fn pp_expansions_key(expansions: &[Vec<String>]) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for expansion in expansions {
+        for condition in expansion {
+            for byte in condition.bytes().chain([b'\n']) {
+                hash ^= byte as u64;
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+        }
+        // (A separator no condition has.)
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{:016x}", hash)
+}
+
 /// A token of a preprocessor condition (see `PpAssumptions::holds`).
 #[derive(Clone, Debug, PartialEq)]
 enum PpToken {
@@ -876,6 +921,38 @@ mod tests {
         assert_eq!(
             normalize_condition("defined  FOO&&BAR >  1"),
             "defined(FOO)&&BAR > 1"
+        );
+    }
+
+    /// Results inside macro expansions are left out if each expansion has
+    /// a macro defined in a branch that can't be compiled; their conditions'
+    /// keys are stable and distinguish the expansions.
+    #[test]
+    fn test_pp_expansions() {
+        let release = PpAssumptions::from_lists(None, Some("DEBUG")).unwrap();
+        let debug_only = vec![vec![
+            "defined(DEBUG)".to_string(),
+            "!defined(XP_WIN)".to_string(),
+        ]];
+        assert!(release.excludes_expansions(&debug_only));
+        let one_unconditional = vec![
+            vec!["defined(DEBUG)".to_string()],
+            vec!["defined(XP_WIN)".to_string()],
+        ];
+        assert!(!release.excludes_expansions(&one_unconditional));
+        assert!(!release.excludes_expansions(&[]));
+        let undecided = vec![vec!["defined(DEBUG) || defined(FUZZING)".to_string()]];
+        assert!(!release.excludes_expansions(&undecided));
+
+        assert_eq!(pp_expansions_key(&debug_only), "465ff25309da4c89");
+        assert_eq!(
+            pp_expansions_key(&[]),
+            format!("{:016x}", 0xcbf29ce484222325u64)
+        );
+        // (Not the same conditions in other expansions.)
+        assert_ne!(
+            pp_expansions_key(&[vec!["a".to_string()], vec!["b".to_string()]]),
+            pp_expansions_key(&[vec!["a".to_string(), "b".to_string()]])
         );
     }
 

@@ -21,7 +21,7 @@ extern crate clap;
 use clap::Parser;
 use itertools::Itertools;
 use serde::Serialize;
-use serde_json::Map;
+use serde_json::{Map, Value};
 extern crate tools;
 use tools::cmd_pipeline::diagram_mapping::DiagramMapping;
 use tools::cmd_pipeline::symbol_graph::{is_implementable, is_lambda_pretty};
@@ -71,7 +71,7 @@ use tools::logging::init_logging;
 use tools::rendered_docs::is_doc_path;
 use tools::templating::builder::build_and_parse_ontology_ingestion_explainer;
 use tools::templating::builder::build_and_parse_repo_ingestion_explainer;
-use tools::tree_sitter_support::preprocessor::{ConditionalStacks, is_c_family};
+use tools::tree_sitter_support::preprocessor::{ConditionalStacks, is_c_family, pp_expansions_key};
 use tools::utils::case_semisensitive_str_cmp;
 use ustr::Ustr;
 use ustr::UstrMap;
@@ -354,6 +354,7 @@ fn process_analysis_target(
     use_slot_items: &mut UseSlotItems,
     lines: &[(String, u32)],
     pp: Ustr,
+    ppx: Ustr,
 ) {
     if piece.pretty.is_empty() {
         info!("Skipping empty pretty for symbol {}", piece.sym);
@@ -423,6 +424,7 @@ fn process_analysis_target(
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),
+            ppx,
         },
     ));
 
@@ -759,6 +761,9 @@ fn load_ontology(cfg: &Config) -> OntologyMappingIngestion {
 type RecencyItems = Vec<(Ustr, bool, Ustr, Recency, String)>;
 
 struct PerThreadAnalysisData {
+    /// The macros defined in preprocessor conditionals' branches, with their
+    /// definitions' conditionals (see `SearchResult::pp`).
+    macro_def_items: Vec<(Ustr, Ustr)>,
     search_result_items: SearchResultItems,
     top_level_search_result_items: TopLevelSearchResultItems,
     pretty_items: PrettyItems,
@@ -853,37 +858,74 @@ fn file_recency_items(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// A source record's macro expansions (see `SearchResult::ppx`): its
+/// symbols, whether it's a macro's use (`expandsTo`) rather than a use inside
+/// expansions (`inExpansionAt`), and those expansions (their keys: each the
+/// macros expanded, comma-separated; each platform's).
+struct ExpansionRecord {
+    syms: Vec<Ustr>,
+    is_macro: bool,
+    expansions: Vec<String>,
+}
+
+impl ExpansionRecord {
+    fn read(obj: &Value) -> Option<Self> {
+        let (is_macro, map) = match (obj.get("expandsTo"), obj.get("inExpansionAt")) {
+            (Some(map), _) => (true, map),
+            (None, Some(map)) => (false, map),
+            (None, None) => return None,
+        };
+        Some(ExpansionRecord {
+            syms: obj.get("sym")?.as_str()?.split(',').map(ustr).collect(),
+            is_macro,
+            expansions: map.as_object()?.keys().cloned().collect(),
+        })
+    }
+}
+
 /// An analysis file's target and structured records, by their locations, as
 /// `read_analysis` with `read_target` and with `read_structured` would read
 /// them, from one read (`read_analysis` groups a location's records in their
 /// order, so each kind's groups are the combined groups' records of that
-/// kind).
+/// kind), and its source records' macro expansions (see `ExpansionRecord`).
 #[allow(clippy::type_complexity)]
 fn read_targets_and_structured(
     analysis_fname: &str,
 ) -> (
     Vec<WithLocation<Vec<AnalysisTarget>>>,
     Vec<WithLocation<Vec<AnalysisStructured>>>,
+    Vec<WithLocation<Vec<ExpansionRecord>>>,
 ) {
     enum Record {
         Target(AnalysisTarget),
         Structured(AnalysisStructured),
+        Expansion(ExpansionRecord),
     }
-    let records = read_analysis(analysis_fname, &mut |obj, loc, size| match obj
-        .get("target")
-        .is_some()
-    {
-        true => read_target(obj, loc, size).map(Record::Target),
-        false => read_structured(obj, loc, size).map(Record::Structured),
+    let records = read_analysis(analysis_fname, &mut |obj, loc, size| {
+        if obj.get("target").is_some() {
+            read_target(obj, loc, size).map(Record::Target)
+        } else if obj.get("source").is_some() {
+            ExpansionRecord::read(&obj).map(Record::Expansion)
+        } else {
+            read_structured(obj, loc, size).map(Record::Structured)
+        }
     });
-    let (mut targets, mut structured) = (vec![], vec![]);
+    let (mut targets, mut structured, mut expansions) = (vec![], vec![], vec![]);
     for WithLocation { loc, data } in records {
-        let (mut these_targets, mut these_structured) = (vec![], vec![]);
+        let (mut these_targets, mut these_structured, mut these_expansions) =
+            (vec![], vec![], vec![]);
         for record in data {
             match record {
                 Record::Target(target) => these_targets.push(target),
                 Record::Structured(record) => these_structured.push(record),
+                Record::Expansion(record) => these_expansions.push(record),
             }
+        }
+        if !these_expansions.is_empty() {
+            expansions.push(WithLocation {
+                loc,
+                data: these_expansions,
+            });
         }
         if !these_targets.is_empty() {
             targets.push(WithLocation {
@@ -898,7 +940,7 @@ fn read_targets_and_structured(
             });
         }
     }
-    (targets, structured)
+    (targets, structured, expansions)
 }
 
 /// The records of a chunk of the analysis files (see `analysis_chunks`).
@@ -925,6 +967,7 @@ fn read_analysis_files_thread(
     let mut recency_files = (0, 0, 0);
     let mut recency_linked = 0;
     let mut recency_linkages = vec![];
+    let mut macro_def_items = vec![];
 
     for path in paths {
         println!("File {}", path);
@@ -934,7 +977,8 @@ fn read_analysis_files_thread(
 
         // (Its target and structured records, from one read of it, rather
         // than one each, which parsed every record twice.)
-        let (analysis, structured_analysis) = read_targets_and_structured(&analysis_fname);
+        let (analysis, structured_analysis, expansion_records) =
+            read_targets_and_structured(&analysis_fname);
 
         let file_syms = collect_file_syms_from_target(path, &analysis);
 
@@ -1071,6 +1115,53 @@ fn read_analysis_files_thread(
             }
         }
 
+        // (Its macro expansions, by their locations: the macros' uses, with
+        // their own symbols, and the uses inside expansions, by their symbols;
+        // see `SearchResult::ppx`.)
+        let mut macro_expansions: BTreeMap<Location, (Vec<Ustr>, Vec<String>)> = BTreeMap::new();
+        let mut inside_expansions: BTreeMap<(Location, Ustr), Vec<String>> = BTreeMap::new();
+        for WithLocation { loc, data } in expansion_records {
+            for record in data {
+                if record.is_macro {
+                    let (syms, expansions) = macro_expansions.entry(loc).or_default();
+                    syms.extend(record.syms);
+                    expansions.extend(record.expansions);
+                } else {
+                    for sym in record.syms {
+                        inside_expansions
+                            .entry((loc, sym))
+                            .or_default()
+                            .extend(record.expansions.iter().cloned());
+                    }
+                }
+            }
+        }
+        // A use's expansions: those it's inside, or, for a macro's use inside
+        // another's expansion (ex: MOZ_REALLY_CRASH's, in MOZ_ASSERT's), which
+        // its analysis has at the outer macro's use, those of the outer macro
+        // that expanded it.
+        let use_expansions = |loc: &Location, sym: Ustr| -> Ustr {
+            let mut expansions: Vec<&str> = match inside_expansions.get(&(*loc, sym)) {
+                Some(expansions) => expansions.iter().map(String::as_str).collect(),
+                None => match macro_expansions.get(loc) {
+                    Some((syms, expansions)) if sym.starts_with("M_") && !syms.contains(&sym) => {
+                        expansions
+                            .iter()
+                            .filter(|expansion| expansion.split(',').any(|mac| mac == sym.as_str()))
+                            .map(String::as_str)
+                            .collect()
+                    }
+                    _ => vec![],
+                },
+            };
+            expansions.sort_unstable();
+            expansions.dedup();
+            match expansions.is_empty() {
+                true => Ustr::default(),
+                false => ustr(&expansions.join("\n")),
+            }
+        };
+
         for datum in analysis {
             // If we're going to experience a bad line, skip out before
             // creating any structure.
@@ -1081,6 +1172,15 @@ fn read_analysis_files_thread(
             }
 
             for piece in datum.data {
+                // (A macro's definition's conditionals, for the expansions of
+                // it; see `SearchResult::ppx`.)
+                if piece.kind == AnalysisKind::Def && piece.sym.starts_with("M_") {
+                    let pp = line_pp(lineno);
+                    if !pp.is_empty() {
+                        macro_def_items.push((piece.sym, pp));
+                    }
+                }
+                let ppx = use_expansions(&datum.loc, piece.sym);
                 process_analysis_target(
                     piece,
                     path,
@@ -1094,12 +1194,14 @@ fn read_analysis_files_thread(
                     &mut use_slot_items,
                     &lines,
                     line_pp(lineno),
+                    ppx,
                 );
             }
         }
     }
 
     PerThreadAnalysisData {
+        macro_def_items,
         search_result_items,
         top_level_search_result_items,
         pretty_items,
@@ -1201,6 +1303,9 @@ fn analysis_chunks(
 
 struct AnalysisData {
     search_result_table: SearchResultTable,
+    /// The results' expansions' conditions, by their keys (see
+    /// `SearchResult::ppx`).
+    pp_expansions: BTreeMap<String, Vec<Vec<String>>>,
     pretty_table: PrettyTable,
     id_table: IdTable,
     meta_table: MetaTable,
@@ -1252,10 +1357,14 @@ fn read_analysis_files(
 
     let mut xrefs = vec![];
     let mut all_use_slots = vec![];
+    // (The macros defined in conditionals' branches, with their definitions'
+    // conditionals; see `SearchResult::ppx`.)
+    let mut macro_defs: UstrMap<Ustr> = UstrMap::default();
 
     // (Each chunk's records, merged in the files' order, as they come.)
     let mut merge = |out: PerThreadAnalysisData| {
         let PerThreadAnalysisData {
+            macro_def_items,
             search_result_items,
             top_level_search_result_items,
             pretty_items,
@@ -1274,6 +1383,7 @@ fn read_analysis_files(
         } = out;
         all_recency_linked += recency_linked;
         all_recency_linkages.extend(recency_linkages);
+        macro_defs.extend(macro_def_items);
         for (path, file_recency) in file_recency_items {
             file_recency_table.insert(path.to_string(), file_recency);
         }
@@ -1551,8 +1661,11 @@ fn read_analysis_files(
         );
     }
 
+    let pp_expansions = resolve_pp_expansions(&mut search_result_table, &macro_defs);
+
     AnalysisData {
         search_result_table,
+        pp_expansions,
         pretty_table,
         id_table,
         meta_table,
@@ -1562,6 +1675,61 @@ fn read_analysis_files(
         recency_linked: all_recency_linked,
         recency_linkages: all_recency_linkages,
     }
+}
+
+/// The results' macro expansions' conditions (see `SearchResult::ppx`): each
+/// result inside expansions has their macros (each expansion's), which are
+/// replaced by the key of the conditions of the branches their definitions
+/// are in (`macro_defs`; a macro without one there, ex: a system header's,
+/// has none), if each expansion has some, or nothing, as such a result can't
+/// be left out by its expansions (see `PpAssumptions::excludes_expansions`).
+/// Returns those conditions, by their keys.
+fn resolve_pp_expansions(
+    search_result_table: &mut SearchResultTable,
+    macro_defs: &UstrMap<Ustr>,
+) -> BTreeMap<String, Vec<Vec<String>>> {
+    let mut table: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
+    // (Each distinct set of expansions' key, or nothing.)
+    let mut keys: UstrMap<Ustr> = UstrMap::default();
+    let (mut inside, mut keyed) = (0usize, 0usize);
+    for results in search_result_table
+        .values_mut()
+        .flat_map(|kinds| kinds.values_mut())
+        .flat_map(|paths| paths.values_mut())
+    {
+        for result in results.iter_mut().filter(|result| !result.ppx.is_empty()) {
+            inside += 1;
+            result.ppx = *keys.entry(result.ppx).or_insert_with(|| {
+                let mut expansions: Vec<Vec<String>> = vec![];
+                for expansion in result.ppx.split('\n') {
+                    let conditions: BTreeSet<&str> = expansion
+                        .split(',')
+                        .filter_map(Ustr::from_existing)
+                        .filter_map(|mac| macro_defs.get(&mac))
+                        .flat_map(|pp| pp.split('\n'))
+                        .collect();
+                    if conditions.is_empty() {
+                        return Ustr::default();
+                    }
+                    expansions.push(conditions.into_iter().map(str::to_string).collect());
+                }
+                expansions.sort();
+                expansions.dedup();
+                let key = pp_expansions_key(&expansions);
+                table.insert(key.clone(), expansions);
+                ustr(&key)
+            });
+            keyed += usize::from(!result.ppx.is_empty());
+        }
+    }
+    println!(
+        "Macro expansions: {} results inside them, {} with conditions ({} distinct), of {} macros defined in conditionals",
+        inside,
+        keyed,
+        table.len(),
+        macro_defs.len()
+    );
+    table
 }
 
 /// Report the definitions that didn't link to their own history contexts but
@@ -4144,6 +4312,7 @@ async fn main() {
     let dir_subsystems = fallback_subsystems(&ingestion, &analysis_relative_paths);
     let AnalysisData {
         mut search_result_table,
+        pp_expansions,
         pretty_table,
         id_table,
         mut meta_table,
@@ -4161,6 +4330,14 @@ async fn main() {
         history.as_ref(),
         cli.thread_count,
     );
+    // (The results' macro expansions' conditions, by their keys; see
+    // `SearchResult::ppx`.)
+    let pp_expansions_file = format!("{}/pp-expansions.json", tree_config.paths.index_path);
+    serde_json::to_writer(
+        BufWriter::new(File::create(&pp_expansions_file).unwrap()),
+        &pp_expansions,
+    )
+    .unwrap();
 
     // The structured records of the symbols the tree cites which its linked
     // trees define (see `TreeConfigPaths::linked_trees`, ex: firefox-disco's

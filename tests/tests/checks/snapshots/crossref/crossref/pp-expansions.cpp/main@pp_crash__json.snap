@@ -1,0 +1,89 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(scil).unwrap()"
+input_file: inputs/crossref/crossref/pp-expansions.cpp/pp_crash__json
+---
+{
+  "symbol_crossref_infos": [
+    {
+      "symbol": "_Z8pp_crashv",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "cpp/pp-expansions.cpp",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 16,
+                "bounds": [
+                  0,
+                  8
+                ],
+                "line": "pp_crash();               \\",
+                "context": "pp_expansions_user",
+                "contextsym": "_Z18pp_expansions_useri",
+                "pp": [
+                  "defined(DEBUG)"
+                ]
+              },
+              {
+                "lno": 28,
+                "bounds": [
+                  0,
+                  8
+                ],
+                "line": "pp_crash();               \\",
+                "context": "pp_expansions_user",
+                "contextsym": "_Z18pp_expansions_useri"
+              },
+              {
+                "lno": 33,
+                "bounds": [
+                  0,
+                  9
+                ],
+                "line": "PP_ASSERT(aValue > 0);",
+                "context": "pp_expansions_user",
+                "contextsym": "_Z18pp_expansions_useri",
+                "ppx": "c11c471ef72ac653"
+              },
+              {
+                "lno": 34,
+                "bounds": [
+                  0,
+                  17
+                ],
+                "line": "PP_RELEASE_ASSERT(aValue < 100);",
+                "context": "pp_expansions_user",
+                "contextsym": "_Z18pp_expansions_useri"
+              }
+            ]
+          }
+        ],
+        "decls": [
+          {
+            "path": "cpp/pp-expansions.cpp",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 9,
+                "bounds": [
+                  5,
+                  13
+                ],
+                "line": "void pp_crash();",
+                "context": "",
+                "contextsym": "",
+                "peekRange": "9-9"
+              }
+            ]
+          }
+        ]
+      },
+      "relation": "Queried",
+      "quality": "ExactIdentifier",
+      "overloads_hit": []
+    }
+  ],
+  "unknown_symbols": []
+}

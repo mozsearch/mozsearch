@@ -42,6 +42,7 @@ use crate::hyperblame::token_history::{TokenHistory, TokenHistoryOptions};
 use crate::hyperblame::token_timeline::{TokenTimeline, TokenTimelineOptions};
 use crate::js_environments::scope::EnvironmentScope;
 use crate::languages::select_formatting;
+use crate::tree_sitter_support::preprocessor::PpExpansions;
 use crate::try_delta::{FileChange, TryDelta};
 
 fn not_found(path: &str) -> ServerError {
@@ -496,6 +497,12 @@ impl AbstractServer for TryOverlay {
 
     async fn jumpref_lookup(&self, symbol: &str) -> Result<Option<JumprefData>> {
         self.jumprefs.lookup(symbol)
+    }
+
+    // (The tree's: a key of the push's results that it doesn't have says
+    // nothing; see `SearchResult::ppx`.)
+    async fn pp_expansions(&self) -> Result<Arc<PpExpansions>> {
+        self.base.pp_expansions().await
     }
 
     async fn file_recency_lookup(&self, path: &str) -> Result<Option<FileRecency>> {

@@ -49,6 +49,7 @@ use crate::hyperblame::token_timeline::{TokenTimeline, TokenTimelineOptions, tok
 use crate::js_environments::scope::EnvironmentScope;
 use crate::languages::select_formatting;
 use crate::source_mapping::{NotesRefs, SourceMapping, default_notes_ref};
+use crate::tree_sitter_support::preprocessor::PpExpansions;
 use crate::try_delta::TryDelta;
 
 use super::TryOverlay;
@@ -218,6 +219,9 @@ pub struct LocalIndex {
     /// The history's token-name index, mapped when first needed (see
     /// `file_format::token_names`), if the index has one.
     token_names: Arc<OnceLock<Option<TokenNames>>>,
+    /// The conditions of the macro expansions results are inside (see
+    /// `SearchResult::ppx`), read when first needed, if the index has them.
+    pp_expansions: Arc<OnceLock<Arc<PpExpansions>>>,
     /// The files in any JS environment, read when first needed, if the index
     /// has them (see `js_environments::scope`).
     js_environment_paths: Arc<OnceLock<Option<Arc<HashSet<String>>>>>,
@@ -1346,6 +1350,21 @@ impl AbstractServer for LocalIndex {
         result
     }
 
+    async fn pp_expansions(&self) -> Result<Arc<PpExpansions>> {
+        Ok(self
+            .pp_expansions
+            .get_or_init(|| {
+                let path = format!("{}/pp-expansions.json", self.config_paths.index_path);
+                Arc::new(
+                    std::fs::read(&path)
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                        .unwrap_or_default(),
+                )
+            })
+            .clone())
+    }
+
     async fn search_files(
         &self,
         pathre: &str,
@@ -1684,6 +1703,7 @@ fn fab_server(
         file_recency_lookup_map,
         file_lookup_map: Arc::new(OnceLock::new()),
         token_names: Arc::new(OnceLock::new()),
+        pp_expansions: Arc::new(OnceLock::new()),
         js_environment_paths: Arc::new(OnceLock::new()),
         file_lookup_path,
         path_kinds,

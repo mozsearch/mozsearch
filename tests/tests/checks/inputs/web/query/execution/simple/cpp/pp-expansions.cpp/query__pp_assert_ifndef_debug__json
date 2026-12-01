@@ -1,0 +1,1 @@
+query "id:PP_ASSERT ifndef:DEBUG" | normalize-unstable-data

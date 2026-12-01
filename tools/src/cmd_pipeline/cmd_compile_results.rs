@@ -1268,6 +1268,7 @@ mod tests {
             },
             pp: Ustr::default(),
             ctxtra: Ustr::default(),
+            ppx: Ustr::default(),
         };
         let mut results = SearchResults::default();
         // A declaration's several records on line 7 (ex: one with a peek
@@ -1321,6 +1322,7 @@ mod tests {
             },
             pp: Ustr::default(),
             ctxtra: Ustr::default(),
+            ppx: Ustr::default(),
         };
         for (sym, pretty, kind, lines) in [
             (

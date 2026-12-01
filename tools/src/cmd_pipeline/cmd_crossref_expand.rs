@@ -9,6 +9,7 @@ use super::interface::{
     SymbolCrossrefInfoList, SymbolMetaFlags, SymbolRelation, fallback_pretty,
 };
 use super::transforms::path_case;
+use crate::file_format::analysis::SearchResult;
 use crate::tree_sitter_support::preprocessor::PpAssumptions;
 
 use crate::abstract_server::{AbstractServer, ErrorDetails, ErrorLayer, Result, ServerError};
@@ -386,13 +387,35 @@ impl PipelineCommand for CrossrefExpandCommand {
                 info.crossref_info.retain_paths(&keep);
             }
         }
-        // (And their lines compiled under the macros' assumptions.)
+        // (And their lines compiled under the macros' assumptions: not in
+        // branches that can't be, nor inside macros' expansions each of which
+        // has a macro defined in such a branch (see `SearchResult::ppx`).)
         if let Some(assumptions) =
             PpAssumptions::from_lists(self.args.ifdef.as_deref(), self.args.ifndef.as_deref())
         {
+            let expansions = server.pp_expansions().await?;
+            let compiled = |line: &SearchResult| {
+                !assumptions.excludes(&line.pp_stack())
+                    && !expansions
+                        .get(line.ppx.as_str())
+                        .is_some_and(|conditions| assumptions.excludes_expansions(conditions))
+            };
             for info in &mut expanded {
-                info.crossref_info
-                    .retain_lines(&|line| !assumptions.excludes(&line.pp_stack()));
+                // (A macro's uses, of a definition in such a branch, can't be
+                // either, ex: MOZ_ASSERT's in `#ifdef DEBUG`, with
+                // `ifndef:DEBUG`, rather than its other definition's.)
+                if info.symbol.starts_with("M_")
+                    && let Some(definitions) = &info.crossref_info.definitions
+                    && !definitions.is_empty()
+                    && definitions
+                        .iter()
+                        .flat_map(|result| result.lines.iter())
+                        .all(|line| !compiled(line))
+                {
+                    info.crossref_info.retain_lines(&|_| false);
+                    continue;
+                }
+                info.crossref_info.retain_lines(&compiled);
             }
         }
 
