@@ -1568,16 +1568,77 @@ fn review_file(
 /// The bugs and Phabricator revision a commit's message names.
 /// A commit message's lines after its summary's (its first line), for its
 /// patch's review, without its trailing "Differential Revision:" line, whose
-/// revision the patch's heading links (see `message_refs`).
+/// revision the patch's heading links (see `message_refs`).  A message of
+/// Phabricator's commit message template (see `PHAB_TEMPLATE_FIELDS`), as
+/// try pushes of a revision's diffs (ex: its bots') have them, is its
+/// fields' worth showing which have values: its summary's text, its test
+/// plan and its reviewers; not its empty fields, nor its subscribers, bug,
+/// or diff's PHID (ex: "Summary:\n\n\nTest Plan:\n\n\nReviewers: \n\n
+/// Subscribers:\n\nBug #: 2095187\nDifferential Diff: PHID-DIFF-…", none).
 fn message_body(message: &str) -> String {
     let body = message.split_once('\n').map_or("", |(_, body)| body);
-    body.lines()
-        .filter(|line| !line.starts_with("Differential Revision: "))
+    let field = |line: &str| -> Option<(&'static (&'static str, Option<&'static str>), String)> {
+        if line.starts_with("Depends on D") {
+            return Some((&("Depends on", None), String::new()));
+        }
+        let (label, value) = line.split_once(':')?;
+        let field = PHAB_TEMPLATE_FIELDS
+            .iter()
+            .find(|(name, _)| *name == label)?;
+        Some((field, value.trim().to_string()))
+    };
+    let is_template = body.lines().any(|line| {
+        matches!(field(line), Some(((name, _), _)) if *name == "Summary" || *name == "Differential Diff")
+    });
+    if !is_template {
+        return body
+            .lines()
+            .filter(|line| !line.starts_with("Differential Revision: "))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_string();
+    }
+    // (Its fields' labels and values, after any lines before them.)
+    let mut fields: Vec<(Option<&str>, Vec<String>)> = vec![(Some(""), vec![])];
+    for line in body.lines() {
+        match field(line) {
+            Some(((_, shown), value)) => fields.push((*shown, vec![value])),
+            None => fields.last_mut().unwrap().1.push(line.to_string()),
+        }
+    }
+    fields
+        .into_iter()
+        .filter_map(|(shown, lines)| {
+            let label = shown?;
+            let value = lines.join("\n").trim().to_string();
+            match (value.is_empty(), label, value.contains('\n')) {
+                (true, _, _) => None,
+                (false, "", _) => Some(value),
+                (false, label, false) => Some(format!("{}: {}", label, value)),
+                (false, label, true) => Some(format!("{}:\n{}", label, value)),
+            }
+        })
         .collect::<Vec<_>>()
-        .join("\n")
-        .trim()
-        .to_string()
+        .join("\n\n")
 }
+
+/// The fields of Phabricator's commit message template (its `arc` template's,
+/// which a try push of a revision's diffs has, ex: Mozilla's code review
+/// bot's), by their labels, and how a review shows them, if it does: the
+/// summary without its label, others with theirs.
+const PHAB_TEMPLATE_FIELDS: &[(&str, Option<&str>)] = &[
+    ("Summary", Some("")),
+    ("Test Plan", Some("Test Plan")),
+    ("Reviewers", Some("Reviewers")),
+    ("Reviewed By", Some("Reviewed By")),
+    ("Subscribers", None),
+    ("Bug #", None),
+    ("Tags", None),
+    ("JIRA Issues", None),
+    ("Differential Revision", None),
+    ("Differential Diff", None),
+];
 
 fn message_refs(summary: &str, message: &str) -> (Vec<u64>, Option<u64>) {
     lazy_static! {
@@ -1591,6 +1652,18 @@ fn message_refs(summary: &str, message: &str) -> (Vec<u64>, Option<u64>) {
         .captures_iter(summary)
         .filter_map(|c| c[1].parse().ok())
         .collect();
+    // (Else its Phabricator template's bug field's, which its message, as
+    // the review shows it, doesn't have; see `message_body`.)
+    if bugs.is_empty() {
+        lazy_static! {
+            static ref BUG_FIELD: regex::Regex =
+                regex::Regex::new(r"(?m)^Bug #:\s*(\d{3,9})\s*$").unwrap();
+        }
+        bugs = BUG_FIELD
+            .captures_iter(message)
+            .filter_map(|c| c[1].parse().ok())
+            .collect();
+    }
     bugs.dedup();
     let phab = PHAB.captures(message).and_then(|c| c[1].parse().ok());
     (bugs, phab)
@@ -5946,6 +6019,26 @@ Binary files img.png and img.png differ
             "No changes to file contents are made"
         );
         assert_eq!(message_body("Just a summary"), "");
+        // (Phabricator's template, as try pushes of revisions' diffs have
+        // it: only its fields with values, its summary's without its label;
+        // none, if none has one, as D347450's try push's.)
+        assert_eq!(
+            message_body(
+                "Bug 2095187 - Add a moz-ai: URL scheme - part 1\n\nSummary:\n\n\nTest Plan:\n\n\nReviewers: \n\nSubscribers:\n\nBug #: 2095187\nDifferential Diff: PHID-DIFF-rm7qzffgctnypzx4xfgh"
+            ),
+            ""
+        );
+        assert_eq!(
+            message_body(
+                "Bug 1 - Set the GC parameters for workers\n\nSummary:\nThese weren't set for workers.\n\nThis adds prefs for them.\n\n\nTest Plan: ./mach test dom/workers\n\nReviewers: jonco\n\nSubscribers: a, b\n\nBug #: 1\n\nDepends on D2\n\nDifferential Diff: PHID-DIFF-x\nDifferential Revision: https://phabricator.services.mozilla.com/D3"
+            ),
+            "These weren't set for workers.\n\nThis adds prefs for them.\n\nTest Plan: ./mach test dom/workers\n\nReviewers: jonco"
+        );
+        // (Its bug, from its bug field, if its summary names none.)
+        assert_eq!(
+            message_refs("Add a moz-ai: URL scheme", "Add a moz-ai: URL scheme\n\nSummary:\n\nBug #: 2095187\nDifferential Diff: PHID-DIFF-x").0,
+            vec![2095187]
+        );
         let mut swap = patch("ssss", &["gfx/Child.cpp"], 3, 2);
         swap.message = "No changes to file contents are made <b>".to_string();
         swap.files[0].status = "renamed".to_string();
