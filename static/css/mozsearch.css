@@ -8983,6 +8983,38 @@ mark.tr-word-added {
 }
 }
 
+/* A try review's rows linking a hunk and the hunk whose lines are just
+   after its own (see try_review.rs's `continues_html`), as its rows asking
+   for more lines look; while either end is hovered over or focused, both
+   are lit (try-review.js's `addContinues`): a pale yellow band with a gold
+   outline, on which the link's blue keeps 4.8:1 (the dark theme's, 4.7:1). */
+.tr-continues {
+  background: rgba(9, 105, 218, 0.08);
+  --tr-expand-color: #0969da;
+}
+.tr-continues-link {
+  color: var(--tr-expand-color);
+  font-family: sans-serif;
+  font-size: 0.9em;
+}
+.tr-continues.tr-continues-lit {
+  background: #fff8c5;
+  outline: 2px solid #bf8700;
+  outline-offset: -2px;
+}
+@supports (color-scheme: dark) {
+@media (prefers-color-scheme: dark) {
+  .tr-continues {
+    background: rgba(56, 139, 253, 0.12);
+    --tr-expand-color: #58a6ff;
+  }
+  .tr-continues.tr-continues-lit {
+    background: rgba(187, 128, 9, 0.25);
+    outline-color: #d29922;
+  }
+}
+}
+
 /* (A source card's strip, after its heading.) */
 .tr-file-head .review-strip,
 .tr-def-head .review-strip,

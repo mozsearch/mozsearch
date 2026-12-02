@@ -139,6 +139,7 @@ var TryReview = new (class TryReview {
     this.measureHeads();
     this.addLineHover();
     this.addExpanders();
+    this.addContinues();
     ReviewState.bind(this.review, this.root);
     this.drawSlicings();
     this.summaryBox.append(ReviewState.summary(this.review, [
@@ -174,6 +175,28 @@ var TryReview = new (class TryReview {
         }
       }
     });
+  }
+
+  // The rows linking a hunk and the hunk whose lines are just after its own
+  // (see the tools' `continues_html`), at each end, on either side: while
+  // one is hovered over or focused, every row of the pair is lit, so that
+  // where the code goes on is plain without following the link.  (Rows an
+  // expander adds later are found then; see `addExpanders`.)
+  addContinues() {
+    const light = (event, on) => {
+      const row = event.target.closest?.(".tr-continues");
+      if (!row || (event.relatedTarget && row.contains(event.relatedTarget))) {
+        return;
+      }
+      const pair = CSS.escape(row.dataset.continues);
+      for (const end of this.root.querySelectorAll(`.tr-continues[data-continues="${pair}"]`)) {
+        end.classList.toggle("tr-continues-lit", on);
+      }
+    };
+    this.root.addEventListener("mouseover", event => light(event, true));
+    this.root.addEventListener("mouseout", event => light(event, false));
+    this.root.addEventListener("focusin", event => light(event, true));
+    this.root.addEventListener("focusout", event => light(event, false));
   }
 
   // A Phabricator revision's review URL (`/{tree}/review/phab/D123`, its

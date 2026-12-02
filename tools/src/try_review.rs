@@ -1037,6 +1037,14 @@ pub struct ReviewHunk {
     pub beyond_before: u32,
     #[serde(skip)]
     pub beyond_after: u32,
+    /// The file's hunk (an index into its hunks) whose lines are just after
+    /// (or before) its own and the lines its page can show after (or
+    /// before) them, if any (see `expansions`), which its page links (see
+    /// `continues_html`; not kept in the view's cache).
+    #[serde(skip)]
+    pub continues_before: Option<usize>,
+    #[serde(skip)]
+    pub continues_after: Option<usize>,
     /// The later patches' changes of its lines, each by its hunk changing
     /// them (see `add_later_changes`; not kept in the view's cache).
     #[serde(skip)]
@@ -1430,6 +1438,8 @@ fn review_file(
             expand_after: vec![],
             beyond_before: 0,
             beyond_after: 0,
+            continues_before: None,
+            continues_after: None,
             changed_later: vec![],
         });
     }
@@ -1906,6 +1916,22 @@ pub async fn add_line_html(server: &(dyn AbstractServer + Send + Sync), view: &m
                         .collect();
                     expansions(&spans, &old_of, count)
                 }
+                // (A new file's, none of whose lines are the same as they
+                // were, only for the hunks just around its hunks; see
+                // `continues_html`.)
+                (Some(now_text), None) if file.status == "added" => {
+                    let count = now_text.lines().count() as u32;
+                    let spans: Vec<Option<(u32, u32)>> = file
+                        .hunks
+                        .iter()
+                        .map(|hunk| {
+                            let mut news = hunk.lines.iter().filter_map(|line| line.new);
+                            let first = news.next()?;
+                            Some(news.fold((first, first), |(a, b), n| (a.min(n), b.max(n))))
+                        })
+                        .collect();
+                    expansions(&spans, &vec![None; count as usize], count)
+                }
                 _ => vec![Expansion::default(); file.hunks.len()],
             };
             for expansion in &expansions {
@@ -2080,6 +2106,8 @@ pub async fn add_line_html(server: &(dyn AbstractServer + Send + Sync), view: &m
                 hunk.expand_after = expansion.after.iter().map(line).collect();
                 hunk.beyond_before = expansion.beyond_before;
                 hunk.beyond_after = expansion.beyond_after;
+                hunk.continues_before = expansion.before_hunk;
+                hunk.continues_after = expansion.after_hunk;
             }
         }
         // (And the lines it moved, now that its files' lines have their
@@ -2408,13 +2436,17 @@ pub const EXPAND_LINES: u32 = 10;
 
 /// The lines a hunk's page can show around it (see `expansions`): before
 /// and after it, each as (its new-side line, its old-side line), and how many
-/// more lines there are past them.
+/// more lines there are past them; and the hunks (indices into the file's)
+/// whose lines are just past them, if there are no more lines between (see
+/// `ReviewHunk::continues_after`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Expansion {
     pub before: Vec<(u32, u32)>,
     pub beyond_before: u32,
     pub after: Vec<(u32, u32)>,
     pub beyond_after: u32,
+    pub before_hunk: Option<usize>,
+    pub after_hunk: Option<usize>,
 }
 
 /// The lines around each of a file's hunks (by their new-side lines,
@@ -2441,20 +2473,22 @@ pub fn expansions(
             let Some((first, last)) = *span else {
                 return Expansion::default();
             };
-            let prev_end = spans
-                .iter()
-                .flatten()
-                .filter(|(_, end)| *end < first)
-                .map(|(_, end)| *end)
-                .max()
-                .unwrap_or(0);
-            let next_start = spans
-                .iter()
-                .flatten()
-                .filter(|(start, _)| *start > last)
-                .map(|(start, _)| *start)
-                .min()
-                .unwrap_or(count + 1);
+            // (The hunks before and after it: of those ending (or starting)
+            // nearest it, the longest, then the first.)
+            let indexed = || {
+                spans
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, span)| span.map(|span| (i, span)))
+            };
+            let prev = indexed()
+                .filter(|(_, (_, end))| *end < first)
+                .max_by_key(|(i, (start, end))| (*end, end - start, std::cmp::Reverse(*i)));
+            let next = indexed()
+                .filter(|(_, (start, _))| *start > last)
+                .min_by_key(|(i, (start, end))| (*start, std::cmp::Reverse(end - start), *i));
+            let prev_end = prev.map_or(0, |(_, (_, end))| end);
+            let next_start = next.map_or(count + 1, |(_, (start, _))| start);
             let cap = |gap: u32| match gap <= 2 * EXPAND_LINES {
                 true => gap as usize,
                 false => EXPAND_LINES as usize,
@@ -2480,13 +2514,17 @@ pub fn expansions(
                     None => break,
                 }
             }
+            let beyond_before = before
+                .first()
+                .map_or(first, |(line, _)| *line)
+                .saturating_sub(prev_end + 1);
+            let beyond_after =
+                (next_start - 1).saturating_sub(after.last().map_or(last, |(line, _)| *line));
             Expansion {
-                beyond_before: before
-                    .first()
-                    .map_or(first, |(line, _)| *line)
-                    .saturating_sub(prev_end + 1),
-                beyond_after: (next_start - 1)
-                    .saturating_sub(after.last().map_or(last, |(line, _)| *line)),
+                before_hunk: prev.filter(|_| beyond_before == 0).map(|(i, _)| i),
+                after_hunk: next.filter(|_| beyond_after == 0).map(|(i, _)| i),
+                beyond_before,
+                beyond_after,
                 before,
                 after,
             }
@@ -4100,9 +4138,11 @@ fn hunk_code_html(
     let then = then_attrs.as_str();
     match file.status.as_str() {
         "added" => format!(
-            r#"<div {}>{}</div>"#,
+            r#"<div {}>{}{}{}</div>"#,
             NOW.replace("now-code", "now-code now-only"),
-            side_html(&hunk.lines, false, &now_key)
+            continues_html(file, hunk, true),
+            side_html(&hunk.lines, false, &now_key),
+            continues_html(file, hunk, false)
         ),
         "removed" => format!(
             r#"<div {}>{}</div>"#,
@@ -4119,11 +4159,20 @@ fn hunk_code_html(
                     true => &then_key,
                     false => &now_key,
                 };
+                // (And the hunks whose lines are just around them, if the
+                // page has none of the file's lines between; see
+                // `continues_html`.)
+                let continues = |before: bool, lines: &Vec<HunkLine>| match lines.is_empty() {
+                    true => continues_html(file, hunk, before),
+                    false => String::new(),
+                };
                 format!(
-                    "{}{}{}",
+                    "{}{}{}{}{}",
+                    continues(true, &hunk.expand_before),
                     expander_html(tree, rev, stack, file, hunk, then, key, true),
                     side_html(&hunk.lines, then, key),
-                    expander_html(tree, rev, stack, file, hunk, then, key, false)
+                    expander_html(tree, rev, stack, file, hunk, then, key, false),
+                    continues(false, &hunk.expand_after),
                 )
             };
             format!(
@@ -4137,12 +4186,77 @@ fn hunk_code_html(
     }
 }
 
+/// A row linking the hunk whose lines are just after (or before) a hunk's and
+/// the lines its page can show around it (see `ReviewHunk::continues_after`),
+/// ex: a function's hunk and the next function's, whose lines the patch added
+/// after its own, with the lines it moved there between them on the page, so
+/// that where its code goes on is plain (try-review.js's `addContinues`
+/// lights both ends' rows while either is hovered over or focused); unless
+/// the page has them one after the other anyway, but for the second's
+/// headings: in the same section, with nothing of the first's after its
+/// lines (its moved lines, those moved from it, or later changes of them).
+fn continues_html(file: &ReviewFile, hunk: &ReviewHunk, before: bool) -> String {
+    let index = match before {
+        true => hunk.continues_before,
+        false => hunk.continues_after,
+    };
+    let Some(other) = index.and_then(|index| file.hunks.get(index)) else {
+        return String::new();
+    };
+    let (first, second) = match before {
+        true => (other, hunk),
+        false => (hunk, other),
+    };
+    if first.section == second.section
+        && first.moved.is_empty()
+        && first.moved_to.is_empty()
+        && first.changed_later.is_empty()
+    {
+        return String::new();
+    }
+    let mut news = other.lines.iter().filter_map(|line| line.new);
+    let Some(start) = news.next() else {
+        return String::new();
+    };
+    let end = news.fold(start, u32::max);
+    let lines = match start == end {
+        true => format!("Line {} is", start),
+        false => format!("Lines {}&ndash;{} are", start, end),
+    };
+    let place = match (other.section == hunk.section, before) {
+        (true, true) => "above".to_string(),
+        (true, false) => "below".to_string(),
+        (false, _) => format!("under {}", other.section.label()),
+    };
+    let def = match other.def == hunk.def {
+        true => None,
+        false => other
+            .def
+            .as_deref()
+            .and_then(|id| file.defs.iter().find(|def| def.id == id)),
+    };
+    format!(
+        r##"<div role="row" class="source-line-with-number tr-line tr-continues" data-continues="{first}-{second}"><div role="cell" class="tr-blame"></div><span class="tr-lno"></span><span role="cell" class="tr-text"><a class="tr-continues-link" href="#{target}">{arrow} {lines} {place}{def}</a></span></div>"##,
+        first = element_id(&first.id, first.section),
+        second = element_id(&second.id, second.section),
+        target = element_id(&other.id, other.section),
+        arrow = if before { "\u{2191}" } else { "\u{2193}" },
+        lines = lines,
+        place = place,
+        def = def.map_or(String::new(), |def| format!(
+            ", in <code>{}</code>",
+            escape(&def.name)
+        )),
+    )
+}
+
 /// A row asking for the lines before (or after) a hunk which its page has
 /// (see `ReviewHunk::expand_before`), on one of its sides, and those lines'
 /// rows, as a template (try-review.js's `addExpanders` replaces the row with
 /// it, on both sides at once), with, if the file has more lines there than
 /// the page does, a row of how many more, linked to the file's listing
-/// there, as patched.
+/// there, as patched, or else, if another hunk's lines are just past them,
+/// its link (see `continues_html`).
 #[allow(clippy::too_many_arguments)]
 fn expander_html(
     tree: &str,
@@ -4203,10 +4317,13 @@ fn expander_html(
             ),
         )
     });
+    // (Past all of the lines to another hunk, its link; see
+    // `continues_html`.)
+    let rest = rest.unwrap_or_else(|| continues_html(file, hunk, before));
     let rows = side_html(lines, then, key);
     let content = match before {
-        true => format!("{}{}", rest.unwrap_or_default(), rows),
-        false => format!("{}{}", rows, rest.unwrap_or_default()),
+        true => format!("{}{}", rest, rows),
+        false => format!("{}{}", rows, rest),
     };
     format!(
         r#"{}<template class="tr-more">{}</template>"#,
@@ -5571,6 +5688,8 @@ Binary files img.png and img.png differ
                         expand_after: vec![],
                         beyond_before: 0,
                         beyond_after: 0,
+                        continues_before: None,
+                        continues_after: None,
                         changed_later: vec![],
                     }],
                     truncated: false,
@@ -5823,6 +5942,8 @@ Binary files img.png and img.png differ
             expand_after: vec![],
             beyond_before: 0,
             beyond_after: 0,
+            continues_before: None,
+            continues_after: None,
             changed_later: vec![],
         };
         let mut first = patch("r1", &["a.cpp"], 1, 1);
@@ -6050,6 +6171,8 @@ Binary files img.png and img.png differ
             expand_after: vec![],
             beyond_before: 0,
             beyond_after: 0,
+            continues_before: None,
+            continues_after: None,
             changed_later: vec![],
         };
         let mut moving = patch("r1", &["a.cpp", "b.cpp"], 1, 2);
@@ -6303,6 +6426,24 @@ Binary files img.png and img.png differ
             Expansion::default(),
             "(a hunk without lines as patched)"
         );
+        // (The hunks just past all of the lines between them, if any; not the
+        // file's start or end.)
+        assert_eq!((found[0].before_hunk, found[0].after_hunk), (None, Some(1)));
+        assert_eq!((found[1].before_hunk, found[1].after_hunk), (Some(0), None));
+        assert_eq!((found[2].before_hunk, found[2].after_hunk), (None, None));
+
+        // (Hunks one after the other, with no lines between: the longest of
+        // those ending there, ex: not a part only removing lines, whose
+        // context is the other's last line.)
+        let old_of: Vec<Option<u32>> = (1..=30u32).map(Some).collect();
+        let found = expansions(
+            &[Some((10, 20)), Some((20, 20)), Some((21, 25))],
+            &old_of,
+            30,
+        );
+        assert_eq!(found[0].after_hunk, Some(2));
+        assert_eq!(found[2].before_hunk, Some(0));
+        assert!(found[0].after.is_empty() && found[2].before.is_empty());
 
         // (Not past a changed line, which another hunk would have shown.)
         let old_of = [Some(1), Some(2), None, Some(3), Some(4), Some(5)];
@@ -6310,6 +6451,101 @@ Binary files img.png and img.png differ
         assert_eq!(found[0].before, vec![(4, 3)]);
         assert_eq!(found[0].beyond_before, 3);
         assert_eq!(found[0].after, vec![(6, 5)]);
+    }
+
+    /// The rows linking hunks whose lines are one after the other (or with
+    /// only lines the page can show between them): at each end, unless the
+    /// page has them one after the other anyway.
+    #[test]
+    fn test_continues_html() {
+        let line = |new: u32| HunkLine {
+            kind: "+".to_string(),
+            old: None,
+            new: Some(new),
+            text: String::new(),
+            ..Default::default()
+        };
+        let hunk = |id: &str, def: &str, lines: std::ops::RangeInclusive<u32>| ReviewHunk {
+            id: id.to_string(),
+            def: Some(def.to_string()),
+            section: Section::Definitions,
+            lines: lines.map(line).collect(),
+            added: 0,
+            removed: 0,
+            moved: vec![],
+            moved_to: vec![],
+            diff_hunk: 0,
+            expand_before: vec![],
+            expand_after: vec![],
+            beyond_before: 0,
+            beyond_after: 0,
+            continues_before: None,
+            continues_after: None,
+            changed_later: vec![],
+        };
+        let def = |id: &str, name: &str| ReviewDef {
+            id: id.to_string(),
+            pretty: name.to_string(),
+            name: name.to_string(),
+            kind: "function".to_string(),
+            level: "function".to_string(),
+            parent: None,
+            status: "added".to_string(),
+            decl: false,
+        };
+        let mut file = ReviewFile {
+            id: "f:r:a.cpp".to_string(),
+            path: "a.cpp".to_string(),
+            old_path: None,
+            status: "changed".to_string(),
+            path_kind: "normal".to_string(),
+            subsystem: None,
+            defs: vec![def("d:check", "Check"), def("d:bytes", "Bytes<T>")],
+            hunks: vec![
+                hunk("h:check", "d:check", 762..=775),
+                hunk("h:bytes", "d:bytes", 776..=781),
+                hunk("h:bytes2", "d:bytes", 782..=783),
+            ],
+            truncated: false,
+        };
+        // (Check's lines its patch moved, which the page has after them.)
+        file.hunks[0].moved.push(MovedGroup::default());
+        file.hunks[0].continues_after = Some(1);
+        file.hunks[1].continues_before = Some(0);
+        file.hunks[1].continues_after = Some(2);
+        file.hunks[2].continues_before = Some(1);
+        let pair = format!(
+            "{}-{}",
+            element_id("h:check", Section::Definitions),
+            element_id("h:bytes", Section::Definitions)
+        );
+        let after = continues_html(&file, &file.hunks[0], false);
+        assert_eq!(
+            after,
+            format!(
+                r##"<div role="row" class="source-line-with-number tr-line tr-continues" data-continues="{}"><div role="cell" class="tr-blame"></div><span class="tr-lno"></span><span role="cell" class="tr-text"><a class="tr-continues-link" href="#{}">↓ Lines 776&ndash;781 are below, in <code>Bytes&lt;T&gt;</code></a></span></div>"##,
+                pair,
+                element_id("h:bytes", Section::Definitions)
+            )
+        );
+        let before = continues_html(&file, &file.hunks[1], true);
+        assert!(before.contains(&format!(r#"data-continues="{}""#, pair)));
+        assert!(before.contains("\u{2191} Lines 762&ndash;775 are above, in <code>Check</code>"));
+        // (Not between hunks the page has one after the other, but for the
+        // second's headings.)
+        assert_eq!(continues_html(&file, &file.hunks[1], false), "");
+        assert_eq!(continues_html(&file, &file.hunks[2], true), "");
+        file.hunks[0].moved.clear();
+        assert_eq!(continues_html(&file, &file.hunks[0], false), "");
+        assert_eq!(continues_html(&file, &file.hunks[1], true), "");
+        // (Unless another section has the other, which its link names.)
+        file.hunks[2].section = Section::Uses;
+        assert!(
+            continues_html(&file, &file.hunks[1], false)
+                .contains("\u{2193} Lines 782&ndash;783 are under Uses</a>")
+        );
+        // (And none without another hunk there.)
+        assert_eq!(continues_html(&file, &file.hunks[0], true), "");
     }
 
     #[test]

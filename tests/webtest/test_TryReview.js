@@ -568,6 +568,44 @@ add_task(async function test_TryReviewMovedLines() {
   ok(summary.checkVisibility(), "but where the lines moved to is, in each mode");
 });
 
+// (Hunks whose lines are one after the other, with other parts of the page
+// between them, link each other: in f00dfeedbeef's new frobbed.cpp,
+// FrobbedSize's hunk, with the lines it moved there after its code, and
+// Idle's; and hovering over (or focusing) either end lights both; see the
+// tools' `continues_html`.)
+add_task(async function test_TryReviewContinues() {
+  await TestUtils.loadPath("/trydelta/try/hg/f00dfeedbeef");
+  if (!doc().querySelector("#try-review")) {
+    doc().querySelector(".try-import-button").click();
+    await waitForCondition(() => doc()?.querySelector("#try-review"),
+                           "The push is imported", 500, 240);
+  }
+  await waitForCondition(() => doc().querySelector("#try-review[data-review-ready]"),
+                         "The review is loaded");
+  const file = doc().querySelector('.tr-file[data-path="frobbed.cpp"]');
+  const rows = [...(file?.querySelectorAll(".tr-continues") ?? [])];
+  const down = rows.find(each => each.textContent.includes("below, in Idle"));
+  ok(down, `FrobbedSize's hunk links Idle's, below it (${rows.map(each => each.textContent).join(" | ")})`);
+  const target = doc().getElementById(down?.querySelector("a")?.getAttribute("href")?.slice(1) ?? "");
+  ok(target?.textContent.includes("void Idle("), "which its link goes to");
+  const up = rows.find(each => each != down && each.dataset.continues == down?.dataset.continues);
+  ok(up?.textContent.includes("above, in FrobbedSize"), `and Idle's links FrobbedSize's, above it (${up?.textContent})`);
+  ok(target?.contains(up), "at its start");
+  const background = () => frame.contentWindow.getComputedStyle(up).backgroundColor;
+  const unlit = background();
+  down.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  ok(down.classList.contains("tr-continues-lit") && up.classList.contains("tr-continues-lit"),
+     "Hovering over one end lights both");
+  isnot(background(), unlit, "which their color shows");
+  down.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+  ok(!down.classList.contains("tr-continues-lit") && !up.classList.contains("tr-continues-lit"),
+     "until it's left");
+  up.querySelector("a").focus();
+  ok(down.classList.contains("tr-continues-lit"), "Focusing either's link lights both too");
+  up.querySelector("a").blur();
+  ok(!down.classList.contains("tr-continues-lit"), "until it's left");
+});
+
 // (A hunk's lines around it, which its page has, shown when asked: in
 // f00dfeedbeef's user.cpp, UseWidget's new line's hunk shows only its
 // definition's line, but the file has two more lines after it; see the
