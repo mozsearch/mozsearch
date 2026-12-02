@@ -120,7 +120,7 @@ pub struct OutlineEvolution {
 }
 
 /// A definition of the union of the two revisions' outlines.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct OutlineEntry {
     pub pretty: String,
     /// `pretty` past its nearest ancestor in the union's "::" (ex: "f" for

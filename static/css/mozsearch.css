@@ -8178,6 +8178,7 @@ textarea.monospace {
 .tr-file-status,
 .tr-def-status,
 .tr-def-decl,
+.tr-def-replaces,
 .tr-delta {
   margin-inline-start: 0.5em;
   font-weight: normal;

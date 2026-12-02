@@ -999,6 +999,10 @@ pub struct ReviewDef {
     /// It's only declared here (ex: a method in its class in a header).
     #[serde(default)]
     pub decl: bool,
+    /// The removed definitions it took the place of, which its heading names
+    /// (see `merge_replacements`), as (name, pretty name).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaces: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1309,6 +1313,97 @@ fn split_hunk(entries: &[OutlineEntry], hunk: &Hunk) -> Vec<Hunk> {
     parts
 }
 
+/// The removed definitions which a definition the diff adds took the place
+/// of (indices into `entries`: each removed one's, and the added one's):
+/// those of whose lines the diff keeps one with a word (not only braces or
+/// blank) in the added one's lines, of the added ones with the most of them;
+/// ex: firefox-try's 17be6fbb3b22's SubscriptionPrincipalMatchesScope (in
+/// dom/cookiestore/CookieStoreParent.cpp), which
+/// ValidateSubscriptionPrincipalInfo replaced where it was, keeping its
+/// `nsCOMPtr<nsIURI> scopeURI;`, though the history saw no rename (most of
+/// the new one's lines are new, or moved from elsewhere).
+fn replacements(entries: &[OutlineEntry], hunks: &[Hunk]) -> BTreeMap<usize, usize> {
+    let within = |range: Option<(u32, u32)>, n: u32| {
+        range.is_some_and(|(first, last)| first <= n && n <= last)
+    };
+    // (The innermost definition of a status holding a line: the deepest, then
+    // the shortest.)
+    let innermost =
+        |status: OutlineStatus, range: &dyn Fn(&OutlineEntry) -> Option<(u32, u32)>, n: u32| {
+            (0..entries.len())
+                .filter(|e| {
+                    let entry = &entries[*e];
+                    def_level(&entry.kind).is_some()
+                        && entry.status == status
+                        && within(range(entry), n)
+                })
+                .max_by_key(|e| {
+                    let entry = &entries[*e];
+                    let span = range(entry).map_or(0, |(a, b)| b - a);
+                    (entry.depth, std::cmp::Reverse(span))
+                })
+        };
+    let mut counts: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    for line in hunks.iter().flat_map(|hunk| &hunk.lines) {
+        let (" ", Some(old), Some(new)) = (line.kind.as_str(), line.old, line.new) else {
+            continue;
+        };
+        if !line.text.chars().any(char::is_alphanumeric) {
+            continue;
+        }
+        if let (Some(removed), Some(added)) = (
+            innermost(OutlineStatus::Removed, &|entry| entry.from_lines, old),
+            innermost(OutlineStatus::Added, &|entry| entry.lines, new),
+        ) {
+            *counts.entry((removed, added)).or_default() += 1;
+        }
+    }
+    let mut best: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+    for ((removed, added), count) in counts {
+        let slot = best.entry(removed).or_insert((0, added));
+        if count > slot.0 {
+            *slot = (count, added);
+        }
+    }
+    best.into_iter()
+        .map(|(removed, (_, added))| (removed, added))
+        .collect()
+}
+
+/// A file's outline's `entries` with the removed definitions which others the
+/// diff adds took the place of (see `replacements`) merged into those: each
+/// one's old lines theirs, and they gone, so that their removed lines are its
+/// (see `split_hunk` and `hunk_entries`) and the diff's hunks aren't split
+/// between them, reading as the diff has them, under its heading, which
+/// names them (`ReviewDef::replaces`; its names, by its pretty name).
+fn merge_replacements(
+    entries: &[OutlineEntry],
+    hunks: &[Hunk],
+) -> (Vec<OutlineEntry>, BTreeMap<String, Vec<(String, String)>>) {
+    let replaced = replacements(entries, hunks);
+    let mut merged: Vec<OutlineEntry> = entries.to_vec();
+    let mut replaced_by: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    for (&removed, &added) in &replaced {
+        let from = entries[removed].from_lines;
+        let into = &mut merged[added];
+        into.from_lines = match (into.from_lines, from) {
+            (Some((a, b)), Some((c, d))) => Some((a.min(c), b.max(d))),
+            (lines, None) | (None, lines) => lines,
+        };
+        replaced_by.entry(into.pretty.clone()).or_default().push((
+            entries[removed].name.clone(),
+            entries[removed].pretty.clone(),
+        ));
+    }
+    let merged = merged
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| !replaced.contains_key(index))
+        .map(|(_, entry)| entry)
+        .collect();
+    (merged, replaced_by)
+}
+
 /// A file of a patch, its hunks under their definitions, from its diff and
 /// the commit's outline diff of it.
 fn review_file(
@@ -1320,6 +1415,14 @@ fn review_file(
 ) -> ReviewFile {
     let file_id = format!("f:{}:{}", rev, file.path);
     let is_test = path_kind == "test";
+    // (The outline's entries, with the removed definitions which others
+    // took the place of merged into them; see `merge_replacements`.)
+    let merged = outline.map(|outline| merge_replacements(&outline.entries, &file.hunks));
+    let entries: Option<&[OutlineEntry]> = merged.as_ref().map(|(entries, _)| entries.as_slice());
+    let empty = BTreeMap::new();
+    let replaced_by = merged
+        .as_ref()
+        .map_or(&empty, |(_, replaced_by)| replaced_by);
     let mut defs: BTreeMap<String, (usize, ReviewDef)> = BTreeMap::new();
     let mut hunks = vec![];
     let mut lines = 0;
@@ -1329,8 +1432,8 @@ fn review_file(
         .iter()
         .enumerate()
         .flat_map(|(index, hunk)| {
-            match outline {
-                Some(outline) => split_hunk(&outline.entries, hunk),
+            match entries {
+                Some(entries) => split_hunk(entries, hunk),
                 None => vec![hunk.clone()],
             }
             .into_iter()
@@ -1345,15 +1448,15 @@ fn review_file(
         lines += hunk.lines.len();
         // (The definitions holding it: the innermost first, whose own
         // definition it is; the outer ones are its ancestors.)
-        let held = outline.map_or(vec![], |outline| hunk_entries(&outline.entries, hunk));
+        let held = entries.map_or(vec![], |entries| hunk_entries(entries, hunk));
         let mut chain: Vec<&OutlineEntry> = vec![];
-        if let (Some(outline), Some(first)) = (outline, held.first()) {
-            let inner = &outline.entries[*first];
+        if let (Some(entries), Some(first)) = (entries, held.first()) {
+            let inner = &entries[*first];
             chain.push(inner);
             // (Its containers: the entries holding it whose pretty names it
             // starts with, outer ones last.)
             for i in &held[1..] {
-                let entry = &outline.entries[*i];
+                let entry = &entries[*i];
                 if inner.pretty.starts_with(&format!("{}::", entry.pretty)) {
                     chain.push(entry);
                 }
@@ -1375,6 +1478,7 @@ fn review_file(
                         parent: parent.clone(),
                         status: status_name(entry.status).to_string(),
                         decl: entry.decl,
+                        replaces: replaced_by.get(&entry.pretty).cloned().unwrap_or_default(),
                     },
                 )
             });
@@ -1390,6 +1494,9 @@ fn review_file(
             || inner.is_some_and(|entry| {
                 entry.decl
                     || entry.status == OutlineStatus::Added
+                    // (As its removal is, ex: a function's whose callers
+                    // the patch changes.)
+                    || entry.status == OutlineStatus::Removed
                     || def_level(&entry.kind) == Some("class")
                     // (Its signature: its first lines, ex: a function's
                     // parameters' changes, before its callers' uses.)
@@ -4641,6 +4748,24 @@ fn file_html(
                 "moved" => r#" <span class="tr-def-status">moved</span>"#,
                 _ => "",
             };
+            // (And the removed definitions it took the place of; see
+            // `merge_replacements`.)
+            let replaces = match def.replaces.is_empty() {
+                true => String::new(),
+                false => format!(
+                    r#" <span class="tr-def-replaces">replacing {}</span>"#,
+                    def.replaces
+                        .iter()
+                        .map(|(name, pretty)| format!(
+                            r#"<code title="{}">{}</code>"#,
+                            escape(pretty),
+                            escape(name)
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            };
+            let status = format!("{}{}", status, replaces);
             // (Its only hunk, if it has no definitions of its own here, is
             // folded onto its heading: its lines there, then the code.)
             let own: Vec<&&ReviewHunk> = hunks
@@ -5885,6 +6010,7 @@ Binary files img.png and img.png differ
             parent: None,
             status: "changed".to_string(),
             decl: false,
+            replaces: vec![],
         });
         let view = ReviewView {
             push: "bbbb".to_string(),
@@ -6284,6 +6410,7 @@ Binary files img.png and img.png differ
             parent: None,
             status: "changed".to_string(),
             decl: false,
+            replaces: vec![],
         });
         moving.files[0].hunks = vec![
             hunk(
@@ -6591,6 +6718,7 @@ Binary files img.png and img.png differ
             parent: None,
             status: "added".to_string(),
             decl: false,
+            replaces: vec![],
         };
         let mut file = ReviewFile {
             id: "f:r:a.cpp".to_string(),
@@ -6695,6 +6823,46 @@ Binary files img.png and img.png differ
         assert_eq!(held("  if (bad(x)) {"), 1);
         assert_eq!(held("  return ok(x);"), 1);
         assert_eq!(held("bool S(int a) {"), 1);
+
+        // (But V took S's place, keeping its `int x = a;`: merged, the
+        // hunk is V's alone, whole, as the diff has it, and V's heading
+        // names S; see `merge_replacements`.)
+        assert_eq!(
+            replacements(&entries, std::slice::from_ref(hunk)),
+            BTreeMap::from([(1, 0)])
+        );
+        let (merged, replaced_by) = merge_replacements(&entries, std::slice::from_ref(hunk));
+        assert_eq!(
+            merged.iter().map(|e| e.pretty.as_str()).collect::<Vec<_>>(),
+            vec!["V"]
+        );
+        assert_eq!(merged[0].from_lines, Some((1, 8)));
+        assert_eq!(replaced_by["V"], vec![("S".to_string(), "S".to_string())]);
+        let parts = split_hunk(&merged, hunk);
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].lines.len(), hunk.lines.len());
+        assert_eq!(hunk_entries(&merged, &parts[0]), vec![0]);
+
+        // (Not a definition the diff keeps only braces or blank lines of:
+        // ex: a function removed, and another added where it was.)
+        let diff = "diff --git e.cpp e.cpp
+--- e.cpp
++++ e.cpp
+@@ -1,4 +1,4 @@
+-void Old() {
+-  Gone();
++void New() {
++  Fresh();
+ }
+ 
+";
+        let hunk = &parse_diff(diff)[0].hunks[0];
+        let entries: Vec<OutlineEntry> = serde_json::from_value(json!([
+            {"pretty": "New", "name": "New", "kind": "function", "depth": 0, "status": "added", "lines": [1, 3]},
+            {"pretty": "Old", "name": "Old", "kind": "function", "depth": 0, "status": "removed", "from_lines": [1, 3]},
+        ]))
+        .unwrap();
+        assert!(replacements(&entries, std::slice::from_ref(hunk)).is_empty());
     }
 
     #[test]
