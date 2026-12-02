@@ -271,7 +271,9 @@ impl Hunk {
     }
 
     /// Its removed lines' old-side numbers, first and last (lines aside as
-    /// for `new_range`).
+    /// for `new_range`, unless they're all it changes: ex: not a blank line
+    /// it removes from a definition beside lines it adds to another, which
+    /// would have the removed definition hold them; see `hunk_entries`).
     fn old_range(&self) -> Option<(u32, u32)> {
         let removed = |blank: bool| -> Vec<u32> {
             self.lines
@@ -281,7 +283,11 @@ impl Hunk {
                 .collect()
         };
         let mut lines = removed(false);
-        if lines.is_empty() {
+        let changes_code = self
+            .lines
+            .iter()
+            .any(|line| line.kind != " " && !is_aside(&line.text));
+        if lines.is_empty() && !changes_code {
             lines = removed(true);
         }
         Some((*lines.iter().min()?, *lines.iter().max()?))
@@ -6304,6 +6310,56 @@ Binary files img.png and img.png differ
         assert_eq!(found[0].before, vec![(4, 3)]);
         assert_eq!(found[0].beyond_before, 3);
         assert_eq!(found[0].after, vec![(6, 5)]);
+    }
+
+    #[test]
+    fn test_split_hunk_rewritten_into_added_definition() {
+        // (A hunk removing S and adding V where it was, keeping some of S's
+        // lines, as firefox-try's 17be6fbb3b22's
+        // dom/cookiestore/CookieStoreParent.cpp's
+        // SubscriptionPrincipalMatchesScope and
+        // ValidateSubscriptionPrincipalInfo: V's rewritten `if`, beside a
+        // blank line S had, is V's, rather than the shorter S's.)
+        let diff = "diff --git d.cpp d.cpp
+--- d.cpp
++++ d.cpp
+@@ -1,8 +1,9 @@
+-bool S(int a) {
++int V(Actor* b, int a) {
++  check(b);
+   int x = a;
+-  if (bad(x)) {
+-    return false;
++  if (bad(x) ||
++      !ok(x)) {
++    return fail();
+   }
+-
+-  return ok(x);
++  return 0;
+ }
+";
+        let hunk = &parse_diff(diff)[0].hunks[0];
+        let entries: Vec<OutlineEntry> = serde_json::from_value(json!([
+            {"pretty": "V", "name": "V", "kind": "function", "depth": 0, "status": "added", "lines": [1, 9]},
+            {"pretty": "S", "name": "S", "kind": "function", "depth": 0, "status": "removed", "from_lines": [1, 8]},
+        ]))
+        .unwrap();
+        let parts = split_hunk(&entries, hunk);
+        let held = |text: &str| -> usize {
+            let part = parts
+                .iter()
+                .find(|part| part.lines.iter().any(|l| l.kind != " " && l.text == text))
+                .unwrap();
+            hunk_entries(&entries, part)[0]
+        };
+        assert_eq!(held("  if (bad(x) ||"), 0);
+        assert_eq!(held("int V(Actor* b, int a) {"), 0);
+        assert_eq!(held("  return 0;"), 0);
+        // (S's removed lines are S's.)
+        assert_eq!(held("  if (bad(x)) {"), 1);
+        assert_eq!(held("  return ok(x);"), 1);
+        assert_eq!(held("bool S(int a) {"), 1);
     }
 
     #[test]
