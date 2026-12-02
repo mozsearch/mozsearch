@@ -3648,6 +3648,12 @@ fn anchor_html(element: &str, what: &str) -> String {
 pub const WORD_REMOVED_CLASS: &str = "tr-word-removed";
 pub const WORD_ADDED_CLASS: &str = "tr-word-added";
 
+/// The classes of the marks of a changed line's indentation which the line it
+/// replaces doesn't have (see `mark_change`): a removed line's, and an added
+/// line's.
+pub const INDENT_REMOVED_CLASS: &str = "tr-indent-removed";
+pub const INDENT_ADDED_CLASS: &str = "tr-indent-added";
+
 /// The least share of a change's words (but whitespace) which both of its
 /// sides have, of those of the side with fewer, for its words to be marked
 /// (see `mark_word_changes`): a change whose sides share less rewrote its
@@ -3664,7 +3670,12 @@ const WORD_DIFF_MIN_SHARED: f64 = 1.0 / 3.0;
 /// row has a note instead of its code; see `chunked_gzip::LONG_LINE_CHARS`).
 /// What the diff matched between the changes of rewritten text, but no more
 /// of it than of them, is marked too (see `absorbed_changes`), and a line all
-/// of whose words are marked says so (`HunkLine::all_marked`).
+/// of whose words are marked says so (`HunkLine::all_marked`).  A line's
+/// indentation isn't among its words' marks, but if it's more or less than
+/// that of the line it replaces (the line on the other side whose first word
+/// the diff matched with its first word), the difference is marked, at the
+/// start of the longer one's (`INDENT_ADDED_CLASS`, `INDENT_REMOVED_CLASS`):
+/// ex: a line moved into an `if`'s block, its words all the same.
 pub fn mark_word_changes(lines: &mut [HunkLine]) {
     let mut i = 0;
     while i < lines.len() {
@@ -3800,38 +3811,76 @@ fn mark_change(lines: &mut [HunkLine], removed: usize) {
         changed(similar::DiffOp::new_range),
         new_texts.len(),
     );
+
+    // Each line's indentation's mark, if the line it replaces (the one whose
+    // first word, but whitespace, the diff matched with its first word) has
+    // less (or more) of it, or other characters: the difference, at its start
+    // (or all of it, on both sides, for other characters).
+    let indent = |text: &str| text.len() - text.trim_start().len();
+    let mut old_indents: Vec<Option<std::ops::Range<usize>>> = vec![None; old_texts.len()];
+    let mut new_indents: Vec<Option<std::ops::Range<usize>>> = vec![None; new_texts.len()];
+    let is_first = |texts: &[(String, String)],
+                    (index, range): &(usize, std::ops::Range<usize>)| {
+        let text = &texts[*index].1;
+        !text[range.clone()].trim().is_empty() && text[..range.start].trim().is_empty()
+    };
+    for op in ops.iter().filter(|op| op.tag() == similar::DiffTag::Equal) {
+        for (o, n) in op.old_range().zip(op.new_range()) {
+            let (old_word, new_word) = (&old_words[o], &new_words[n]);
+            if !is_first(&old_texts, old_word) || !is_first(&new_texts, new_word) {
+                continue;
+            }
+            let (old_text, new_text) = (&old_texts[old_word.0].1, &new_texts[new_word.0].1);
+            let (old_indent, new_indent) = (indent(old_text), indent(new_text));
+            match old_indent.cmp(&new_indent) {
+                std::cmp::Ordering::Less => {
+                    new_indents[new_word.0] = Some(0..new_indent - old_indent)
+                }
+                std::cmp::Ordering::Greater => {
+                    old_indents[old_word.0] = Some(0..old_indent - new_indent)
+                }
+                std::cmp::Ordering::Equal if old_text[..old_indent] != new_text[..new_indent] => {
+                    old_indents[old_word.0] = Some(0..old_indent);
+                    new_indents[new_word.0] = Some(0..new_indent);
+                }
+                std::cmp::Ordering::Equal => {}
+            }
+        }
+    }
     for (index, line) in lines.iter_mut().enumerate() {
-        let (texts, marks, class, html) = match index < removed {
+        let (texts, marks, indent_mark, class, indent_class, html) = match index < removed {
             true => (
                 &old_texts,
                 &old_marks[index],
+                &old_indents[index],
                 WORD_REMOVED_CLASS,
+                INDENT_REMOVED_CLASS,
                 &mut line.then_html,
             ),
             false => (
                 &new_texts,
                 &new_marks[index - removed],
+                &new_indents[index - removed],
                 WORD_ADDED_CLASS,
+                INDENT_ADDED_CLASS,
                 &mut line.now_html,
             ),
         };
-        if marks.is_empty() {
-            continue;
-        }
         let index = if index < removed {
             index
         } else {
             index - removed
         };
-        // (Not of its indentation, which a mark would only underline.)
+        // (Not of its indentation, which a mark would only underline; its
+        // change from the line it replaces has its own mark.)
         let text = &texts[index].1;
-        let indent = text.len() - text.trim_start().len();
+        let indent = indent(text);
         let marks: Vec<std::ops::Range<usize>> = marks
             .iter()
             .map(|range| range.start.max(indent.min(range.end))..range.end)
             .filter(|range| !range.is_empty())
             .collect();
-        if marks.is_empty() {
+        if marks.is_empty() && indent_mark.is_none() {
             continue;
         }
         // (Whether its marks have all of its words but whitespace.)
@@ -3842,9 +3891,12 @@ fn mark_change(lines: &mut [HunkLine], removed: usize) {
             }
             unmarked = range.end;
         }
-        let all_marked = text[unmarked..].trim().is_empty();
-        let marks: Vec<(std::ops::Range<usize>, &str)> =
-            marks.into_iter().map(|range| (range, class)).collect();
+        let all_marked = !marks.is_empty() && text[unmarked..].trim().is_empty();
+        let marks: Vec<(std::ops::Range<usize>, &str)> = indent_mark
+            .iter()
+            .map(|range| (range.clone(), indent_class))
+            .chain(marks.into_iter().map(|range| (range, class)))
+            .collect();
         *html = Some(mark_html(&texts[index].0, &marks));
         line.all_marked = all_marked;
     }
@@ -5422,6 +5474,53 @@ mod tests {
         assert_eq!(
             two[3].now_html.as_deref(),
             Some(r#"if (a &lt;<mark class="tr-word-added">=</mark> b)"#)
+        );
+
+        // A re-indented line's change of indentation is marked (at its start,
+        // on the longer side), as D347317's line moved into an `if` was, its
+        // words all the same; and with its words' marks.
+        let mut indented = vec![
+            hunk_line("-", "    fprintf(stderr, x);", None),
+            hunk_line("-", "      return false;", None),
+            hunk_line("-", "  a = f(1);", None),
+            hunk_line("+", "      fprintf(stderr, x);", None),
+            hunk_line("+", "  return false;", None),
+            hunk_line("+", "    a = f(1, x);", None),
+        ];
+        mark_word_changes(&mut indented);
+        assert_eq!(indented[0].then_html, None, "(nothing of it is removed)");
+        assert_eq!(
+            indented[3].now_html.as_deref(),
+            Some(r#"<mark class="tr-indent-added">  </mark>    fprintf(stderr, x);"#)
+        );
+        assert_eq!(
+            indented[1].then_html.as_deref(),
+            Some(r#"<mark class="tr-indent-removed">    </mark>  return false;"#)
+        );
+        assert_eq!(indented[4].now_html, None);
+        assert_eq!(
+            indented[5].now_html.as_deref(),
+            Some(
+                r#"<mark class="tr-indent-added">  </mark>  a = f(1<mark class="tr-word-added">, x</mark>);"#
+            )
+        );
+        assert!(
+            !indented[3].all_marked,
+            "(a line only re-indented isn't all marked)"
+        );
+        // (Tabs for spaces: both sides' indentation.)
+        let mut tabs = vec![
+            hunk_line("-", "  f();", None),
+            hunk_line("+", "\t\tf();", None),
+        ];
+        mark_word_changes(&mut tabs);
+        assert_eq!(
+            tabs[0].then_html.as_deref(),
+            Some(r#"<mark class="tr-indent-removed">  </mark>f();"#)
+        );
+        assert_eq!(
+            tabs[1].now_html.as_deref(),
+            Some("<mark class=\"tr-indent-added\">\t\t</mark>f();")
         );
 
         // A rewrite isn't marked.

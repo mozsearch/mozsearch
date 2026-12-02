@@ -8443,6 +8443,22 @@ mark.tr-word-added {
   text-decoration-color: #23863688;
 }
 
+/* A changed line's indentation which the line it replaces doesn't have (see
+   try_review.rs's `mark_change`): only its words' marks' tint, without their
+   underline (beneath nothing), as quiet as whitespace is. */
+mark.tr-indent-removed,
+mark.tr-indent-added {
+  padding: 0;
+  color: inherit;
+  border-radius: 2px;
+}
+mark.tr-indent-removed {
+  background: rgba(248, 81, 73, 0.16);
+}
+mark.tr-indent-added {
+  background: rgba(46, 160, 67, 0.16);
+}
+
 /* (The dark theme's tints are a little more, and its words' a little less
    over theirs, with the brighter underlines; its code's colors are its own,
    which keep 4.5:1 there.) */
@@ -8473,6 +8489,12 @@ mark.tr-word-added {
   }
   .tr-all-marked mark.tr-word-added {
     text-decoration-color: rgba(46, 160, 67, 0.53);
+  }
+  mark.tr-indent-removed {
+    background: rgba(248, 81, 73, 0.1);
+  }
+  mark.tr-indent-added {
+    background: rgba(46, 160, 67, 0.1);
   }
 }
 }
