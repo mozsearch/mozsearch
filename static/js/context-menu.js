@@ -2234,8 +2234,17 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
           // (A hook, a name a harness calls its tests' functions by, has no
           // definition of its own: its search's definitions are the tests',
           // which diagrams don't go down into; see
-          // `AnalysisStructured::hooks`.)
-          const label = symInfo.meta?.kind === "hook" ? `hook ${symInfo.pretty}` : symInfo.pretty;
+          // `AnalysisStructured::hooks`.  And an observer topic, whose name
+          // is a string's, says what it is, so that its search isn't taken
+          // for the string's: ex: "Search for observer topic
+          // network:dns-suffix-list-updated"; see the observer topics'
+          // semantic mappings.)
+          let label = symInfo.pretty;
+          if (symInfo.meta?.kind === "hook") {
+            label = `hook ${symInfo.pretty}`;
+          } else if (sym.startsWith("OBSTOPIC_")) {
+            label = `observer topic ${symInfo.pretty}`;
+          }
           jumpify(symInfo, label);
           searches.push({
             label,

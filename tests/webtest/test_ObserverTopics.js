@@ -23,5 +23,7 @@ add_task(async function test_ObserverTopicSlots() {
      "The menu goes to the observer's method receiving the topic");
   ok(!item("Go to definition of receiver observer_test::Observer::Register"),
      "Registering an observer doesn't receive the topic");
+  ok(item("Search for observer topic test-shutdown"),
+     `The topic's search says it's an observer topic's (${items.map(([label]) => label).filter(label => label.startsWith("Search")).join(" | ")})`);
   frame.contentWindow.ContextMenu.hide();
 });
