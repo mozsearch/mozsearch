@@ -568,6 +568,40 @@ add_task(async function test_TryReviewMovedLines() {
   ok(summary.checkVisibility(), "but where the lines moved to is, in each mode");
 });
 
+// (A part of a hunk only removing lines links them in the file before its
+// patch, as its parent has it, with their lines in its `#`, which the file's
+// page highlights: f00dfeedbeef's user.cpp's UseWidget's old body, which it
+// moved to frobbed.cpp; see the tools' `hunk_lines_html`.)
+add_task(async function test_TryReviewRemovedLinesLink() {
+  await TestUtils.loadPath("/trydelta/try/hg/f00dfeedbeef");
+  if (!doc().querySelector("#try-review")) {
+    doc().querySelector(".try-import-button").click();
+    await waitForCondition(() => doc()?.querySelector("#try-review"),
+                           "The push is imported", 500, 240);
+  }
+  await waitForCondition(() => doc().querySelector("#try-review[data-review-ready]"),
+                         "The review is loaded");
+  const links = [...doc().querySelectorAll('.tr-file[data-path="user.cpp"] .tr-hunk-lines')];
+  const was = links.find(each => each.textContent.startsWith("was lines"));
+  const [, first, last] = was?.textContent.match(/^was lines (\d+)\u2013(\d+)/) ?? [];
+  const href = was?.getAttribute("href") ?? "";
+  ok(first && new RegExp(`^/trydelta/try/hg/f00dfeedbeef/source-parent/[0-9a-f]{40}/user\\.cpp#${first}-${last}$`).test(href),
+     `Removed lines link the file before their patch, at them (${was?.textContent}: ${href})`);
+  const response = await fetch(href, { cache: "no-store" });
+  const reached = new URL(response.url);
+  ok(response.ok && /^\/trydelta\/rev\/[0-9a-f]{40}\/user\.cpp$/.test(reached.pathname) &&
+     reached.searchParams.get("stack") == "try/hg/f00dfeedbeef",
+     `which goes to its parent's file, in the push's context (${response.url})`);
+  const text = new DOMParser().parseFromString(await response.text(), "text/html").body.textContent;
+  ok(text.includes("FrobTwice(widget)"), "which has the lines the patch removed");
+  const now = links.find(each => !each.textContent.startsWith("was"));
+  ok(/#\d+(-\d+)?$/.test(now?.getAttribute("href") ?? ""), `and other hunks link their lines (${now?.getAttribute("href")})`);
+  const patched = new URL((await fetch(now.getAttribute("href"), { cache: "no-store" })).url);
+  isnot(patched.pathname, reached.pathname, "in the patch's own file");
+  is((await fetch("/trydelta/try/hg/f00dfeedbeef/source-parent/" + "0".repeat(40) + "/user.cpp", { cache: "no-store" })).status,
+     404, "but not a commit which isn't the push's");
+});
+
 // (Hunks whose lines are one after the other, with other parts of the page
 // between them, link each other: in f00dfeedbeef's new frobbed.cpp,
 // FrobbedSize's hunk, with the lines it moved there after its code, and

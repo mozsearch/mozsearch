@@ -4216,7 +4216,10 @@ fn side_key(patch: usize, then: bool, path: &str) -> String {
 /// it has one; see `shown_commit`), so that the link stays the commit's as new
 /// indexes rebase the push again, and its added and removed lines' counts.  (A
 /// part of a hunk with no lines left in the file, which only removes lines
-/// (see `split_hunk`), has the lines they were, as the file was.)
+/// (see `split_hunk`), has the lines they were, as the file was, linked to
+/// them in the file before the patch: its parent's, by the web-server's
+/// `.../source-parent/{rev}/{path}` route.)  The link's `#` has its lines, which
+/// the file's page highlights.
 fn hunk_lines_html(
     tree: &str,
     rev: &str,
@@ -4236,15 +4239,23 @@ fn hunk_lines_html(
         (None, Some((first, last))) => (first, last, true),
         (None, None) => (0, 0, false),
     };
+    let (route, path) = match was {
+        true => (
+            "source-parent",
+            file.old_path.as_deref().unwrap_or(&file.path),
+        ),
+        false => ("source", file.path.as_str()),
+    };
     let link = format!(
-        "/{}/{}/source/{}/{}{}",
+        "/{}/{}/{}/{}/{}#{}",
         escape(tree),
         escape(stack),
+        route,
         escape(rev),
-        crate::url_encode_path::url_encode_path(&file.path),
-        match was {
-            true => String::new(),
-            false => format!("#{}", first),
+        crate::url_encode_path::url_encode_path(path),
+        match first == last {
+            true => first.to_string(),
+            false => format!("{}-{}", first, last),
         }
     );
     let delta = [

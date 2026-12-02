@@ -711,6 +711,23 @@ impl AbstractServer for LocalIndex {
                     .and_then(|tree| tree.git.as_ref())
                     .and_then(|git| crate::git_ops::resolve_ref_name(&git.repo, rev)))
             }
+            // (A commit's first parent: ex: a review's patch's, whose file
+            // the review's removed lines link, as it was; see the
+            // web-server's `source-parent` routes.)
+            "parent" => {
+                if !crate::git_ops::is_hex_rev(rev) {
+                    return Ok(None);
+                }
+                let cfg = self.tree_config_loaded();
+                Ok(cfg
+                    .trees
+                    .get(&self.tree_name)
+                    .and_then(|tree| tree.git.as_ref())
+                    .and_then(|git| {
+                        let commit = git.repo.revparse_single(rev).ok()?.peel_to_commit().ok()?;
+                        Some(commit.parent_id(0).ok()?.to_string())
+                    }))
+            }
             _ => Err(bad_input(format!("Unknown kind of revision: {}", kind))),
         }
     }

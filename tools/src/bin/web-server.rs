@@ -1522,15 +1522,32 @@ fn handle(cfg: &config::Config, req: WebRequest) -> WebResponse {
             }
             // (A file of one of its commits, as its review shows it:
             // `.../source/{commit}/{path}`, the commit's file, in the page's
-            // stack context; see `tools::try_review::hunk_lines_html`.)
-            if path.len() >= 7 && path[4] == "source" {
+            // stack context, or `.../source-parent/{commit}/{path}`, its
+            // parent's, as it was before the commit; see
+            // `tools::try_review::hunk_lines_html`.)
+            if path.len() >= 7 && (path[4] == "source" || path[4] == "source-parent") {
                 if !git_ops::is_hex_rev(path[5]) {
                     return WebResponse::not_found();
                 }
+                let rev = match path[4] == "source-parent" {
+                    true => {
+                        let Some(server) = tree_server(tree_name) else {
+                            return WebResponse::not_found();
+                        };
+                        let (server, commit) = (server.clonify(), path[5].to_string());
+                        match format::run_on_runtime(async move {
+                            server.map_rev("parent", &commit).await
+                        }) {
+                            Ok(Some(parent)) => parent,
+                            _ => return WebResponse::not_found(),
+                        }
+                    }
+                    false => path[5].to_string(),
+                };
                 return WebResponse::see_other(format!(
                     "/{}/rev/{}/{}?stack={}",
                     tree_name,
-                    path[5],
+                    rev,
                     tools::url_encode_path::url_encode_path(&path[6..].join("/")),
                     path[1..4].join("/")
                 ));
@@ -1672,8 +1689,12 @@ fn handle(cfg: &config::Config, req: WebRequest) -> WebResponse {
             // rebase the push again: `/{tree}/try/hg/{push}/source/{commit}/
             // {path}`, which goes to the file of the commit rebased onto the
             // indexed revision, if it is, else of the commit; see
-            // `tools::try_review::shown_commit`, and its review's links.)
-            if path.len() >= 7 && path[4] == "source" {
+            // `tools::try_review::shown_commit`, and its review's links; or
+            // `.../source-parent/{commit}/{path}`, the file of that commit's
+            // parent, as it was before the commit, which its review's
+            // removed lines link.)
+            if path.len() >= 7 && (path[4] == "source" || path[4] == "source-parent") {
+                let parent = path[4] == "source-parent";
                 let Some(push) = tools::try_import::url_push(cfg, tree_name, path[2], path[3])
                 else {
                     return WebResponse::not_found();
@@ -1684,7 +1705,12 @@ fn handle(cfg: &config::Config, req: WebRequest) -> WebResponse {
                 let file_path = path[6..].join("/");
                 let (server, push_, commit) = (server.clonify(), push.clone(), path[5].to_string());
                 return match format::run_on_runtime(async move {
-                    tools::try_review::shown_commit(server.as_ref(), &push_, &commit).await
+                    let shown =
+                        tools::try_review::shown_commit(server.as_ref(), &push_, &commit).await?;
+                    match parent {
+                        true => server.map_rev("parent", &shown).await.ok().flatten(),
+                        false => Some(shown),
+                    }
                 }) {
                     Some(rev) => WebResponse::see_other(format!(
                         "/{}/rev/{}/{}?stack={}",
