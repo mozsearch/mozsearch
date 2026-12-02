@@ -76,6 +76,7 @@
 //! `pascal_case`, `snake_case`, and `regex_expansions` (see
 //! `templating::liquid_exts`).
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -193,6 +194,16 @@ pub struct QueryRule {
     /// `semantic_kind_is_callable`).
     #[serde(default)]
     pub structured: Option<StructuredRule>,
+    /// For a use (of C++, the `mozcpp` grammar) whose `@id` can be a
+    /// parameter of the function it's in (ex: an observer service call's
+    /// `aTopic`, in `nsAndroidNetworkLinkService::NotifyObservers(const char*
+    /// aTopic, const char* aData)`): the file's calls of the function by its
+    /// name, with no more arguments than it has parameters, are uses of the
+    /// rule's at that parameter's argument, a literal's or, resolving through
+    /// constants, a constant's (see `forwarded_parameter`).  (Calls in other
+    /// files, which would take the function's symbol, aren't.)
+    #[serde(default)]
+    pub forward_parameters: bool,
 }
 
 /// How a use names something in any file, which `Resolvables` finds once all
@@ -332,6 +343,8 @@ struct CompiledRule {
     slot: Option<BindingSlotKind>,
     /// Its definitions' structured records' kind and implementation kind.
     structured: Option<(String, String)>,
+    /// See `QueryRule::forward_parameters`.
+    forward_parameters: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -514,6 +527,7 @@ impl CompiledMapping {
                             .map_err(|e| format!("{}: regex: {}", name, e))?,
                         resolve,
                         slot: rule.slot,
+                        forward_parameters: rule.forward_parameters,
                         structured: match &rule.structured {
                             Some(structured)
                                 if rule.role == Role::Def && structured.bindings.is_empty() =>
@@ -1535,7 +1549,11 @@ fn query_records(
 
     // ## Records.
     let mut line_starts = None;
-    for rule in &mapping.rules {
+    // (The file's functions whose parameters rules' uses are, by their names:
+    // the parameter's index, the function's number of parameters, and the
+    // rule's index; see `QueryRule::forward_parameters`.)
+    let mut forwarders: HashMap<String, Vec<(usize, usize, usize)>> = HashMap::new();
+    for (rule_index, rule) in mapping.rules.iter().enumerate() {
         let Some(id_capture) = capture_index(&rule.query, "id") else {
             return Err(format!(
                 "{}: a rule needs @id: {:?}",
@@ -1553,6 +1571,15 @@ fn query_records(
                 continue;
             };
             let id = id.node;
+            if rule.forward_parameters
+                && let Some((function, index, count)) = forwarded_parameter(id, source)
+            {
+                let entry = forwarders.entry(function).or_default();
+                if !entry.contains(&(index, count, rule_index)) {
+                    entry.push((index, count, rule_index));
+                }
+                continue;
+            }
             let enclosing: Vec<&ScopeInstance> = scopes
                 .iter()
                 .filter(|s| {
@@ -1684,7 +1711,205 @@ fn query_records(
             }
         }
     }
+
+    // ## The file's calls of the functions forwarding rules' uses.
+    if forwarders.is_empty() {
+        return Ok(());
+    }
+    let mut calls = vec![];
+    let mut cursor = root.walk();
+    'walk: loop {
+        let node = cursor.node();
+        if node.kind() == "call_expression" {
+            calls.push(node);
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+        }
+    }
+    for call in calls {
+        let Some(name) = call
+            .child_by_field_name("function")
+            .and_then(|f| called_name(f, source))
+        else {
+            continue;
+        };
+        let Some(uses) = forwarders.get(&name) else {
+            continue;
+        };
+        let Some(arguments) = call.child_by_field_name("arguments") else {
+            continue;
+        };
+        let mut arg_cursor = arguments.walk();
+        let args: Vec<tree_sitter::Node> = arguments
+            .named_children(&mut arg_cursor)
+            .filter(|arg| arg.kind() != "comment")
+            .collect();
+        for &(index, count, rule_index) in uses {
+            let rule = &mapping.rules[rule_index];
+            if args.len() > count {
+                continue;
+            }
+            let Some(arg) = args.get(index) else {
+                continue;
+            };
+            let enclosing: Vec<&ScopeInstance> = scopes
+                .iter()
+                .filter(|s| s.start_byte <= arg.start_byte() && arg.end_byte() <= s.end_byte)
+                .collect();
+            let context = enclosing
+                .last()
+                .map(|s| (s.pretty.clone(), s.sym.clone()))
+                .unwrap_or_default();
+            let literal = match arg.kind() {
+                "string_literal" => Some(*arg),
+                "user_defined_literal" => {
+                    let mut c = arg.walk();
+                    arg.named_children(&mut c)
+                        .find(|n| n.kind() == "string_literal")
+                }
+                _ => None,
+            };
+            if let Some(literal) = literal {
+                let mut c = literal.walk();
+                let contents: Vec<tree_sitter::Node> = literal
+                    .named_children(&mut c)
+                    .filter(|n| n.kind() == "string_content")
+                    .collect();
+                let [content] = contents[..] else {
+                    continue;
+                };
+                let text = node_text(&content, source).to_string();
+                let captures = vec![
+                    ("id".to_string(), text.clone()),
+                    ("value".to_string(), text),
+                ];
+                let globals = template_globals(&enclosing, &captures);
+                let sym = rule.sym.render(&globals).map_err(|e| e.to_string())?;
+                let pretty = rule.pretty.render(&globals).map_err(|e| e.to_string())?;
+                rule_records(
+                    &mut analysis.records,
+                    rule.role,
+                    location(&content),
+                    &rule.syntax_kind,
+                    rule.kind,
+                    pretty,
+                    sym,
+                    SourceRange::default(),
+                    context,
+                    rule.slot,
+                );
+            } else if matches!(arg.kind(), "identifier" | "qualified_identifier")
+                && let Some((resolve @ Resolve::Constant, prefix)) = &rule.resolve
+            {
+                let globals = template_globals(&enclosing, &[]);
+                analysis.unresolved.push(UnresolvedUse {
+                    resolve: *resolve,
+                    prefix: prefix.clone(),
+                    text: node_text(arg, source).to_string(),
+                    loc: location(arg),
+                    syntax_kind: rule.syntax_kind.clone(),
+                    kind: rule.kind,
+                    slot: rule.slot,
+                    context,
+                    grammar: mapping.grammar.clone(),
+                    templates: Some((rule.sym.clone(), rule.pretty.clone(), globals)),
+                });
+            }
+        }
+    }
     Ok(())
+}
+
+/// The last component of a C++ name (ex: "NotifyObservers" for
+/// "nsAndroidNetworkLinkService::NotifyObservers").
+fn last_name_component(name: &str) -> String {
+    name.rsplit("::").next().unwrap_or(name).trim().to_string()
+}
+
+/// The name a C++ call's function node calls, by its last component: an
+/// identifier's, a member's (`self->NotifyObservers`), or a qualified name's.
+fn called_name(function: tree_sitter::Node, source: &str) -> Option<String> {
+    match function.kind() {
+        "identifier" | "qualified_identifier" => {
+            Some(last_name_component(node_text(&function, source)))
+        }
+        "field_expression" => function
+            .child_by_field_name("field")
+            .map(|field| node_text(&field, source).to_string()),
+        _ => None,
+    }
+}
+
+/// The C++ declarator's name inside `node` (a parameter's or a function's):
+/// through pointer, reference and array declarators, to the identifier (or
+/// the function declarator, if `function`).
+fn inner_declarator(mut node: tree_sitter::Node, function: bool) -> Option<tree_sitter::Node> {
+    loop {
+        match node.kind() {
+            "function_declarator" if function => return Some(node),
+            "identifier" if !function => return Some(node),
+            "pointer_declarator"
+            | "reference_declarator"
+            | "array_declarator"
+            | "parenthesized_declarator"
+            | "attributed_declarator" => {
+                node = match node.child_by_field_name("declarator") {
+                    Some(inner) => inner,
+                    None => {
+                        let mut cursor = node.walk();
+                        let inner = node.named_children(&mut cursor).last()?;
+                        inner
+                    }
+                };
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// If `node` (an identifier) is a parameter of the C++ function definition
+/// it's in (not a lambda's): the function's name (its last component), the
+/// parameter's index, and the function's number of parameters (see
+/// `QueryRule::forward_parameters`).
+fn forwarded_parameter(node: tree_sitter::Node, source: &str) -> Option<(String, usize, usize)> {
+    if node.kind() != "identifier" {
+        return None;
+    }
+    let name = node_text(&node, source);
+    let mut parent = node.parent();
+    while let Some(p) = parent {
+        match p.kind() {
+            "lambda_expression" => return None,
+            "function_definition" => {
+                let declarator = inner_declarator(p.child_by_field_name("declarator")?, true)?;
+                let function = last_name_component(node_text(
+                    &declarator.child_by_field_name("declarator")?,
+                    source,
+                ));
+                let parameters = declarator.child_by_field_name("parameters")?;
+                let mut cursor = parameters.walk();
+                let params: Vec<tree_sitter::Node> = parameters
+                    .named_children(&mut cursor)
+                    .filter(|param| param.kind().ends_with("parameter_declaration"))
+                    .collect();
+                let index = params.iter().position(|param| {
+                    param
+                        .child_by_field_name("declarator")
+                        .and_then(|d| inner_declarator(d, false))
+                        .is_some_and(|ident| node_text(&ident, source) == name)
+                })?;
+                return Some((function, index, params.len()));
+            }
+            _ => parent = p.parent(),
+        }
+    }
+    None
 }
 
 /// The records of a mapping's data rules, for the file at `path`.
@@ -1939,7 +2164,8 @@ fn data_records(
                     });
                 }
                 if rule.uses_scope {
-                    out.scope_users.push((keys.clone(), loc, sym.clone(), pretty.clone()));
+                    out.scope_users
+                        .push((keys.clone(), loc, sym.clone(), pretty.clone()));
                 }
                 let mut rule_out = vec![];
                 rule_records(
@@ -2277,9 +2503,7 @@ tasks:
         let structured: Vec<String> = records
             .iter()
             .filter_map(|r| match r {
-                Record::Structured(_, value) => {
-                    Some(format!("{} {}", value["sym"], value["kind"]))
-                }
+                Record::Structured(_, value) => Some(format!("{} {}", value["sym"], value["kind"])),
                 _ => None,
             })
             .collect();
@@ -2894,6 +3118,74 @@ RUN_ON_PROJECT_ALIASES = {
         // (But not when several share as many.)
         resolvables.add_def("Atomics.wait in workers", "SMDOC_x");
         assert_eq!(targets(&resolve(&resolvables)).len(), 2);
+    }
+
+    /// A function of a file which notifies observers of the topic it's given
+    /// (or registers an observer of it) makes the file's calls of it uses of
+    /// their topics, as nsAndroidNetworkLinkService.cpp's
+    /// `nsAndroidNetworkLinkService::NotifyObservers(aTopic, aData)` and its
+    /// `On*` methods' calls of it (in lambdas, through `self->`): but not the
+    /// observer service's own calls, with more arguments than it has
+    /// parameters, nor calls of functions of other files.
+    #[test]
+    fn test_observer_topic_forwarders() {
+        let mappings = builtin_mappings().unwrap();
+        let mapping = mappings
+            .iter()
+            .find(|m| m.name == "observer_topics_cpp.toml")
+            .unwrap();
+        let source = concat!(
+            "#define NS_LINK_TOPIC \"network:link-status-changed\"\n",
+            "void Service::OnLinkUp() {\n",
+            "  RefPtr<Service> self = this;\n",
+            "  NS_DispatchToMainThread(NS_NewRunnableFunction(\"OnLinkUp\", [self]() {\n",
+            "    self->NotifyObservers(NS_LINK_TOPIC, \"up\");\n",
+            "  }));\n",
+            "}\n",
+            "void Service::OnOther() { NotifyObservers(\"other-topic\", nullptr); }\n",
+            "void Service::NotifyObservers(const char* aTopic, const char* aData) {\n",
+            "  nsCOMPtr<nsIObserverService> obs = services::GetObserverService();\n",
+            "  obs->NotifyObservers(nullptr, aTopic, nullptr);\n",
+            "}\n",
+            "void Other::Register(const nsACString& aTopic) { obs->AddObserver(this, aTopic, false); }\n",
+            "void Other::Start() { Register(\"observed-topic\"); Unrelated(\"not-a-topic\"); }\n",
+        );
+        let analysis = analyze_resolving(&[mapping], "a.cpp", source).unwrap();
+        let resolvables = {
+            let mut resolvables = Resolvables::new(&mappings);
+            resolvables.add("a.cpp", &analysis);
+            resolvables
+        };
+        let mut records: Vec<&Record> = analysis.records.iter().collect();
+        let resolved = resolvables.resolve("a.cpp", &analysis.unresolved).unwrap();
+        records.extend(&resolved);
+        let mut uses: Vec<(u32, String)> = records
+            .iter()
+            .filter_map(|record| match record {
+                Record::Target(t) if !t.loc.is_file_target() => Some((
+                    t.loc.lineno,
+                    format!(
+                        "{} {}{}",
+                        t.loc.lineno,
+                        t.data.sym,
+                        match t.data.slot {
+                            Some(slot) => format!(" {:?}", slot),
+                            None => String::new(),
+                        }
+                    ),
+                )),
+                _ => None,
+            })
+            .collect();
+        uses.sort();
+        assert_eq!(
+            uses.into_iter().map(|(_, u)| u).collect::<Vec<_>>(),
+            [
+                "5 OBSTOPIC_network@3Alink@2Dstatus@2Dchanged Send",
+                "8 OBSTOPIC_other@2Dtopic Send",
+                "14 OBSTOPIC_observed@2Dtopic",
+            ]
+        );
     }
 
     #[test]
