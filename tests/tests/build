@@ -123,6 +123,27 @@ do
     > $INDEX_ROOT/analysis-files-$PLATFORM.list
 done
 
+# Each platform's tests' install manifest, as firefox's configuration
+# normalizes its builds' (`target.mozsearch-test-files.map`, of their
+# `_build_manifests/install/_test_files`: its version, then its links (1) and
+# patterns (5), whose fields U+001F separates), for files' platforms: the
+# mochitests on every platform, and jsenv/unit's xpcshell tests only on
+# Windows (as its moz.build files would register widget/windows/tests' only
+# for Windows' builds).
+for PLATFORM in ${PLATFORMS}
+do
+  {
+    echo 5
+    for FILE in tests/mochitest.toml tests/test_something.html jsenv/mochitest.toml jsenv/test_shared.html; do
+      printf '1\x1f_tests/testing/mochitest/tests/%s\x1f%s\n' "$FILE" "$FILE"
+    done
+    if [[ $PLATFORM == win64* ]]; then
+      printf '1\x1f_tests/xpcshell/jsenv/unit/xpcshell.toml\x1fjsenv/unit/xpcshell.toml\n'
+      printf '5\x1f_tests/xpcshell/jsenv/unit/*.js\x1fjsenv/unit\x1f*.js\x1f_tests/xpcshell/jsenv/unit\n'
+    fi
+  } > $INDEX_ROOT/$PLATFORM.test-files.map
+done
+
 ## moz.build generated files
 echo "Performing build::cp-generated step for $TREE_NAME : $(date +"%Y-%m-%dT%H:%M:%S%z")"
 

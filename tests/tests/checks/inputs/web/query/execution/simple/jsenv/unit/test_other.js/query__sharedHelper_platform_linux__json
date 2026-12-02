@@ -1,0 +1,1 @@
+query "sharedHelper platform:linux" | normalize-unstable-data

@@ -444,12 +444,13 @@ pub struct ConcisePerFileInfo<T: Ord> {
     pub description: Option<String>,
     pub info: Value,
     pub coverage: Option<code_coverage_report::NodeMetadata>,
-    /// The platform families (see `platform_family`) whose builds analyzed
-    /// or packaged the file, if only some of the tree's did (see
-    /// `RepoIngestion::ingest_platforms`), ex: `["android"]` for
-    /// netwerk/system/android's files; none for a file every platform's
-    /// builds do, or none of them (ex: tests, or JS no build packages), which
-    /// isn't platform-specific.
+    /// The platform families (see `platform_family`) whose builds analyzed,
+    /// packaged or registered as tests the file, if only some of the tree's
+    /// did (see `RepoIngestion::ingest_platforms`), ex: `["android"]` for
+    /// netwerk/system/android's files, or `["linux", "mac", "windows"]` for
+    /// browser/'s tests; none for a file every platform's builds do, or none
+    /// of them (ex: reftests, or JS no build packages), which isn't
+    /// platform-specific.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub platforms: Vec<T>,
 }
@@ -494,6 +495,87 @@ pub fn platform_family_name(family: &str) -> String {
         "windows" => "Windows".to_string(),
         _ => family.to_string(),
     }
+}
+
+/// An install manifest's (mozpack's `InstallManifest`, ex: a build's
+/// `_build_manifests/install/_test_files`, its tests' files) sources: its
+/// links', copies' and preprocessed files' source paths, and its patterns'
+/// (their base directories joined with their patterns, ex:
+/// `dom/base/test/file_*.html`), as the tree's configuration normalized
+/// them (relative to the source directory; its objdir's, under
+/// `__GENERATED__/`).  Its first line is its format's version; each other
+/// line is an entry's type and fields, separated by U+001F: a link (1) or a
+/// copy (2) has its destination and source, a pattern link (5) or copy (6)
+/// its key, base, pattern and destination, and a preprocessed file (7) its
+/// destination and source, then others.
+pub fn install_manifest_sources(text: &str) -> (Vec<String>, Vec<String>) {
+    let normalize = |path: &str| -> Option<String> {
+        let path = path.replace('\\', "/");
+        let mut parts: Vec<&str> = vec![];
+        for part in path.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    parts.pop()?;
+                }
+                part => parts.push(part),
+            }
+        }
+        // (Paths the configuration didn't normalize, ex: an unexpected
+        // checkout's, aren't the tree's.)
+        if path.starts_with('/') || parts.first().is_none_or(|first| first.contains(':')) {
+            return None;
+        }
+        Some(parts.join("/"))
+    };
+    let mut paths = vec![];
+    let mut patterns = vec![];
+    for line in text.lines().skip(1) {
+        let fields: Vec<&str> = line.trim_end_matches('\r').split('\u{1f}').collect();
+        match fields.as_slice() {
+            ["1" | "2" | "7", _dest, source, ..] => paths.extend(normalize(source)),
+            ["5" | "6", _key, base, pattern, ..] => {
+                patterns.extend(normalize(&format!("{}/{}", base, pattern)))
+            }
+            _ => {}
+        }
+    }
+    (paths, patterns)
+}
+
+/// The tree's files an install manifest's pattern (see
+/// `install_manifest_sources`) installs, as mozpack matches them: `*` within
+/// a path's part, `**` across parts, and a pattern matching a directory
+/// matching its files.
+fn install_pattern_matches(
+    concise: &BTreeMap<Ustr, ConcisePerFileInfo<Ustr>>,
+    pattern: &str,
+) -> Vec<Ustr> {
+    let is_glob = |part: &str| part.contains(['*', '?', '[', '{']);
+    let prefix: Vec<&str> = pattern
+        .split('/')
+        .take_while(|part| !is_glob(part))
+        .collect();
+    let prefix = prefix.join("/");
+    let build = |glob: &str| {
+        globset::GlobBuilder::new(glob)
+            .literal_separator(true)
+            .build()
+            .ok()
+            .map(|glob| glob.compile_matcher())
+    };
+    let (Some(matcher), Some(within)) = (build(pattern), build(&format!("{}/**", pattern))) else {
+        return vec![];
+    };
+    let start = ustr(&prefix);
+    concise
+        .range(start..)
+        .take_while(|(path, _)| path.as_str().starts_with(prefix.as_str()))
+        .filter(|(path, info)| {
+            !info.is_dir && (matcher.is_match(path.as_str()) || within.is_match(path.as_str()))
+        })
+        .map(|(path, _)| *path)
+        .collect()
 }
 
 impl ConcisePerFileInfo<Ustr> {
@@ -815,47 +897,59 @@ impl RepoIngestion {
     }
 
     /// Note the platform families (see `platform_family`) whose builds
-    /// analyzed or packaged each file, from the index's lists of the tree's
-    /// platforms' builds' files, which the tree's configuration writes from
-    /// their artifacts: each platform's analyzed files
-    /// (`analysis-files-PLATFORM.list`, ex: its C++, Rust, Java and Kotlin
-    /// files, with `./` prefixes) and its build's chrome map
+    /// analyzed, packaged or registered as tests each file, from the index's
+    /// lists of the tree's platforms' builds' files, which the tree's
+    /// configuration writes from their artifacts: each platform's analyzed
+    /// files (`analysis-files-PLATFORM.list`, ex: its C++, Rust, Java and
+    /// Kotlin files, with `./` prefixes), its build's chrome map
     /// (`PLATFORM.chrome-map.json`, whose third object maps the build's
     /// packaged files to their sources, ex: JS modules, CSS, headers, as its
-    /// moz.build files' conditions chose them), for the files only some of
-    /// the families have (see `ConcisePerFileInfo::platforms`).  The tree's
-    /// platforms are those with analyzed files' lists (not other chrome maps,
-    /// ex: the tests tree's fixtures).  Returns the families, and how many
+    /// moz.build files' conditions chose them) and its build's tests' install
+    /// manifest (`PLATFORM.test-files.map`, see `install_manifest_sources`:
+    /// the manifests, tests and support files of the tests its moz.build
+    /// files register, ex: no browser/ tests for Android's builds, which
+    /// don't build browser/, whatever the tests' manifests' skip-ifs say),
+    /// for the files only some of the families have (see
+    /// `ConcisePerFileInfo::platforms`).  The tree's platforms are those with
+    /// analyzed files' lists (not other chrome maps, ex: the tests tree's
+    /// fixtures).  A family none of whose platforms has a kind of list (ex:
+    /// tests' maps, which builds before they uploaded them don't have) might
+    /// have any of that kind's files.  Returns the families, and how many
     /// files only some of them have.
     pub fn ingest_platforms(&mut self, index_path: &str) -> (Vec<String>, usize) {
-        // (Each platform's files: its name, its file, and whether it's its
-        // chrome map.)
-        let mut found: Vec<(String, std::path::PathBuf, bool)> = vec![];
+        // (The kinds of lists, as indices: analyzed files', chrome maps and
+        // tests' maps.)
+        const ANALYZED: usize = 0;
+        const PACKAGED: usize = 1;
+        const TESTS: usize = 2;
+        let kinds = [
+            ("analysis-files-", ".list", ANALYZED),
+            ("", ".chrome-map.json", PACKAGED),
+            ("", ".test-files.map", TESTS),
+        ];
+        // (Each platform's lists: its name, its file, and its kind.)
+        let mut found: Vec<(String, std::path::PathBuf, usize)> = vec![];
         if let Ok(entries) = fs::read_dir(index_path) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if let Some(platform) = name
-                    .strip_prefix("analysis-files-")
-                    .and_then(|rest| rest.strip_suffix(".list"))
-                {
-                    found.push((platform.to_string(), entry.path(), false));
-                } else if let Some(platform) = name.strip_suffix(".chrome-map.json") {
-                    found.push((platform.to_string(), entry.path(), true));
+                if let Some((platform, kind)) = kinds.iter().find_map(|(prefix, suffix, kind)| {
+                    let platform = name.strip_prefix(prefix)?.strip_suffix(suffix)?;
+                    Some((platform.to_string(), *kind))
+                }) {
+                    found.push((platform, entry.path(), kind));
                 }
             }
         }
         // (Only the platforms with analyzed files' lists.)
         let listed: std::collections::HashSet<String> = found
             .iter()
-            .filter(|(_, _, is_chrome_map)| !is_chrome_map)
+            .filter(|(_, _, kind)| *kind == ANALYZED)
             .map(|(platform, _, _)| platform.clone())
             .collect();
-        let sources: Vec<(String, std::path::PathBuf, bool)> = found
+        let sources: Vec<(String, std::path::PathBuf, usize)> = found
             .into_iter()
             .filter(|(platform, _, _)| listed.contains(platform))
-            .map(|(platform, file, is_chrome_map)| {
-                (platform_family(&platform), file, is_chrome_map)
-            })
+            .map(|(platform, file, kind)| (platform_family(&platform), file, kind))
             .collect();
         let mut families: Vec<String> = sources
             .iter()
@@ -866,41 +960,80 @@ impl RepoIngestion {
         if families.len() < 2 || families.len() > 32 {
             return (families, 0);
         }
-        // (Each file's families, as bits of their indices in `families`.)
-        let mut built: std::collections::HashMap<Ustr, u32> = std::collections::HashMap::new();
+        let every = (1u32 << families.len()) - 1;
+        let family_bit = |family: &str| 1u32 << families.iter().position(|f| f == family).unwrap();
+        // (Each kind's families, as bits of their indices in `families`.)
+        let mut kind_families = [0u32; 3];
+        for (family, _, kind) in &sources {
+            kind_families[*kind] |= family_bit(family);
+        }
+        // (Each file's families, and the kinds of lists it was in, as bits.)
+        let mut built: std::collections::HashMap<Ustr, (u32, u8)> =
+            std::collections::HashMap::new();
         let concise = &self.state.concise_per_file;
-        let mut note = |path: &str, bit: u32| {
+        let mut note = |path: &str, bit: u32, kind: usize| {
             let path = path.strip_prefix("./").unwrap_or(path);
             if let Some(path) = ustr::existing_ustr(path)
                 && concise.get(&path).is_some_and(|info| !info.is_dir)
             {
-                *built.entry(path).or_default() |= bit;
+                let entry = built.entry(path).or_default();
+                entry.0 |= bit;
+                entry.1 |= 1 << kind;
             }
         };
-        for (family, file, is_chrome_map) in &sources {
-            let bit = 1 << families.iter().position(|f| f == family).unwrap();
+        for (family, file, kind) in &sources {
+            let bit = family_bit(family);
             let Ok(text) = fs::read_to_string(file) else {
                 continue;
             };
-            if *is_chrome_map {
-                let Ok(map) = from_str::<Value>(&text) else {
-                    continue;
-                };
-                let packaged = map.get(2).and_then(Value::as_object);
-                for source in packaged.into_iter().flat_map(|packaged| packaged.values()) {
-                    if let Some(path) = source.get(0).and_then(Value::as_str) {
-                        note(path, bit);
+            match *kind {
+                PACKAGED => {
+                    let Ok(map) = from_str::<Value>(&text) else {
+                        continue;
+                    };
+                    let packaged = map.get(2).and_then(Value::as_object);
+                    for source in packaged.into_iter().flat_map(|packaged| packaged.values()) {
+                        if let Some(path) = source.get(0).and_then(Value::as_str) {
+                            note(path, bit, PACKAGED);
+                        }
                     }
                 }
-            } else {
-                for line in text.lines() {
-                    note(line, bit);
+                TESTS => {
+                    let (paths, patterns) = install_manifest_sources(&text);
+                    for path in paths {
+                        // (A link of a directory installs its files.)
+                        let is_dir = ustr::existing_ustr(&path)
+                            .and_then(|path| concise.get(&path))
+                            .is_some_and(|info| info.is_dir);
+                        if is_dir {
+                            for path in install_pattern_matches(concise, &path) {
+                                note(path.as_str(), bit, TESTS);
+                            }
+                        } else {
+                            note(&path, bit, TESTS);
+                        }
+                    }
+                    for pattern in patterns {
+                        for path in install_pattern_matches(concise, &pattern) {
+                            note(path.as_str(), bit, TESTS);
+                        }
+                    }
+                }
+                _ => {
+                    for line in text.lines() {
+                        note(line, bit, ANALYZED);
+                    }
                 }
             }
         }
-        let every = (1u32 << families.len()) - 1;
         let mut specific = 0;
-        for (path, bits) in built {
+        for (path, (bits, kinds_noted)) in built {
+            // (The families which might have the file, as they have no list
+            // of a kind it was in.)
+            let unknown = (0..kind_families.len())
+                .filter(|kind| kinds_noted & (1 << kind) != 0)
+                .fold(0, |unknown, kind| unknown | (every & !kind_families[kind]));
+            let bits = bits | unknown;
             if bits == every {
                 continue;
             }
@@ -1440,6 +1573,40 @@ mod tests {
             r#"[{}, {}, {"dist/bin/modules/Shared.sys.mjs": ["toolkit/modules/Shared.sys.mjs", null]}, {}]"#,
         )
         .unwrap();
+        fs::write(
+            dir.join("win64.chrome-map.json"),
+            r#"[{}, {}, {"dist/bin/modules/Win.sys.mjs": ["toolkit/modules/Win.sys.mjs", null]}, {}]"#,
+        )
+        .unwrap();
+        // (A build's tests' install manifest: its version, then its links
+        // (1) and patterns (5), whose fields U+001F separates; Windows' builds
+        // have none, so they might have any test.)
+        let test_files =
+            |entries: &[&str]| format!("5\n{}\n", entries.join("\n")).replace('|', "\u{1f}");
+        let dom_tests = [
+            "1|_tests/testing/mochitest/tests/dom/tests/mochitest.toml|dom/tests/mochitest.toml",
+            "1|_tests/testing/mochitest/tests/dom/tests/test_thing.html|dom/tests/test_thing.html",
+            "5|_tests/testing/mochitest/tests/dom/tests/file_*.html|dom/tests|file_*.html|_tests/testing/mochitest/tests/dom/tests",
+        ];
+        fs::write(
+            dir.join("android-aarch64.test-files.map"),
+            test_files(&dom_tests),
+        )
+        .unwrap();
+        let mut desktop_tests = dom_tests.to_vec();
+        desktop_tests.extend([
+            "1|_tests/testing/mochitest/browser/browser/base/test/browser.toml|browser/base/test/browser.toml",
+            "1|_tests/testing/mochitest/browser/browser/base/test/browser_thing.js|browser/base/test/browser_thing.js",
+            "5|_tests/testing/mochitest/browser/browser/base/test/../fixtures/**|browser/base/test/browser|../fixtures/**|_tests/testing/mochitest/browser/browser/base/test",
+            "1|_tests/testing/mochitest/browser/browser/base/test/resources|browser/base/test/resources",
+            // (A path the configuration didn't normalize isn't the tree's.)
+            "1|_tests/testing/mochitest/browser/x.js|/builds/worker/checkouts/gecko/toolkit/modules/Shared.sys.mjs",
+        ]);
+        fs::write(
+            dir.join("linux64.test-files.map"),
+            test_files(&desktop_tests),
+        )
+        .unwrap();
         // (A chrome map of no platform with a list, ex: a test's fixture,
         // doesn't count.)
         fs::write(
@@ -1456,15 +1623,26 @@ mod tests {
             "toolkit/components/passwordmgr/storage-geckoview.sys.mjs",
             "toolkit/modules/Shared.sys.mjs",
             "dom/tests/test_thing.html",
+            "dom/tests/mochitest.toml",
+            "dom/tests/file_a.html",
+            "dom/tests/other.html",
+            "browser/base/test/browser.toml",
+            "browser/base/test/browser_thing.js",
+            "browser/base/test/fixtures/data/one.json",
+            "browser/base/test/resources/page.html",
+            "layout/reftests/reftest.list",
         ];
         for path in paths {
             ingestion
                 .state
                 .with_file_info(&ustr(path), false, |_, _| {});
         }
+        ingestion
+            .state
+            .with_file_info(&ustr("browser/base/test/resources"), true, |_, _| {});
         let (families, specific) = ingestion.ingest_platforms(dir.to_str().unwrap());
         assert_eq!(families, vec!["android", "linux", "windows"]);
-        assert_eq!(specific, 5);
+        assert_eq!(specific, 9);
         let platforms = |path: &str| -> Vec<String> {
             ingestion.state.concise_per_file[&ustr(path)]
                 .platforms
@@ -1487,7 +1665,26 @@ mod tests {
             platforms("toolkit/modules/Shared.sys.mjs"),
             vec!["android", "linux"]
         );
-        assert!(platforms("dom/tests/test_thing.html").is_empty());
+        // (Tests every family with tests' maps registers, and those no build
+        // registers, ex: reftests, aren't platform-specific; Android's builds
+        // don't register browser/'s.)
+        for path in [
+            "dom/tests/test_thing.html",
+            "dom/tests/mochitest.toml",
+            "dom/tests/file_a.html",
+            "dom/tests/other.html",
+            "layout/reftests/reftest.list",
+        ] {
+            assert!(platforms(path).is_empty(), "{}", path);
+        }
+        for path in [
+            "browser/base/test/browser.toml",
+            "browser/base/test/browser_thing.js",
+            "browser/base/test/fixtures/data/one.json",
+            "browser/base/test/resources/page.html",
+        ] {
+            assert_eq!(platforms(path), vec!["linux", "windows"], "{}", path);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

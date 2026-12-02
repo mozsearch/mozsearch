@@ -1,0 +1,1 @@
+query "sharedHelper platform-only:windows" | normalize-unstable-data
