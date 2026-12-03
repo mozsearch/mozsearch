@@ -18,8 +18,8 @@ of firefox-main, which has 28k merges) would leave tens of thousands of packs:
 looking up an object means looking in each pack (on a firefox window, ~900
 packs made the timeline 9% slower than one), and each pack is an open file
 while it's being read.  So after each chunk, the repo is repacked in the
-background while the next chunk runs, and during a chunk if it has too many
-packs, or fully when disk space is getting short (see `PackMaintenance`).  But
+background while the next chunk runs, and the packs which those repacks wrote
+are rolled up once there are enough of them (see `PackMaintenance`).  But
 git fast-import keeps its packs (with .keep files) until it exits, so a
 chunk's own packs can't be repacked until it ends, and build-timeline-tree
 ends a chunk early after MAX_CHECKPOINTS checkpoints or MAX_WRITTEN_BYTES of
@@ -224,10 +224,6 @@ def num_processed(repo, blame_ref):
 # The threads a background repack's delta search uses, leaving most of the
 # CPUs to the tools.
 REPACK_THREADS = 8
-# How many packs a repo can have during a chunk before we repack it, not
-# counting git fast-import's, which it keeps until it exits (so no repack can
-# combine them before then).
-MAX_PACKS = 64
 # How many checkpoints build-timeline-tree does before ending a chunk early
 # (its MAX_CHECKPOINTS), since each writes one of those packs, and it
 # checkpoints before most merges.  (In the full firefox reblame, 25 minutes
@@ -250,6 +246,20 @@ MAX_WRITTEN_BYTES = 96 << 30
 # compressed.)  So the repos accumulate packs of this size or so until they're
 # fully repacked (see `PackMaintenance`).
 KEEP_PACK_BYTES = 8 << 30
+# Background repacks roll up the packs which earlier repacks wrote (but those of
+# KEEP_PACK_BYTES or more) only once there are this many of them, and then the
+# oldest this many, into one.  A roll-up walks the trees of every commit in the
+# packs it combines, single-threaded (for git's delta search; see
+# `_combine_packs`), and a roll-up's pack under KEEP_PACK_BYTES is rolled up
+# again later, its commits walked again: the 2026-12-02 firefox reblame, which
+# rolled them up after each repack of git fast-import's packs (with git repack
+# --geometric=2), spent a quarter of its timeline's 20 hours waiting for its
+# repacks, the instance 97% idle meanwhile, and its last roll-up took 34
+# minutes, as long as the repack of the last 233 GiB of git fast-import packs
+# (3 chunks' worth) after it.  (This many packs doesn't make the tools any
+# slower: on a firefox window, ~900 packs made the timeline 9% slower than
+# one.)  HISTORY_ROLLUP_PACKS can change it.
+ROLLUP_PACKS = 8
 # Before a chunk starts, we wait for the repacks while a repo has more than
 # this many bytes of git fast-import's packs which no repack has combined yet.
 # (In the full firefox reblame, whose timeline wrote ~6 GiB of them a minute
@@ -293,18 +303,22 @@ def history_limit(name, default):
 class PackMaintenance:
     """Repacks a history repo in the background after each chunk (see the module
     docs), and during a chunk when git fast-import packs from earlier chunks are
-    left (ex: if a repack was running when the last chunk ended) or it has more
-    than MAX_PACKS packs besides git fast-import's, unless its last repack is
-    still running.  Repacking between chunks
+    left (ex: if a repack was running when the last chunk ended) or a roll-up
+    is due (see ROLLUP_PACKS), unless its last repack is still running.
+    Repacking between chunks
     took 17-68% of each tool's time in the full firefox reblame on AWS, mostly
     single-threaded, even though on a firefox window it didn't make the tools
     any faster: it combined the packs and made them smaller (2.5x for the
     timeline, 15% for the syntax, since the tools have git fast-import store
     blobs whole), which matters for the full history's disk space.  These
-    repacks combine git fast-import's packs, recompressing them, and then the
-    packs which earlier repacks wrote, besides the biggest (see `_repack`).
-    Once a tool has processed every revision, it repacks git fast-import's last
-    packs, so that a full repack only has well compressed packs to combine.
+    repacks combine git fast-import's packs, recompressing them, and then, once
+    there are ROLLUP_PACKS of them, roll up the packs which earlier repacks
+    wrote, but the biggest (see `_repack`).  Once a tool has processed every
+    revision, it repacks git fast-import's last packs, so that a full repack
+    only has well compressed packs to combine; with HISTORY_FULL_REPACK_FOLLOWS
+    set (as reblame's scripts do, which fully repack the history before
+    uploading it), it doesn't roll up the packs from then on, since the full
+    repack does it all again.
 
     It never fully repacks a repo (like git gc), which needs memory for every
     object in it: for the full firefox history's timeline, 246M objects, ~50
@@ -312,8 +326,8 @@ class PackMaintenance:
     at the end, and to costly maintenance (see docs/aws.md), on big instances.
     (Without full repacks, the objects in different packs can't be deltas of
     each other, so the repos grow faster: a week of firefox's timeline took 688
-    MiB once combined into one pack (see `_combine_repacked_packs`), but 421
-    MiB as deltas of the history before it.)
+    MiB once combined into one pack (see `_roll_up`), but 421 MiB as deltas of
+    the history before it.)
 
     git and libgit2 cope with a repack deleting packs while they read the
     repo: the new pack is written first, and an object not found in the packs
@@ -325,27 +339,39 @@ class PackMaintenance:
 
     def __init__(self, repo):
         self.repo = repo
-        # The running `git repack`, if any, and the functions starting the
+        # The running repack step (a git pack-objects), if any, what it does
+        # and when it started (for the log), and the functions starting the
         # repack's steps after it.
         self.repacking = None
+        self.repacking_what = None
+        self.repacking_started = None
         self.next_steps = []
+        # The names of the packs the last repack step wrote (see
+        # `_remove_packs`).
+        self.written_packs = set()
         # Each earlier chunk's git fast-import packs which no repack has
         # combined yet (see `_chunks_behind`).
         self.chunk_packs = []
+        # Whether to roll up the packs which repacks wrote (see `_roll_up`).
+        self.rollups = True
 
     def _repack_finished(self, wait=False):
-        """Whether no `git repack` is running (after waiting for it, and the
-        repack's later steps, to finish if `wait`), starting a repack's next
-        step when one finishes."""
+        """Whether no repack is running (after waiting for it, and the repack's
+        later steps, to finish if `wait`), starting a repack's next step when
+        one finishes."""
         while True:
             if self.repacking is not None:
                 returncode = self.repacking.wait() if wait else self.repacking.poll()
                 if returncode is None:
                     return False
-                self.repacking = None
+                done, self.repacking = self.repacking, None
                 if returncode != 0:
                     self.next_steps = []
                     raise subprocess.CalledProcessError(returncode, self.repacking_args)
+                self.written_packs = {f"pack-{name}.pack" for name in done.stdout.read().split()}
+                done.stdout.close()
+                ended = self.repacking_ended or time.monotonic()
+                log(f"{self.repacking_what} in {ended - self.repacking_started:.1f} s")
             if not self.next_steps:
                 return True
             self.next_steps.pop(0)()
@@ -374,7 +400,6 @@ class PackMaintenance:
         # reblame left 267 GiB of them for the next chunk to wait for (see
         # MAX_FAST_IMPORT_BACKLOG).
         fast_import_packs = self._fast_import_packs()
-        packs = [p for p in self._packs() if not self._kept_by_fast_import(p)]
         if fast_import_packs:
             batch = min(len(fast_import_packs), history_limit("MAX_REPACK_PACKS", MAX_REPACK_PACKS))
             log(
@@ -383,8 +408,8 @@ class PackMaintenance:
                 + f"{len(fast_import_packs)} git fast-import packs from earlier chunks"
             )
             self._repack()
-        elif len(packs) > MAX_PACKS:
-            log(f"repacking {self.repo}, which has {len(packs)} packs besides git fast-import's")
+        elif self._rollup_due():
+            # (Ex: after a restart, with ROLLUP_PACKS of them to roll up.)
             self._repack()
 
     def _packs(self):
@@ -450,11 +475,11 @@ class PackMaintenance:
 
     def _repack(self):
         """Repack in two steps, one after the other: git fast-import's packs
-        (the oldest MAX_REPACK_PACKS) into one, then the packs which repacks
-        wrote."""
+        (the oldest MAX_REPACK_PACKS) into one, and then, if one is due, a
+        roll-up of the packs which repacks wrote (see `_roll_up`)."""
         fast_import_packs = self._fast_import_packs()
         if not fast_import_packs:
-            self._combine_repacked_packs()
+            self._roll_up()
             return
         fast_import_packs = sorted(fast_import_packs, key=file_mtime)[
             : history_limit("MAX_REPACK_PACKS", MAX_REPACK_PACKS)
@@ -463,64 +488,126 @@ class PackMaintenance:
 
         def then():
             self._remove_packs(fast_import_packs)
-            self._combine_repacked_packs()
+            self._roll_up()
 
         self.next_steps = [then]
 
-    def _combine_fast_import_packs(self, fast_import_packs):
-        # git pack-objects --stdin-packs, as git repack --geometric runs, but
-        # with all of git fast-import's packs (git repack --geometric leaves
-        # those which happen to form a geometric progression alone, including
-        # a single one), and with --no-reuse-object to recompress everything,
-        # at git's default level: it otherwise copies the objects it doesn't
-        # deltify as they are, and git fast-import's are barely compressed, if
-        # at all (see build-timeline-tree's core.compression), which made the
-        # pack of 4,000 recent firefox revisions' timeline 799 MB rather than
-        # 350 MB.  (`_remove_packs` removes them afterwards.)
-        included = [os.path.basename(pack) for pack in fast_import_packs]
-        excluded = ["^" + os.path.basename(pack) for pack in self._packs() if self._repacked(pack)]
+    def _combine_packs(self, packs, what, recompress=False):
+        """Start combining `packs` into one with git pack-objects --stdin-packs
+        (as git repack --geometric runs it), recompressing everything if
+        `recompress`.  It leaves out the objects which the other packs repacks
+        wrote have, by excluding those packs, which also stops its walk of the
+        commits in `packs` (which gives their objects the names git's delta
+        search goes by) at their commits.  (`_remove_packs` removes `packs`
+        afterwards.)"""
+        combined = set(packs)
+        included = [os.path.basename(pack) for pack in packs]
+        excluded = [
+            "^" + os.path.basename(pack)
+            for pack in self._packs()
+            if self._repacked(pack) and pack not in combined
+        ]
         self._start(
             [
                 "pack-objects",
                 "--stdin-packs",
-                "--no-reuse-object",
+                *(["--no-reuse-object"] if recompress else []),
                 "--delta-base-offset",
                 "-q",
                 os.path.join(".git", "objects", "pack", "pack"),
             ],
+            what,
             input="".join(f"{name}\n" for name in included + excluded),
         )
 
-    @staticmethod
-    def _remove_packs(packs):
-        # The pack `_combine_fast_import_packs` wrote has all of their objects
-        # (but those in the packs which earlier repacks wrote).
-        for pack in packs:
-            for path in (pack.removesuffix(".pack") + ".idx", pack):
-                os.remove(path)
+    def _combine_fast_import_packs(self, fast_import_packs):
+        # All of git fast-import's packs (git repack --geometric leaves those
+        # which happen to form a geometric progression alone, including a
+        # single one), with --no-reuse-object to recompress everything, at
+        # git's default level: it otherwise copies the objects it doesn't
+        # deltify as they are, and git fast-import's are barely compressed, if
+        # at all (see build-timeline-tree's core.compression), which made the
+        # pack of 4,000 recent firefox revisions' timeline 799 MB rather than
+        # 350 MB.
+        count = len(fast_import_packs)
+        size = sum(file_size(pack) for pack in fast_import_packs) / 2**30
+        self._combine_packs(
+            fast_import_packs,
+            f"combined {self.repo}'s {count} git fast-import packs ({size:.1f} GiB)",
+            recompress=True,
+        )
 
-    def _combine_repacked_packs(self):
-        # Geometric repacking combines the small packs without rewriting the
-        # big ones every time, keeping the number of packs logarithmic in the
-        # number of objects, besides the biggest ones, which we keep as they
-        # are (see KEEP_PACK_BYTES).  These packs' objects are well compressed
-        # (see `_combine_fast_import_packs`), so this reuses them and their
-        # deltas: redoing the deltas (with -F) of two repacked timeline packs
-        # of 2 GB between them made a repack take 32 minutes in the full
-        # firefox reblame, since they held journals deltified about 75 times
-        # smaller.  It still looks for deltas for the objects which aren't
-        # deltas, though, ex: each pack's first version of each journal, so
-        # it mostly does away with the packs' separate copies of the journals:
-        # combining a week of firefox's daily timeline packs, 1,843 MiB, made
-        # 688 MiB in 30 seconds, and redoing all their deltas (-f), 638 MiB in
-        # 85.  (Daily repacks combine them as they go, which redoing the deltas
-        # made 1% smaller in twice the time.)
-        keep = [
-            f"--keep-pack={os.path.basename(pack)}"
-            for pack in self._packs()
-            if not self._repacked(pack) or os.path.getsize(pack) >= KEEP_PACK_BYTES
-        ]
-        self._start(["repack", "-d", "-q", "--geometric=2", *keep])
+    def _remove_packs(self, packs):
+        """Remove the packs which the last repack step combined: the pack it
+        wrote has all of their objects (but those in the packs which other
+        repacks wrote).  (Not one with the name of the pack it wrote, which
+        has the same objects, and which git pack-objects then left as it
+        was.)"""
+        for pack in packs:
+            if os.path.basename(pack) in self.written_packs:
+                continue
+            base = pack.removesuffix(".pack")
+            # (In the order git repack removes them.)
+            for path in (base + ".idx", pack, base + ".rev", base + ".bitmap"):
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    if path in (base + ".idx", pack):
+                        raise
+
+    def _rollup_packs(self):
+        """The packs which roll-ups combine, the oldest first: those which
+        repacks wrote under KEEP_PACK_BYTES (but kept ones, and cruft packs,
+        which the full repacks at the end of a reblame and in costly
+        maintenance can write)."""
+        return sorted(
+            (
+                pack
+                for pack in self._packs()
+                if self._repacked(pack)
+                and not os.path.exists(pack.removesuffix(".pack") + ".keep")
+                and not os.path.exists(pack.removesuffix(".pack") + ".mtimes")
+                and file_size(pack) < KEEP_PACK_BYTES
+            ),
+            key=file_mtime,
+        )
+
+    def _rollup_due(self):
+        """Whether there are ROLLUP_PACKS packs to roll up (and roll-ups are
+        on; see `finish`)."""
+        return self.rollups and len(self._rollup_packs()) >= self._rollup_count()
+
+    @staticmethod
+    def _rollup_count():
+        # (At least 2: rolling up 1 pack would just write it again, forever.)
+        return max(2, history_limit("ROLLUP_PACKS", ROLLUP_PACKS))
+
+    def _roll_up(self):
+        """If one is due, start a roll-up: combining the oldest ROLLUP_PACKS of
+        the packs which repacks wrote, under KEEP_PACK_BYTES, into one, and
+        then removing them.  These packs' objects are well compressed (see
+        `_combine_fast_import_packs`), so this reuses them and their deltas:
+        redoing the deltas (with git repack -F) of two repacked timeline packs
+        of 2 GB between them made a repack take 32 minutes in the full firefox
+        reblame, since they held journals deltified about 75 times smaller.
+        It still looks for deltas for the objects which aren't deltas, though,
+        ex: each pack's first version of each journal, so it mostly does away
+        with the packs' separate copies of the journals: combining a week of
+        firefox's daily timeline packs, 1,843 MiB, made 688 MiB in 30 seconds,
+        and redoing all their deltas (-f), 638 MiB in 85.  (Daily repacks
+        combine them as they go, which redoing the deltas made 1% smaller in
+        twice the time.)"""
+        if not self._rollup_due():
+            return
+        candidates = self._rollup_packs()
+        packs = candidates[: self._rollup_count()]
+        size = sum(file_size(pack) for pack in packs) / 2**30
+        log(
+            f"rolling up {self.repo}'s {len(packs)} oldest of its {len(candidates)} packs which "
+            f"repacks wrote under {KEEP_PACK_BYTES >> 30} GiB ({size:.1f} GiB)"
+        )
+        self._combine_packs(packs, f"rolled up {self.repo}'s {len(packs)} packs ({size:.1f} GiB)")
+        self.next_steps = [lambda: self._remove_packs(packs)]
 
     def _repack_last_fast_import_packs(self):
         """Repack all of git fast-import's packs into one, recompressing
@@ -529,13 +616,12 @@ class PackMaintenance:
         if not fast_import_packs:
             return
         log(f"repacking {self.repo}'s last {len(fast_import_packs)} git fast-import packs")
-        start = time.monotonic()
         self._combine_fast_import_packs(fast_import_packs)
         self._repack_finished(wait=True)
         self._remove_packs(fast_import_packs)
-        log(f"repacked {self.repo}'s last git fast-import packs in {time.monotonic() - start:.1f} s")
 
-    def _start(self, git_args, input=None):
+    def _start(self, git_args, what, input=None):
+        """Start a repack step, which the log calls `what` once it's done."""
         self.repacking_args = [
             MOZSEARCH_GIT,
             "-c",
@@ -544,21 +630,41 @@ class PackMaintenance:
             self.repo,
             *git_args,
         ]
-        self.repacking = subprocess.Popen(
+        self.repacking_what = what
+        self.repacking_started = time.monotonic()
+        self.repacking_ended = None
+        self.written_packs = set()
+        proc = self.repacking = subprocess.Popen(
             self.repacking_args,
             stdin=None if input is None else subprocess.PIPE,
-            # (git pack-objects writes the new pack's name.)
-            stdout=subprocess.DEVNULL,
+            # (git pack-objects writes the new pack's name; see
+            # `_repack_finished`.)
+            stdout=subprocess.PIPE,
             text=True,
         )
         if input is not None:
-            self.repacking.stdin.write(input)
-            self.repacking.stdin.close()
+            proc.stdin.write(input)
+            proc.stdin.close()
+
+        # When it ends, for the log: `_repack_finished` only sees that at its
+        # next call, which can be a minute later (see `heartbeat`).
+        def note_end():
+            proc.wait()
+            if self.repacking is proc:
+                self.repacking_ended = time.monotonic()
+
+        threading.Thread(target=note_end, daemon=True).start()
 
     def finish(self, repack_fast_import_packs=False):
         """Wait for the running repack, if any, and then, if
-        `repack_fast_import_packs`, repack git fast-import's packs (see
-        `_repack_last_fast_import_packs`)."""
+        `repack_fast_import_packs` (once the tool has processed every
+        revision), repack git fast-import's packs (see
+        `_repack_last_fast_import_packs`).  From then on, with
+        HISTORY_FULL_REPACK_FOLLOWS set, it doesn't roll up the packs which
+        repacks wrote, even if one is due (ex: after the running repack's
+        first step), since the full repack does it all again."""
+        if repack_fast_import_packs and os.environ.get("HISTORY_FULL_REPACK_FOLLOWS"):
+            self.rollups = False
         start = time.monotonic()
         running = self.repacking is not None or self.next_steps
         self._repack_finished(wait=True)
@@ -568,7 +674,11 @@ class PackMaintenance:
             self._repack_last_fast_import_packs()
 
     def _wait_a_while(self):
-        """Wait up to 15 seconds for the running repack."""
+        """Wait up to 15 seconds for the running repack, if any.  (None is
+        running if the one which just finished, a repack of git fast-import's
+        packs, left none of them, and no roll-up was due.)"""
+        if self.repacking is None:
+            return
         try:
             self.repacking.wait(timeout=15)
         except subprocess.TimeoutExpired:
@@ -926,10 +1036,11 @@ class ChunkedTool:
         self.processed = 0
         self.chunks = 0
 
-    def catch_up(self, after_chunk=None, stopped=lambda: False):
+    def catch_up(self, after_chunk=None, stopped=lambda: False, before_chunk=None):
         """Run chunks until the tool has processed every revision there is to
-        process (or total_limit revisions), calling `after_chunk` after each
-        chunk, and stopping early if `stopped()`."""
+        process (or total_limit revisions), calling `before_chunk` just before
+        each chunk starts and `after_chunk` after it ends, and stopping early
+        if `stopped()`."""
         before = num_processed(self.repo, self.ref)
         while not stopped():
             limit = self.chunk_size
@@ -939,6 +1050,8 @@ class ChunkedTool:
                     return
             self.packs.wait_for_repacks()
             RESTART.check()
+            if before_chunk:
+                before_chunk()
             self.chunks += 1
             log(
                 f"{self.name} chunk {self.chunks} (up to {limit} revisions, "
@@ -981,6 +1094,9 @@ class Pipeline:
     def __init__(self):
         self.cond = threading.Condition()
         self.syntax_chunks = 0
+        # Whether the syntax's last chunk has ended (so that its branch has all
+        # of its revisions), and whether it's done (after repacking).
+        self.syntax_ended = False
         self.syntax_done = False
         self.failed = False
 
@@ -988,6 +1104,14 @@ class Pipeline:
         with self.cond:
             self.syntax_chunks += 1
             self.cond.notify_all()
+
+    def end_syntax(self):
+        with self.cond:
+            self.syntax_ended = True
+
+    def syntax_has_ended(self):
+        with self.cond:
+            return self.syntax_ended
 
     def finish_syntax(self):
         with self.cond:
@@ -1028,8 +1152,20 @@ def run_pipelined(syntax, timeline):
                 seen, syntax_done, failed = pipeline.wait_for_syntax(seen)
                 if failed:
                     return
-                timeline.catch_up(stopped=lambda: pipeline.failed)
-                if syntax_done:
+                # Whether the syntax had ended when the timeline's last chunk
+                # started, which then saw all of its revisions: if so, that's
+                # all, rather than waiting for the repacks (see
+                # `PackMaintenance.wait_for_repacks`) only to run a chunk of
+                # none, as the 2026-12-02 firefox reblame's timeline did,
+                # since that wait can start a roll-up, which `finish` doesn't
+                # with HISTORY_FULL_REPACK_FOLLOWS.
+                ended_then = [syntax_done]
+
+                def before_chunk():
+                    ended_then[0] = pipeline.syntax_has_ended()
+
+                timeline.catch_up(stopped=lambda: pipeline.failed, before_chunk=before_chunk)
+                if ended_then[0]:
                     break
             if not pipeline.failed:
                 timeline.finish()
@@ -1041,6 +1177,7 @@ def run_pipelined(syntax, timeline):
     try:
         syntax.catch_up(after_chunk=pipeline.syntax_chunk_done, stopped=lambda: pipeline.failed)
         if not pipeline.failed:
+            pipeline.end_syntax()
             syntax.finish()
         pipeline.finish_syntax()
     except BaseException as e:
