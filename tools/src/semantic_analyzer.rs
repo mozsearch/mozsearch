@@ -197,11 +197,14 @@ pub struct QueryRule {
     /// For a use (of C++, the `mozcpp` grammar) whose `@id` can be a
     /// parameter of the function it's in (ex: an observer service call's
     /// `aTopic`, in `nsAndroidNetworkLinkService::NotifyObservers(const char*
-    /// aTopic, const char* aData)`): the file's calls of the function by its
-    /// name, with no more arguments than it has parameters, are uses of the
-    /// rule's at that parameter's argument, a literal's or, resolving through
-    /// constants, a constant's (see `forwarded_parameter`).  (Calls in other
-    /// files, which would take the function's symbol, aren't.)
+    /// aTopic, const char* aData)`), or a lambda's capture of one (ex:
+    /// `nsNotifyAddrListener::NotifyObservers`'s, which notifies on the main
+    /// thread): the file's calls of the function by its name, with no more
+    /// arguments than it has parameters, are uses of the rule's at that
+    /// parameter's argument, a literal's or, resolving through constants, a
+    /// constant's (see `forwarded_parameter`), or, if the argument is the
+    /// calling function's own parameter, its calls' (and so on).  (Calls in
+    /// other files, which would take the function's symbol, aren't.)
     #[serde(default)]
     pub forward_parameters: bool,
 }
@@ -1732,24 +1735,59 @@ fn query_records(
             }
         }
     }
-    for call in calls {
-        let Some(name) = call
-            .child_by_field_name("function")
-            .and_then(|f| called_name(f, source))
-        else {
+    // (Each call's function's name and arguments.)
+    let calls: Vec<(String, Vec<tree_sitter::Node>)> = calls
+        .into_iter()
+        .filter_map(|call| {
+            let name = call
+                .child_by_field_name("function")
+                .and_then(|f| called_name(f, source))?;
+            let arguments = call.child_by_field_name("arguments")?;
+            let mut arg_cursor = arguments.walk();
+            let args = arguments
+                .named_children(&mut arg_cursor)
+                .filter(|arg| arg.kind() != "comment")
+                .collect();
+            Some((name, args))
+        })
+        .collect();
+    // A function which passes a forwarding function its own parameter (or a
+    // lambda's capture of it) forwards it too, ex: a test's
+    // `RunSingleTest(..., const char* aTopic, ...)`, calling
+    // `NotifyOfNetworkEvent(aTopic, aData)`, which calls the observer
+    // service's `NotifyObservers(nullptr, aTopic, aData)`.  (Until no more
+    // do: each round adds some, of the file's finitely many.)
+    loop {
+        let mut more = false;
+        for (name, args) in &calls {
+            let Some(uses) = forwarders.get(name).cloned() else {
+                continue;
+            };
+            for (index, count, rule_index) in uses {
+                if args.len() > count {
+                    continue;
+                }
+                let Some(&arg) = args.get(index) else {
+                    continue;
+                };
+                if let Some(forwarded) = forwarded_parameter(arg, source) {
+                    let (function, index, count) = forwarded;
+                    let entry = forwarders.entry(function).or_default();
+                    if !entry.contains(&(index, count, rule_index)) {
+                        entry.push((index, count, rule_index));
+                        more = true;
+                    }
+                }
+            }
+        }
+        if !more {
+            break;
+        }
+    }
+    for (name, args) in &calls {
+        let Some(uses) = forwarders.get(name) else {
             continue;
         };
-        let Some(uses) = forwarders.get(&name) else {
-            continue;
-        };
-        let Some(arguments) = call.child_by_field_name("arguments") else {
-            continue;
-        };
-        let mut arg_cursor = arguments.walk();
-        let args: Vec<tree_sitter::Node> = arguments
-            .named_children(&mut arg_cursor)
-            .filter(|arg| arg.kind() != "comment")
-            .collect();
         for &(index, count, rule_index) in uses {
             let rule = &mapping.rules[rule_index];
             if args.len() > count {
@@ -1758,6 +1796,11 @@ fn query_records(
             let Some(arg) = args.get(index) else {
                 continue;
             };
+            // (A parameter the call passes on is its function's to forward;
+            // see above.)
+            if forwarded_parameter(*arg, source).is_some() {
+                continue;
+            }
             let enclosing: Vec<&ScopeInstance> = scopes
                 .iter()
                 .filter(|s| s.start_byte <= arg.start_byte() && arg.end_byte() <= s.end_byte)
@@ -1873,37 +1916,95 @@ fn inner_declarator(mut node: tree_sitter::Node, function: bool) -> Option<tree_
     }
 }
 
+/// The names of a C++ parameter list's parameters (`None` for an unnamed
+/// one), in order.
+fn parameter_names(parameters: tree_sitter::Node, source: &str) -> Vec<Option<String>> {
+    let mut cursor = parameters.walk();
+    parameters
+        .named_children(&mut cursor)
+        .filter(|param| param.kind().ends_with("parameter_declaration"))
+        .map(|param| {
+            param
+                .child_by_field_name("declarator")
+                .and_then(|d| inner_declarator(d, false))
+                .map(|ident| node_text(&ident, source).to_string())
+        })
+        .collect()
+}
+
+/// The name in the scope around a C++ lambda of `name`, which its body uses:
+/// the same name, if it captures it (by name, `[aTopic]` or `[&aTopic]`, or
+/// by default, `[=]` or `[&]`), or an initializer's variable (ex: `aTopic`,
+/// for `topic` in `[topic = aTopic]`, `[topic(aTopic)]` or `[topic{aTopic}]`);
+/// or None if it's the lambda's own parameter, or it doesn't capture it, or
+/// it captures something else as it (ex: `[topic = GetTopic()]`).
+fn captured_name(lambda: tree_sitter::Node, name: &str, source: &str) -> Option<String> {
+    if let Some(parameters) = lambda
+        .child_by_field_name("declarator")
+        .and_then(|d| d.child_by_field_name("parameters"))
+        && parameter_names(parameters, source)
+            .iter()
+            .any(|p| p.as_deref() == Some(name))
+    {
+        return None;
+    }
+    let captures = lambda.child_by_field_name("captures")?;
+    let mut cursor = captures.walk();
+    let mut by_default = false;
+    for capture in captures.named_children(&mut cursor) {
+        match capture.kind() {
+            "identifier" if node_text(&capture, source) == name => return Some(name.to_string()),
+            "lambda_capture_initializer"
+                if capture
+                    .child_by_field_name("left")
+                    .is_some_and(|left| node_text(&left, source) == name) =>
+            {
+                let mut right = capture.child_by_field_name("right")?;
+                if matches!(right.kind(), "argument_list" | "initializer_list") {
+                    let mut c = right.walk();
+                    let values: Vec<tree_sitter::Node> = right.named_children(&mut c).collect();
+                    let [value] = values[..] else {
+                        return None;
+                    };
+                    right = value;
+                }
+                return (right.kind() == "identifier")
+                    .then(|| node_text(&right, source).to_string());
+            }
+            "lambda_default_capture" => by_default = true,
+            _ => {}
+        }
+    }
+    by_default.then(|| name.to_string())
+}
+
 /// If `node` (an identifier) is a parameter of the C++ function definition
-/// it's in (not a lambda's): the function's name (its last component), the
+/// it's in, or, in a lambda in it, which the lambda captures (see
+/// `captured_name`): the function's name (its last component), the
 /// parameter's index, and the function's number of parameters (see
 /// `QueryRule::forward_parameters`).
 fn forwarded_parameter(node: tree_sitter::Node, source: &str) -> Option<(String, usize, usize)> {
     if node.kind() != "identifier" {
         return None;
     }
-    let name = node_text(&node, source);
+    let mut name = node_text(&node, source).to_string();
     let mut parent = node.parent();
     while let Some(p) = parent {
         match p.kind() {
-            "lambda_expression" => return None,
+            "lambda_expression" => {
+                name = captured_name(p, &name, source)?;
+                parent = p.parent();
+            }
             "function_definition" => {
                 let declarator = inner_declarator(p.child_by_field_name("declarator")?, true)?;
                 let function = last_name_component(node_text(
                     &declarator.child_by_field_name("declarator")?,
                     source,
                 ));
-                let parameters = declarator.child_by_field_name("parameters")?;
-                let mut cursor = parameters.walk();
-                let params: Vec<tree_sitter::Node> = parameters
-                    .named_children(&mut cursor)
-                    .filter(|param| param.kind().ends_with("parameter_declaration"))
-                    .collect();
-                let index = params.iter().position(|param| {
-                    param
-                        .child_by_field_name("declarator")
-                        .and_then(|d| inner_declarator(d, false))
-                        .is_some_and(|ident| node_text(&ident, source) == name)
-                })?;
+                let params = parameter_names(declarator.child_by_field_name("parameters")?, source);
+                let index = params
+                    .iter()
+                    .position(|p| p.as_deref() == Some(name.as_str()))?;
                 return Some((function, index, params.len()));
             }
             _ => parent = p.parent(),
@@ -3184,6 +3285,132 @@ RUN_ON_PROJECT_ALIASES = {
                 "5 OBSTOPIC_network@3Alink@2Dstatus@2Dchanged Send",
                 "8 OBSTOPIC_other@2Dtopic Send",
                 "14 OBSTOPIC_observed@2Dtopic",
+            ]
+        );
+    }
+
+    /// A file's resolved target records with a builtin mapping, as "LINE SYM"
+    /// (and " SLOT" if it fills one), by line.
+    fn single_file_uses(mapping_name: &str, path: &str, source: &str) -> Vec<String> {
+        let mappings = builtin_mappings().unwrap();
+        let mapping = mappings.iter().find(|m| m.name == mapping_name).unwrap();
+        let analysis = analyze_resolving(&[mapping], path, source).unwrap();
+        let mut resolvables = Resolvables::new(&mappings);
+        resolvables.add(path, &analysis);
+        let resolved = resolvables.resolve(path, &analysis.unresolved).unwrap();
+        let mut uses: Vec<(u32, String)> = analysis
+            .records
+            .iter()
+            .chain(&resolved)
+            .filter_map(|record| match record {
+                Record::Target(t) if !t.loc.is_file_target() => Some((
+                    t.loc.lineno,
+                    format!(
+                        "{} {}{}",
+                        t.loc.lineno,
+                        t.data.sym,
+                        match t.data.slot {
+                            Some(slot) => format!(" {:?}", slot),
+                            None => String::new(),
+                        }
+                    ),
+                )),
+                _ => None,
+            })
+            .collect();
+        uses.sort();
+        uses.into_iter().map(|(_, use_)| use_).collect()
+    }
+
+    #[test]
+    fn test_observer_topic_forwarders_through_lambdas_and_callers() {
+        let source = concat!(
+            "#define LINK_TOPIC \"network:link-status-changed\"\n",
+            "#define ID_TOPIC \"network:networkid-changed\"\n",
+            // As netwerk/system/win32/nsNotifyAddrListener.cpp's, notifying
+            // on the main thread.
+            "nsresult Listener::NotifyObservers(const char* aTopic, const char* aData) {\n",
+            "  auto runnable = [self = RefPtr<Listener>(this), aTopic, aData] {\n",
+            "    nsCOMPtr<nsIObserverService> observerService = services::GetObserverService();\n",
+            "    if (observerService) {\n",
+            "      observerService->NotifyObservers(static_cast<nsINetworkLinkService*>(self.get()),\n",
+            "                                       aTopic, NS_ConvertASCIItoUTF16(aData).get());\n",
+            "    }\n",
+            "  };\n",
+            "  return NS_DispatchToMainThread(NS_NewRunnableFunction(\"Notify\", runnable));\n",
+            "}\n",
+            "void Listener::OnChange() { NotifyObservers(LINK_TOPIC, \"changed\"); }\n",
+            "void Listener::OnId() { NotifyObservers(ID_TOPIC, nullptr); }\n",
+            // An initializer's capture, and a default one.
+            "void Listener::Init(const char* aTopic) {\n",
+            "  Run([topic = aTopic]() { obs->AddObserver(sObserver, topic, false); });\n",
+            "}\n",
+            "void Listener::Start() { Init(\"init-topic\"); }\n",
+            "void Listener::Watch(const char* aTopic) {\n",
+            "  Run([&] { obs->AddObserver(sObserver, aTopic, false); });\n",
+            "}\n",
+            "void Listener::Begin() { Watch(\"default-capture-topic\"); }\n",
+            // Not a lambda's own parameter, nor an initializer of something
+            // else.
+            "void Listener::Own(const char* aTopic) {\n",
+            "  Run([](const char* aTopic) { obs->AddObserver(sObserver, aTopic, false); });\n",
+            "}\n",
+            "void Listener::Other(const char* aTopic) {\n",
+            "  Run([topic = Lookup(aTopic)]() { obs->AddObserver(sObserver, topic, false); });\n",
+            "}\n",
+            "void Listener::Neither() { Own(\"own-topic\"); Other(\"other-topic\"); }\n",
+            // As netwerk/wifi/gtest/TestWifiMonitor.cpp's helpers, two levels
+            // from the observer service.
+            "class Fixture {\n",
+            "  void NotifyOfNetworkEvent(const char* aTopic, const char16_t* aData) {\n",
+            "    EXPECT_TRUE(NS_SUCCEEDED(mObs->NotifyObservers(nullptr, aTopic, aData)));\n",
+            "  }\n",
+            "  void RunSingleTest(bool aRequestPolling, const char* aTopic, const char16_t* aData) {\n",
+            "    NotifyOfNetworkEvent(aTopic, aData);\n",
+            "  }\n",
+            "  void CheckMessages() { RunSingleTest(true, LINK_TOPIC, u\"up\"); }\n",
+            "};\n",
+        );
+        assert_eq!(
+            single_file_uses("observer_topics_cpp.toml", "a.cpp", source),
+            [
+                "13 OBSTOPIC_network@3Alink@2Dstatus@2Dchanged Send",
+                "14 OBSTOPIC_network@3Anetworkid@2Dchanged Send",
+                "18 OBSTOPIC_init@2Dtopic",
+                "22 OBSTOPIC_default@2Dcapture@2Dtopic",
+                "37 OBSTOPIC_network@3Alink@2Dstatus@2Dchanged Send",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_observer_topic_sync_observers() {
+        // services/common/observers.sys.mjs's `Observers`, which Sync has as
+        // `Svc.Obs`, takes the topic first.
+        let source = concat!(
+            "const TOPIC_LOGIN = \"fxaccounts:onlogin\";\n",
+            "const kSyncTopic = \"weave:service:sync:start\";\n",
+            "Svc.Obs.add(\"network:link-status-changed\", this);\n",
+            "Svc.Obs.notify(\"network:link-status-changed\", null, \"down\");\n",
+            "lazy.Svc.Obs.remove(TOPIC_LOGIN, this);\n",
+            "Observers.notify(\"fxaccounts:onverified\");\n",
+            "lazy.Observers.add(TOPIC_LOGIN, this.onLogin, this);\n",
+            "lazy.Weave.Svc.Obs.notify(kSyncTopic);\n",
+            // Not variables, nor others' `add` and `notify`.
+            "Svc.Obs.add(topic, this);\n",
+            "myObservers.notify(\"not-a-topic\");\n",
+            "this.listeners.add(\"not-a-topic\");\n",
+            "Obs.notify(\"not-a-topic\");\n",
+        );
+        assert_eq!(
+            single_file_uses("observer_topics_js.toml", "a.sys.mjs", source),
+            [
+                "3 OBSTOPIC_network@3Alink@2Dstatus@2Dchanged",
+                "4 OBSTOPIC_network@3Alink@2Dstatus@2Dchanged Send",
+                "5 OBSTOPIC_fxaccounts@3Aonlogin",
+                "6 OBSTOPIC_fxaccounts@3Aonverified Send",
+                "7 OBSTOPIC_fxaccounts@3Aonlogin",
+                "8 OBSTOPIC_weave@3Aservice@3Async@3Astart Send",
             ]
         );
     }

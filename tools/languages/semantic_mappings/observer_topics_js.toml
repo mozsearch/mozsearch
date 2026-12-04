@@ -10,11 +10,15 @@
 # their lines.  Notifying functions fill the topics' `send` slots, and
 # observers' methods comparing their topics fill their `recv` slots (see
 # `AnalysisTarget::slot`).  (Prefs' `Services.prefs.addObserver("pref", this)` have their
-# prefs first.)
+# prefs first.)  And so do Sync's and FxA's calls of services/common's
+# `Observers` (`Observers.notify("topic", subject, data)`,
+# `Observers.add("topic", callback)`, `Observers.remove("topic", callback)`),
+# also as Sync's `Svc.Obs`, which take the topic first.
 grammar = "typescript"
 paths = ["**/*.js", "**/*.mjs", "**/*.jsm"]
 contains = [
   "notifyObservers", "addObserver", "removeObserver", "topic", "Topic", "TOPIC", "NOTIFICATION",
+  "Observers.", "Obs.",
 ]
 
 # ## Uses
@@ -71,6 +75,71 @@ query = '''
     (member_expression property: (property_identifier) @id)
   ])
   (#match? @method "^(addObserver|removeObserver)$"))
+'''
+resolve = "constant"
+sym = "OBSTOPIC_{{ value | at_escape }}"
+pretty = "{{ value }}"
+syntax_kind = "observer topic"
+
+# (services/common/observers.sys.mjs's `Observers`, as `Observers`,
+# `lazy.Observers`, `Svc.Obs`, `lazy.Svc.Obs` or `lazy.Weave.Svc.Obs`.)
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression object: (_) @object property: (property_identifier) @method)
+  arguments: (arguments . (string (string_fragment) @id))
+  (#eq? @method "notify")
+  (#match? @object "(^|[.])(Observers|Svc[.]Obs)$"))
+'''
+slot = "send"
+sym = "OBSTOPIC_{{ id | at_escape }}"
+pretty = "{{ id }}"
+syntax_kind = "observer topic"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression object: (_) @object property: (property_identifier) @method)
+  arguments: (arguments . (string (string_fragment) @id))
+  (#match? @method "^(add|remove)$")
+  (#match? @object "(^|[.])(Observers|Svc[.]Obs)$"))
+'''
+sym = "OBSTOPIC_{{ id | at_escape }}"
+pretty = "{{ id }}"
+syntax_kind = "observer topic"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression object: (_) @object property: (property_identifier) @method)
+  arguments: (arguments . [
+    (identifier) @id
+    (member_expression property: (property_identifier) @id)
+  ])
+  (#eq? @method "notify")
+  (#match? @object "(^|[.])(Observers|Svc[.]Obs)$"))
+'''
+resolve = "constant"
+slot = "send"
+sym = "OBSTOPIC_{{ value | at_escape }}"
+pretty = "{{ value }}"
+syntax_kind = "observer topic"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression object: (_) @object property: (property_identifier) @method)
+  arguments: (arguments . [
+    (identifier) @id
+    (member_expression property: (property_identifier) @id)
+  ])
+  (#match? @method "^(add|remove)$")
+  (#match? @object "(^|[.])(Observers|Svc[.]Obs)$"))
 '''
 resolve = "constant"
 sym = "OBSTOPIC_{{ value | at_escape }}"

@@ -72,9 +72,10 @@ query = '''
 resolve = "constant"
 slot = "send"
 # (And a function's notifying of the topic it's given, ex:
-# nsAndroidNetworkLinkService::NotifyObservers(aTopic, aData)'s, makes the
-# file's calls of it notifications of their topics; see the analyzer's
-# `QueryRule::forward_parameters`.)
+# nsAndroidNetworkLinkService::NotifyObservers(aTopic, aData)'s, or a lambda's
+# in it, ex: nsNotifyAddrListener::NotifyObservers's, makes the file's calls of
+# it notifications of their topics, and those of functions passing it their
+# own; see the analyzer's `QueryRule::forward_parameters`.)
 forward_parameters = true
 sym = "OBSTOPIC_{{ value | at_escape }}"
 pretty = "{{ value }}"
