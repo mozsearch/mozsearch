@@ -543,15 +543,37 @@ pub fn install_manifest_sources(text: &str) -> (Vec<String>, Vec<String>) {
     (paths, patterns)
 }
 
+/// Whether a path or a part of one is a glob (see `install_pattern_matches`).
+fn is_glob(path: &str) -> bool {
+    path.contains(['*', '?', '[', '{'])
+}
+
 /// The tree's files an install manifest's pattern (see
-/// `install_manifest_sources`) installs, as mozpack matches them: `*` within
-/// a path's part, `**` across parts, and a pattern matching a directory
-/// matching its files.
+/// `install_manifest_sources`), or a chrome map's source pattern, installs,
+/// as mozpack matches them: `*` within a path's part, `**` across parts (as a
+/// part of its own; within a part, ex: `extensions/**.xpi`, it's a `*`), and
+/// a pattern matching a directory matching its files.
 fn install_pattern_matches(
     concise: &BTreeMap<Ustr, ConcisePerFileInfo<Ustr>>,
     pattern: &str,
 ) -> Vec<Ustr> {
-    let is_glob = |part: &str| part.contains(['*', '?', '[', '{']);
+    let pattern = pattern
+        .split('/')
+        .map(|part| {
+            if part == "**" || !part.contains("**") {
+                return part.to_string();
+            }
+            let mut collapsed = String::new();
+            for c in part.chars() {
+                if !(c == '*' && collapsed.ends_with('*')) {
+                    collapsed.push(c);
+                }
+            }
+            collapsed
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    let pattern = pattern.as_str();
     let prefix: Vec<&str> = pattern
         .split('/')
         .take_while(|part| !is_glob(part))
@@ -904,7 +926,14 @@ impl RepoIngestion {
     /// Kotlin files, with `./` prefixes), its build's chrome map
     /// (`PLATFORM.chrome-map.json`, whose third object maps the build's
     /// packaged files to their sources, ex: JS modules, CSS, headers, as its
-    /// moz.build files' conditions chose them) and its build's tests' install
+    /// moz.build files' conditions chose them, or patterns of them, as
+    /// mozpack matches them, ex: a built-in add-on's
+    /// `browser/extensions/pictureinpicture/video-wrappers/**`), the sources
+    /// its other builds package (`PLATFORM.packaged.list`, which the
+    /// configuration keeps, ex: Android's Gradle builds' copy of
+    /// browser/extensions/webcompat/: paths or patterns, one per line, and,
+    /// after `!`, patterns of files they don't package after all, ex: the
+    /// Gradle build's excludes) and its build's tests' install
     /// manifest (`PLATFORM.test-files.map`, see `install_manifest_sources`:
     /// the manifests, tests and support files of the tests its moz.build
     /// files register, ex: no browser/ tests for Android's builds, which
@@ -925,6 +954,7 @@ impl RepoIngestion {
         let kinds = [
             ("analysis-files-", ".list", ANALYZED),
             ("", ".chrome-map.json", PACKAGED),
+            ("", ".packaged.list", PACKAGED),
             ("", ".test-files.map", TESTS),
         ];
         // (Each platform's lists: its name, its file, and its kind.)
@@ -987,13 +1017,43 @@ impl RepoIngestion {
                 continue;
             };
             match *kind {
+                PACKAGED if file.to_string_lossy().ends_with(".packaged.list") => {
+                    // (Paths or patterns, one per line, and patterns, after
+                    // `!`, of files which aren't packaged after all, ex: a
+                    // Gradle build's excludes.)
+                    let mut included = std::collections::BTreeSet::new();
+                    let mut excluded = std::collections::BTreeSet::new();
+                    for line in text.lines().map(str::trim) {
+                        if line.is_empty() || line.starts_with('#') {
+                            continue;
+                        }
+                        match line.strip_prefix('!') {
+                            Some(pattern) => {
+                                excluded.extend(install_pattern_matches(concise, pattern.trim()))
+                            }
+                            None => included.extend(install_pattern_matches(concise, line)),
+                        }
+                    }
+                    for path in included.difference(&excluded) {
+                        note(path.as_str(), bit, PACKAGED);
+                    }
+                }
                 PACKAGED => {
                     let Ok(map) = from_str::<Value>(&text) else {
                         continue;
                     };
                     let packaged = map.get(2).and_then(Value::as_object);
                     for source in packaged.into_iter().flat_map(|packaged| packaged.values()) {
-                        if let Some(path) = source.get(0).and_then(Value::as_str) {
+                        let Some(path) = source.get(0).and_then(Value::as_str) else {
+                            continue;
+                        };
+                        // (Ex: a built-in add-on's directories, as
+                        // `browser/extensions/pictureinpicture/video-wrappers/**`.)
+                        if is_glob(path) {
+                            for path in install_pattern_matches(concise, path) {
+                                note(path.as_str(), bit, PACKAGED);
+                            }
+                        } else {
                             note(path, bit, PACKAGED);
                         }
                     }
@@ -1568,14 +1628,23 @@ mod tests {
             r#"[{}, {}, {"dist/bin/modules/Store.sys.mjs": ["toolkit/components/passwordmgr/storage-geckoview.sys.mjs", null], "dist/bin/modules/Shared.sys.mjs": ["toolkit/modules/Shared.sys.mjs", null]}, {}]"#,
         )
         .unwrap();
+        // (Desktop's maps package built-in add-ons' directories by patterns;
+        // a `**` within a part is a `*`.)
         fs::write(
             dir.join("linux64.chrome-map.json"),
-            r#"[{}, {}, {"dist/bin/modules/Shared.sys.mjs": ["toolkit/modules/Shared.sys.mjs", null]}, {}]"#,
+            r#"[{}, {}, {"dist/bin/modules/Shared.sys.mjs": ["toolkit/modules/Shared.sys.mjs", null], "dist/bin/browser/builtin-addons/pip/video-wrappers/**": ["browser/extensions/pip/video-wrappers/**", null], "dist/bin/browser/builtin-addons/webcompat/**": ["browser/extensions/webcompat/**", null], "_tests/ext/**.xpi": ["testing/ext/**.xpi", null]}, {}]"#,
         )
         .unwrap();
         fs::write(
             dir.join("win64.chrome-map.json"),
-            r#"[{}, {}, {"dist/bin/modules/Win.sys.mjs": ["toolkit/modules/Win.sys.mjs", null]}, {}]"#,
+            r#"[{}, {}, {"dist/bin/modules/Win.sys.mjs": ["toolkit/modules/Win.sys.mjs", null], "dist/bin/browser/builtin-addons/pip/video-wrappers/**": ["browser/extensions/pip/video-wrappers/**", null], "dist/bin/browser/builtin-addons/webcompat/**": ["browser/extensions/webcompat/**", null]}, {}]"#,
+        )
+        .unwrap();
+        // (Android's Gradle builds package a copy of an extension, but its
+        // tests and run.js.)
+        fs::write(
+            dir.join("android-aarch64.packaged.list"),
+            "# The webcompat extension, as android-components copies it.\nbrowser/extensions/webcompat\n!**/tests/**\n! browser/extensions/webcompat/run.js\n\n",
         )
         .unwrap();
         // (A build's tests' install manifest: its version, then its links
@@ -1631,6 +1700,13 @@ mod tests {
             "browser/base/test/fixtures/data/one.json",
             "browser/base/test/resources/page.html",
             "layout/reftests/reftest.list",
+            "browser/extensions/pip/video-wrappers/a.js",
+            "browser/extensions/pip/video-wrappers/sub/b.js",
+            "browser/extensions/webcompat/lib/x.js",
+            "browser/extensions/webcompat/run.js",
+            "browser/extensions/webcompat/tests/browser.toml",
+            "testing/ext/a.xpi",
+            "testing/ext/sub/b.xpi",
         ];
         for path in paths {
             ingestion
@@ -1642,7 +1718,7 @@ mod tests {
             .with_file_info(&ustr("browser/base/test/resources"), true, |_, _| {});
         let (families, specific) = ingestion.ingest_platforms(dir.to_str().unwrap());
         assert_eq!(families, vec!["android", "linux", "windows"]);
-        assert_eq!(specific, 9);
+        assert_eq!(specific, 14);
         let platforms = |path: &str| -> Vec<String> {
             ingestion.state.concise_per_file[&ustr(path)]
                 .platforms
@@ -1685,6 +1761,19 @@ mod tests {
         ] {
             assert_eq!(platforms(path), vec!["linux", "windows"], "{}", path);
         }
+        // (Chrome maps' patterns, and the sources other builds package, but
+        // what they exclude.)
+        for path in [
+            "browser/extensions/pip/video-wrappers/a.js",
+            "browser/extensions/pip/video-wrappers/sub/b.js",
+            "browser/extensions/webcompat/run.js",
+            "browser/extensions/webcompat/tests/browser.toml",
+        ] {
+            assert_eq!(platforms(path), vec!["linux", "windows"], "{}", path);
+        }
+        assert!(platforms("browser/extensions/webcompat/lib/x.js").is_empty());
+        assert_eq!(platforms("testing/ext/a.xpi"), vec!["linux"]);
+        assert!(platforms("testing/ext/sub/b.xpi").is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 
