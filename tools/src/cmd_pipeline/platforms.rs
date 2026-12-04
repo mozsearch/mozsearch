@@ -4,7 +4,7 @@
 
 use ustr::Ustr;
 
-use crate::file_format::repo_data_ingestion::platform_family;
+use crate::file_format::repo_data_ingestion::{ALL_PLATFORMS, platform_family};
 
 /// How many times a search's limit (or its default's) a search with a
 /// platform filter asks for, since the filter only applies to its results
@@ -52,14 +52,18 @@ impl PlatformFilter {
         (!filter.built_for.is_empty() || !filter.only.is_empty()).then_some(filter)
     }
 
-    /// Whether a file whose builds' platform families are `platforms` (none
-    /// if it isn't platform-specific) is kept.
+    /// Whether a file whose builds' platform families are `platforms` (see
+    /// `ConcisePerFileInfo::platforms`: `[ALL_PLATFORMS]` if every family's
+    /// builds have it, none if there's no platform data for it) is kept: by
+    /// `platform:`, if they include one of its families, or it's every
+    /// family's, or there's no data, which might be; by `platform-only:`, if
+    /// they're only its families.
     pub fn keeps(&self, platforms: &[Ustr]) -> bool {
         let built_for = self.built_for.is_empty()
             || platforms.is_empty()
-            || platforms
-                .iter()
-                .any(|p| self.built_for.iter().any(|f| f == p.as_str()));
+            || platforms.iter().any(|p| {
+                p.as_str() == ALL_PLATFORMS || self.built_for.iter().any(|f| f == p.as_str())
+            });
         let only = self.only.is_empty()
             || (!platforms.is_empty()
                 && platforms
@@ -74,14 +78,15 @@ mod tests {
     use super::*;
     use ustr::ustr;
 
-    /// `platform:` keeps the files the platforms build, and those which
-    /// aren't platform-specific; `platform-only:` keeps only those only
-    /// they build; families' aliases.
+    /// `platform:` keeps the files the platforms build, those every platform
+    /// builds, and those with no platform data; `platform-only:` keeps only
+    /// those only they build; families' aliases.
     #[test]
     fn test_platform_filter() {
         let p = |list: &[&str]| -> Vec<Ustr> { list.iter().map(|f| ustr(f)).collect() };
         let android = PlatformFilter::from_args(Some("android"), None).unwrap();
         assert!(android.keeps(&p(&[])));
+        assert!(android.keeps(&p(&[ALL_PLATFORMS])));
         assert!(android.keeps(&p(&["android"])));
         assert!(android.keeps(&p(&["android", "linux"])));
         assert!(!android.keeps(&p(&["linux", "mac", "windows"])));
@@ -89,6 +94,7 @@ mod tests {
         let mobile_only = PlatformFilter::from_args(None, Some("mobile")).unwrap();
         assert_eq!(mobile_only.only, vec!["android", "ios"]);
         assert!(!mobile_only.keeps(&p(&[])));
+        assert!(!mobile_only.keeps(&p(&[ALL_PLATFORMS])));
         assert!(mobile_only.keeps(&p(&["android"])));
         assert!(mobile_only.keeps(&p(&["android", "ios"])));
         assert!(!mobile_only.keeps(&p(&["android", "linux"])));

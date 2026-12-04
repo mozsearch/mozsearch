@@ -15,6 +15,7 @@ use ustr::{Ustr, ustr};
 use super::interface::{ResultFacetGroup, ResultFacetKind, ResultFacetRoot};
 use super::recency_html::sparkline;
 use crate::file_format::recency::{LAST_CHANGED, LAST_CHANGED_UNKNOWN, Recency};
+use crate::file_format::repo_data_ingestion::ALL_PLATFORMS;
 use crate::tree_sitter_support::preprocessor::{is_c_family, joined_condition};
 
 /// Faceting support logic; the ResultFacetKind bakes in rules.
@@ -511,7 +512,8 @@ pub struct FacetValueView {
 /// A file to facet (see `file_facets`): its path, its path kind and whether
 /// that's the indexed revision's (rather than guessed from its path), and its
 /// subsystem (ex: "Firefox/Sidebar"), and the platform families whose builds
-/// analyzed or packaged it, if only some did (see `AbstractServer::path_platforms`).
+/// analyzed or packaged it (see `AbstractServer::path_platforms`:
+/// `[ALL_PLATFORMS]` if all of them did, none if there's no platform data).
 pub struct FacetFile {
     pub path: String,
     pub kind: Ustr,
@@ -520,10 +522,10 @@ pub struct FacetFile {
     pub platforms: Vec<Ustr>,
 }
 
-/// The "Platforms" facet's value of a file which isn't platform-specific (see
-/// `FacetFile::platforms`); others' are their families, joined by "+" (ex:
-/// "android+ios").
-pub const ANY_PLATFORM: &str = "any";
+/// The "Platforms" facet's value of a file with no platform data (see
+/// `FacetFile::platforms`); every platform's files' is `ALL_PLATFORMS`'s, and
+/// others' are their families, joined by "+" (ex: "android+ios").
+pub const NO_PLATFORM_DATA: &str = "unknown";
 
 /// facets.js's data for a file (see facet_bar.liquid), as JSON: the values of
 /// each facet it's in (with their ancestors), and its group (a sort key and a
@@ -1125,7 +1127,7 @@ pub fn file_facets(
             path,
         );
         let platforms = match file.platforms.is_empty() {
-            true => ANY_PLATFORM.to_string(),
+            true => NO_PLATFORM_DATA.to_string(),
             false => file
                 .platforms
                 .iter()
@@ -1167,10 +1169,13 @@ pub fn file_facets(
     // (A type alone at the top, or with its extensions; an extension in its
     // type, or alone at the top if its type is the only one, ex: "C/C++
     // (.h)" beside "C/C++ (.cpp)".)
-    // (Ex: "Android and iOS only", or "Not platform-specific".)
+    // (Ex: "Android and iOS only", "All platforms", or "No platform data".)
     let platform_name = |value: &str, _parent: &str| {
-        if value == ANY_PLATFORM {
-            return "Not platform-specific".to_string();
+        if value == NO_PLATFORM_DATA {
+            return "No platform data".to_string();
+        }
+        if value == ALL_PLATFORMS {
+            return "All platforms".to_string();
         }
         let names: Vec<String> = value
             .split('+')
@@ -1246,8 +1251,13 @@ pub fn file_facets(
                 None if group.label == UNKNOWN_SUBSYSTEM => {
                     "Files without subsystems, or not in the indexed revision".to_string()
                 }
-                None if key == "platform" && group.label == ANY_PLATFORM => {
-                    "Files every platform's builds analyze or package, or none of them (ex: tests)"
+                None if key == "platform" && group.label == ALL_PLATFORMS => {
+                    "Files every platform's builds analyze or package (or generate files from)"
+                        .to_string()
+                }
+                None if key == "platform" && group.label == NO_PLATFORM_DATA => {
+                    "Files no platform's builds analyze, package, generate files from or register \
+                     as tests, as far as their lists say (ex: docs, build files, reftests)"
                         .to_string()
                 }
                 None if key == "platform" => format!(
@@ -1842,8 +1852,9 @@ mod tests {
             platforms: platforms.iter().map(|p| ustr(p)).collect(),
         };
         let files = [
-            file("netwerk/base/nsIOService.cpp", &[]),
-            file("dom/base/Document.cpp", &[]),
+            file("netwerk/base/nsIOService.cpp", &[ALL_PLATFORMS]),
+            file("dom/base/Document.cpp", &[ALL_PLATFORMS]),
+            file("dom/docs/index.md", &[]),
             file(
                 "netwerk/system/android/nsAndroidNetworkLinkService.cpp",
                 &["android"],
@@ -1863,8 +1874,8 @@ mod tests {
         assert_eq!(
             values,
             vec![
+                ("all".to_string(), "All platforms".to_string(), 2),
                 ("android".to_string(), "Android only".to_string(), 2),
-                ("any".to_string(), "Not platform-specific".to_string(), 2),
                 (
                     "android+ios".to_string(),
                     "Android and iOS only".to_string(),
@@ -1875,6 +1886,7 @@ mod tests {
                     "Linux, Mac and Windows only".to_string(),
                     1
                 ),
+                ("unknown".to_string(), "No platform data".to_string(), 1),
             ]
         );
         assert!(

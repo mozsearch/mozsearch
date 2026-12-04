@@ -157,7 +157,10 @@ input_file: inputs/search-files/anchored_doublestar_html__json
         "tags": [],
         "description": null,
         "info": {},
-        "coverage": null
+        "coverage": null,
+        "platforms": [
+          "all"
+        ]
       }
     },
     {
@@ -408,7 +411,10 @@ input_file: inputs/search-files/anchored_doublestar_html__json
             "timeouts": 0
           }
         },
-        "coverage": null
+        "coverage": null,
+        "platforms": [
+          "all"
+        ]
       }
     },
     {

@@ -721,10 +721,11 @@ fn ingest_files(
         .unwrap();
     // (The platforms whose builds analyzed or packaged each file, if only
     // some did; see `ConcisePerFileInfo::platforms`.)
-    let (families, specific) = ingestion.ingest_platforms(&tree_config.paths.index_path);
+    let (families, specific, everywhere) =
+        ingestion.ingest_platforms(&tree_config.paths.index_path);
     println!(
-        "Platforms: {} files only some of {:?} build",
-        specific, families
+        "Platforms: {} files only some of {:?} build, {} all of them",
+        specific, families, everywhere
     );
 
     // After this point we will only have the concise information populated.

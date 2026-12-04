@@ -448,12 +448,18 @@ pub struct ConcisePerFileInfo<T: Ord> {
     /// packaged or registered as tests the file, if only some of the tree's
     /// did (see `RepoIngestion::ingest_platforms`), ex: `["android"]` for
     /// netwerk/system/android's files, or `["linux", "mac", "windows"]` for
-    /// browser/'s tests; none for a file every platform's builds do, or none
-    /// of them (ex: reftests, or JS no build packages), which isn't
-    /// platform-specific.
+    /// browser/'s tests; `[ALL_PLATFORMS]` for a file every family's builds
+    /// do; and none for a file none of them do, as far as their lists say
+    /// (ex: reftests, docs, build files), which has no platform data.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub platforms: Vec<T>,
 }
+
+/// The `ConcisePerFileInfo::platforms` of a file which every platform family's
+/// builds analyze, package or register as tests (rather than its families,
+/// which `platform:` and `platform-only:` then needn't compare with the tree's;
+/// see `PlatformFilter::keeps`).
+pub const ALL_PLATFORMS: &str = "all";
 
 /// The family of a platform the tree's builds are for (see
 /// `ConcisePerFileInfo::platforms`): "android", "ios", "linux", "mac" or
@@ -938,24 +944,34 @@ impl RepoIngestion {
     /// the manifests, tests and support files of the tests its moz.build
     /// files register, ex: no browser/ tests for Android's builds, which
     /// don't build browser/, whatever the tests' manifests' skip-ifs say),
-    /// for the files only some of the families have (see
-    /// `ConcisePerFileInfo::platforms`).  The tree's platforms are those with
-    /// analyzed files' lists (not other chrome maps, ex: the tests tree's
-    /// fixtures).  A family none of whose platforms has a kind of list (ex:
-    /// tests' maps, which builds before they uploaded them don't have) might
-    /// have any of that kind's files.  Returns the families, and how many
-    /// files only some of them have.
-    pub fn ingest_platforms(&mut self, index_path: &str) -> (Vec<String>, usize) {
-        // (The kinds of lists, as indices: analyzed files', chrome maps and
-        // tests' maps.)
+    /// and its build's generated files (`generated-files-PLATFORM.list`, with
+    /// `./` prefixes), for the IDL files they were generated from, by their
+    /// names (if no other IDL file has them): XPIDL's `nsIFoo.h` for
+    /// nsIFoo.idl, IPDL's `PFoo.h` or `PFoo.cpp` for PFoo.ipdl and `Foo.h`
+    /// for Foo.ipdlh, and WebIDL's `FooBinding.h` for Foo.webidl, as their
+    /// moz.build files' conditions chose them.  So it notes each file's
+    /// families (see `ConcisePerFileInfo::platforms`): those of the files
+    /// only some of the families have, and `ALL_PLATFORMS` for those all of
+    /// them have.  The tree's platforms are those with analyzed files' lists
+    /// (not other chrome maps, ex: the tests tree's fixtures).  A family none
+    /// of whose platforms has a kind of list (ex: tests' maps, which builds
+    /// before they uploaded them don't have) might have any of that kind's
+    /// files (but that doesn't make a file all of them have).  Returns the
+    /// families, how many files only some of them have, and how many all of
+    /// them have.
+    pub fn ingest_platforms(&mut self, index_path: &str) -> (Vec<String>, usize, usize) {
+        // (The kinds of lists, as indices: analyzed files', chrome maps (and
+        // other packaged files' lists), tests' maps and generated files'.)
         const ANALYZED: usize = 0;
         const PACKAGED: usize = 1;
         const TESTS: usize = 2;
+        const GENERATED: usize = 3;
         let kinds = [
             ("analysis-files-", ".list", ANALYZED),
             ("", ".chrome-map.json", PACKAGED),
             ("", ".packaged.list", PACKAGED),
             ("", ".test-files.map", TESTS),
+            ("generated-files-", ".list", GENERATED),
         ];
         // (Each platform's lists: its name, its file, and its kind.)
         let mut found: Vec<(String, std::path::PathBuf, usize)> = vec![];
@@ -988,12 +1004,12 @@ impl RepoIngestion {
         families.sort_by(|a, b| platform_family_order(a).cmp(&platform_family_order(b)));
         families.dedup();
         if families.len() < 2 || families.len() > 32 {
-            return (families, 0);
+            return (families, 0, 0);
         }
         let every = (1u32 << families.len()) - 1;
         let family_bit = |family: &str| 1u32 << families.iter().position(|f| f == family).unwrap();
         // (Each kind's families, as bits of their indices in `families`.)
-        let mut kind_families = [0u32; 3];
+        let mut kind_families = [0u32; 4];
         for (family, _, kind) in &sources {
             kind_families[*kind] |= family_bit(family);
         }
@@ -1011,12 +1027,56 @@ impl RepoIngestion {
                 entry.1 |= 1 << kind;
             }
         };
+        // (The tree's IDL files by their names, if no other one has theirs,
+        // for generated files' lists.)
+        let mut idl_files: Option<std::collections::HashMap<&str, Option<Ustr>>> = None;
         for (family, file, kind) in &sources {
             let bit = family_bit(family);
             let Ok(text) = fs::read_to_string(file) else {
                 continue;
             };
             match *kind {
+                GENERATED => {
+                    let idl_files = idl_files.get_or_insert_with(|| {
+                        let mut by_name = std::collections::HashMap::new();
+                        for path in concise.keys() {
+                            let name = path.as_str().rsplit('/').next().unwrap_or_default();
+                            if name.ends_with(".idl")
+                                || name.ends_with(".ipdl")
+                                || name.ends_with(".ipdlh")
+                                || name.ends_with(".webidl")
+                            {
+                                by_name
+                                    .entry(name)
+                                    .and_modify(|only: &mut Option<Ustr>| *only = None)
+                                    .or_insert(Some(*path));
+                            }
+                        }
+                        by_name
+                    });
+                    for line in text.lines() {
+                        let name = line.rsplit('/').next().unwrap_or(line);
+                        let Some(stem) = name
+                            .strip_suffix(".h")
+                            .or_else(|| name.strip_suffix(".cpp"))
+                        else {
+                            continue;
+                        };
+                        let mut idl_names = vec![
+                            format!("{}.idl", stem),
+                            format!("{}.ipdl", stem),
+                            format!("{}.ipdlh", stem),
+                        ];
+                        if let Some(interface) = stem.strip_suffix("Binding") {
+                            idl_names.push(format!("{}.webidl", interface));
+                        }
+                        for idl_name in idl_names {
+                            if let Some(Some(path)) = idl_files.get(idl_name.as_str()) {
+                                note(path.as_str(), bit, GENERATED);
+                            }
+                        }
+                    }
+                }
                 PACKAGED if file.to_string_lossy().ends_with(".packaged.list") => {
                     // (Paths or patterns, one per line, and patterns, after
                     // `!`, of files which aren't packaged after all, ex: a
@@ -1086,10 +1146,19 @@ impl RepoIngestion {
                 }
             }
         }
-        let mut specific = 0;
+        let (mut specific, mut everywhere) = (0, 0);
         for (path, (bits, kinds_noted)) in built {
+            let Some(info) = self.state.concise_per_file.get_mut(&path) else {
+                continue;
+            };
+            if bits == every {
+                info.platforms = vec![ustr(ALL_PLATFORMS)];
+                everywhere += 1;
+                continue;
+            }
             // (The families which might have the file, as they have no list
-            // of a kind it was in.)
+            // of a kind it was in: if they're the rest, that's no platform
+            // data.)
             let unknown = (0..kind_families.len())
                 .filter(|kind| kinds_noted & (1 << kind) != 0)
                 .fold(0, |unknown, kind| unknown | (every & !kind_families[kind]));
@@ -1097,17 +1166,15 @@ impl RepoIngestion {
             if bits == every {
                 continue;
             }
-            if let Some(info) = self.state.concise_per_file.get_mut(&path) {
-                info.platforms = families
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| bits & (1 << i) != 0)
-                    .map(|(_, family)| ustr(family))
-                    .collect();
-                specific += 1;
-            }
+            info.platforms = families
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| bits & (1 << i) != 0)
+                .map(|(_, family)| ustr(family))
+                .collect();
+            specific += 1;
         }
-        (families, specific)
+        (families, specific, everywhere)
     }
 
     pub fn ingest_dir_list(&mut self, dirs: &Vec<Ustr>, tree_config: &TreeConfig) {
@@ -1647,6 +1714,29 @@ mod tests {
             "# The webcompat extension, as android-components copies it.\nbrowser/extensions/webcompat\n!**/tests/**\n! browser/extensions/webcompat/run.js\n\n",
         )
         .unwrap();
+        // (Builds' generated files: XPIDL's headers, IPDL's sources and
+        // headers, and WebIDL's bindings, by their IDL files' names; an IDL
+        // file whose name another one has isn't anyone's.)
+        for (platform, generated) in [
+            (
+                "android-aarch64",
+                "./dist/include/nsIShared.h\n./ipc/ipdl/PShared.cpp\n./dom/bindings/SharedBinding.h\n./dist/include/nsIAndroidOnly.h\n./dist/include/nsIDup.h\n./dist/include/mozilla-config.h\n",
+            ),
+            (
+                "linux64",
+                "./dist/include/nsIShared.h\n./ipc/ipdl/_ipdlheaders/mozilla/PShared.h\n./dom/bindings/SharedBinding.cpp\n./dist/include/nsIDesktop.h\n",
+            ),
+            (
+                "win64",
+                "./dist/include/nsIShared.h\n./ipc/ipdl/_ipdlheaders/mozilla/PShared.h\n./ipc/ipdl/_ipdlheaders/mozilla/PSharedParent.h\n./dom/bindings/SharedBinding.h\n./dist/include/nsIDesktop.h\n./ipc/ipdl/_ipdlheaders/mozilla/FooTypes.h\n",
+            ),
+        ] {
+            fs::write(
+                dir.join(format!("generated-files-{}.list", platform)),
+                generated,
+            )
+            .unwrap();
+        }
         // (A build's tests' install manifest: its version, then its links
         // (1) and patterns (5), whose fields U+001F separates; Windows' builds
         // have none, so they might have any test.)
@@ -1707,6 +1797,14 @@ mod tests {
             "browser/extensions/webcompat/tests/browser.toml",
             "testing/ext/a.xpi",
             "testing/ext/sub/b.xpi",
+            "xpcom/base/nsIShared.idl",
+            "widget/android/nsIAndroidOnly.idl",
+            "widget/nsIDesktop.idl",
+            "ipc/glue/PShared.ipdl",
+            "ipc/glue/FooTypes.ipdlh",
+            "dom/webidl/Shared.webidl",
+            "a/nsIDup.idl",
+            "b/nsIDup.idl",
         ];
         for path in paths {
             ingestion
@@ -1716,9 +1814,9 @@ mod tests {
         ingestion
             .state
             .with_file_info(&ustr("browser/base/test/resources"), true, |_, _| {});
-        let (families, specific) = ingestion.ingest_platforms(dir.to_str().unwrap());
+        let (families, specific, everywhere) = ingestion.ingest_platforms(dir.to_str().unwrap());
         assert_eq!(families, vec!["android", "linux", "windows"]);
-        assert_eq!(specific, 14);
+        assert_eq!((specific, everywhere), (17, 5));
         let platforms = |path: &str| -> Vec<String> {
             ingestion.state.concise_per_file[&ustr(path)]
                 .platforms
@@ -1726,7 +1824,11 @@ mod tests {
                 .map(|p| p.to_string())
                 .collect()
         };
-        assert!(platforms("netwerk/base/nsIOService.cpp").is_empty());
+        // (Every family's files are all platforms', not no platform data.)
+        assert_eq!(
+            platforms("netwerk/base/nsIOService.cpp"),
+            vec![ALL_PLATFORMS]
+        );
         assert_eq!(
             platforms("netwerk/system/android/nsAndroidNetworkLinkService.cpp"),
             vec!["android"]
@@ -1741,9 +1843,10 @@ mod tests {
             platforms("toolkit/modules/Shared.sys.mjs"),
             vec!["android", "linux"]
         );
-        // (Tests every family with tests' maps registers, and those no build
-        // registers, ex: reftests, aren't platform-specific; Android's builds
-        // don't register browser/'s.)
+        // (Tests every family with tests' maps registers, which Windows'
+        // builds, with none, might too, and those no build registers, ex:
+        // reftests, have no platform data; Android's builds don't register
+        // browser/'s.)
         for path in [
             "dom/tests/test_thing.html",
             "dom/tests/mochitest.toml",
@@ -1771,9 +1874,28 @@ mod tests {
         ] {
             assert_eq!(platforms(path), vec!["linux", "windows"], "{}", path);
         }
-        assert!(platforms("browser/extensions/webcompat/lib/x.js").is_empty());
+        assert_eq!(
+            platforms("browser/extensions/webcompat/lib/x.js"),
+            vec![ALL_PLATFORMS]
+        );
         assert_eq!(platforms("testing/ext/a.xpi"), vec!["linux"]);
         assert!(platforms("testing/ext/sub/b.xpi").is_empty());
+        // (IDL files by their generated files.)
+        for path in [
+            "xpcom/base/nsIShared.idl",
+            "ipc/glue/PShared.ipdl",
+            "dom/webidl/Shared.webidl",
+        ] {
+            assert_eq!(platforms(path), vec![ALL_PLATFORMS], "{}", path);
+        }
+        assert_eq!(
+            platforms("widget/android/nsIAndroidOnly.idl"),
+            vec!["android"]
+        );
+        assert_eq!(platforms("widget/nsIDesktop.idl"), vec!["linux", "windows"]);
+        assert_eq!(platforms("ipc/glue/FooTypes.ipdlh"), vec!["windows"]);
+        assert!(platforms("a/nsIDup.idl").is_empty());
+        assert!(platforms("b/nsIDup.idl").is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 
