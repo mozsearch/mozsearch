@@ -37,6 +37,32 @@ pub struct Rules {
     /// globs.
     #[serde(default)]
     pub unwrap: Vec<String>,
+    /// Documents (ex: Firefox's own windows and pages), each an environment
+    /// of its scripts (see `DocumentRule`), by the first rule matching it.
+    #[serde(default)]
+    pub documents: Vec<DocumentRule>,
+}
+
+/// Documents which aren't tests (ex: Firefox's chrome windows, as
+/// browser.xhtml, and its pages, as about: pages' and dialogs'): each page
+/// its `include` globs match (but its `exclude` globs), and if it's
+/// `shipped`, which the build ships (at a `chrome://` or `resource://` URL,
+/// by the tree's URL map), is an environment of its `global`'s kind, of its
+/// flavor `name`: its `<script src>`s, through its `#include`s (the
+/// preprocessor's, ex: browser.xhtml's of browser-context.inc.xhtml, whose
+/// script is browser-context.js), and the scripts they load into it (the
+/// subscript loader's, and lazy script getters', ex: browser.js's of
+/// browser-siteIdentity.js).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentRule {
+    pub name: String,
+    pub include: Vec<String>,
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    pub global: String,
+    #[serde(default)]
+    pub shipped: bool,
 }
 
 /// Globs' set (`*` not matching `/`; an invalid glob matching nothing).

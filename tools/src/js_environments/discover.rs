@@ -19,7 +19,7 @@ use super::scan::{
 use crate::file_metadata::test_manifests::{TestEntry, join_normalized};
 
 /// A script's role in an environment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Role {
     /// The flavor's (or testharness's) harness.
@@ -151,6 +151,9 @@ pub struct Inputs<'a> {
     /// The file a `chrome://` or `resource://` URL loads, if known (ex: by
     /// the tree's URL map, from the build's chrome map).
     pub url_file: &'a (dyn Fn(&str) -> Option<String> + Sync),
+    /// The files the build ships (at `chrome://` and `resource://` URLs, by
+    /// the tree's URL map; see `rules::DocumentRule::shipped`).
+    pub shipped: &'a HashSet<String>,
     /// Facts to take for the files but some (ex: a try push's tree's, but for
     /// the files the push changes), rather than parsing them again.
     pub prior: Option<(&'a Facts, &'a HashSet<String>)>,
@@ -368,6 +371,115 @@ impl<'a> Discoverer<'a> {
         self.out.environments.len() - 1
     }
 
+    /// The scripts of the files a page `#include`s (the preprocessor's
+    /// directives, ex: browser.xhtml's `#include browser-sets.inc.xhtml`,
+    /// relative to the including file), and theirs, by the lines of the
+    /// page's directives: their `<script src>`s, relative to the page's
+    /// `base_dir` (a document's URLs are its own, whatever file has them).
+    /// (Not their inline scripts, which are rare in chrome markup.)
+    fn included_scripts(
+        &mut self,
+        file: &str,
+        base_dir: &str,
+        depth: usize,
+    ) -> Vec<(u32, Vec<Script>)> {
+        let Some(source) = self.read(file) else {
+            return vec![];
+        };
+        let mut out = vec![];
+        for (n, line) in source.lines().enumerate() {
+            let Some(target) = line
+                .strip_prefix("#include ")
+                .or_else(|| line.strip_prefix("#includesubst "))
+            else {
+                continue;
+            };
+            let target = target.trim().trim_start_matches('@').trim_end_matches('@');
+            let path = join_normalized(dir_of(file), target);
+            if !self.inputs.files.contains(&path) || depth > MAX_DEPTH {
+                self.note(file, n as u32 + 1, "Include", Some(target.to_string()));
+                continue;
+            }
+            let mut scripts: Vec<(u32, Script)> = vec![];
+            if let Some(scan) = self.page_scan(&path).cloned() {
+                for script in &scan.scripts {
+                    let Some(src) = &script.src else {
+                        continue;
+                    };
+                    match self.resolve(src, base_dir, false) {
+                        Some(resolved) => scripts.push((
+                            script.line,
+                            Script {
+                                path: resolved,
+                                role: Role::Page,
+                                module: script.module,
+                                inline: vec![],
+                                from: None,
+                            },
+                        )),
+                        None => self.note(&path, script.line, "Script", Some(src.clone())),
+                    }
+                }
+            }
+            for (line, nested) in self.included_scripts(&path, base_dir, depth + 1) {
+                scripts.extend(nested.into_iter().map(|script| (line, script)));
+            }
+            scripts.sort_by_key(|(line, _)| *line);
+            out.push((
+                n as u32 + 1,
+                scripts.into_iter().map(|(_, script)| script).collect(),
+            ));
+        }
+        out
+    }
+
+    /// The tree's documents' environments (see `rules::DocumentRule`): each
+    /// page by the first document rule matching it, but tests' roots.
+    fn documents(&mut self) {
+        let rules = self.inputs.rules;
+        if rules.documents.is_empty() {
+            return;
+        }
+        let sets: Vec<(globset::GlobSet, globset::GlobSet)> = rules
+            .documents
+            .iter()
+            .map(|rule| (glob_set(&rule.include), glob_set(&rule.exclude)))
+            .collect();
+        let roots: HashSet<String> = self
+            .out
+            .environments
+            .iter()
+            .map(|env| env.root.clone())
+            .collect();
+        let mut pages: Vec<&String> = self
+            .inputs
+            .files
+            .iter()
+            .filter(|path| is_page(path) && !roots.contains(*path))
+            .collect();
+        pages.sort();
+        for page in pages {
+            let matched = rules
+                .documents
+                .iter()
+                .zip(&sets)
+                .find(|(rule, (include, exclude))| {
+                    include.is_match(page)
+                        && !exclude.is_match(page)
+                        && (!rule.shipped || self.inputs.shipped.contains(page.as_str()))
+                });
+            if let Some((rule, _)) = matched {
+                self.document_environment(page, &rule.global, &rule.name);
+            }
+        }
+    }
+
+    /// A document's environment: its page's, with its `#include`s' scripts
+    /// (see `included_scripts`).
+    fn document_environment(&mut self, page: &str, global: &str, flavor: &str) -> Option<usize> {
+        self.page_environment_with(page, global, flavor, None, 0, true)
+    }
+
     /// A page's environment: its scripts (and the environments of its frames
     /// and of the workers its scripts start).
     fn page_environment(
@@ -377,6 +489,19 @@ impl<'a> Discoverer<'a> {
         flavor: &str,
         parent: Option<(usize, Started)>,
         depth: usize,
+    ) -> Option<usize> {
+        self.page_environment_with(page, global, flavor, parent, depth, false)
+    }
+
+    /// `page_environment`, with its `#include`s' scripts, if `includes`.
+    fn page_environment_with(
+        &mut self,
+        page: &str,
+        global: &str,
+        flavor: &str,
+        parent: Option<(usize, Started)>,
+        depth: usize,
+        includes: bool,
     ) -> Option<usize> {
         let scan = self.page_scan(page)?.clone();
         let wpt = flavor == "wpt";
@@ -389,7 +514,18 @@ impl<'a> Discoverer<'a> {
         let mut scripts: Vec<Script> = vec![];
         let mut inline: Vec<(u32, u32)> = vec![];
         let source = self.read(page).unwrap_or_default();
+        // (Its `#include`s' scripts, by their directives' lines, before its
+        // own scripts after them.)
+        let mut included = match includes {
+            true => self.included_scripts(page, &base_dir, 0),
+            false => vec![],
+        }
+        .into_iter()
+        .peekable();
         for script in &scan.scripts {
+            while let Some((_, more)) = included.next_if(|(line, _)| *line < script.line) {
+                scripts.extend(more);
+            }
             if let Some(src) = &script.src {
                 match self.resolve(src, &base_dir, wpt) {
                     Some(path) => scripts.push(Script {
@@ -418,6 +554,12 @@ impl<'a> Discoverer<'a> {
                 }
             }
         }
+        for (_, more) in included {
+            scripts.extend(more);
+        }
+        // (A script once, where it's first.)
+        let mut seen_scripts: HashSet<(String, Role)> = HashSet::new();
+        scripts.retain(|s| seen_scripts.insert((s.path.clone(), s.role)));
         if let Some(s) = scripts.iter_mut().find(|s| s.role == Role::Inline) {
             s.inline = inline;
         } else if !scan.handlers.is_empty() {
@@ -552,7 +694,7 @@ impl<'a> Discoverer<'a> {
                     LoadKind::Load if load_global => {
                         self.resolve(literal, dir_of(&script.path), wpt)
                     }
-                    LoadKind::SubScript | LoadKind::Import => {
+                    LoadKind::SubScript | LoadKind::Import | LoadKind::LazyScript => {
                         self.resolve(literal, dir_of(&script.path), wpt)
                     }
                     LoadKind::Worker
@@ -569,6 +711,7 @@ impl<'a> Discoverer<'a> {
                     LoadKind::ImportScripts
                     | LoadKind::Load
                     | LoadKind::SubScript
+                    | LoadKind::LazyScript
                     | LoadKind::Import => {
                         if seen.insert(path.clone()) {
                             self.out.environments[id].scripts.insert(
@@ -1405,6 +1548,7 @@ pub fn discover(inputs: Inputs) -> Discovery {
     d.manifest_tests();
     d.path_tests();
     d.wpt_tests();
+    d.documents();
     d.out.facts = Facts {
         loads: d.loads,
         pages: d.pages,
@@ -1511,11 +1655,27 @@ mod tests {
         tree: &BTreeMap<&str, &str>,
         prior: Option<(&Facts, &HashSet<String>)>,
     ) -> Discovery {
+        discover_tree_with_urls(rules, tree, prior, &[])
+    }
+
+    /// `discover_tree`, with a URL map (`chrome://` and `resource://` URLs'
+    /// files, which the build ships).
+    fn discover_tree_with_urls(
+        rules: &Rules,
+        tree: &BTreeMap<&str, &str>,
+        prior: Option<(&Facts, &HashSet<String>)>,
+        urls: &[(&str, &str)],
+    ) -> Discovery {
         let files: HashSet<String> = tree.keys().map(|p| p.to_string()).collect();
         let read = |path: &str| tree.get(path).map(|s| s.to_string());
         let entries = BTreeMap::new();
         let manifest_variables = HashMap::new();
-        let url_file = |_: &str| None;
+        let url_file = |url: &str| {
+            urls.iter()
+                .find(|(u, _)| *u == url)
+                .map(|(_, file)| file.to_string())
+        };
+        let shipped: HashSet<String> = urls.iter().map(|(_, file)| file.to_string()).collect();
         discover(Inputs {
             rules,
             files: &files,
@@ -1523,8 +1683,148 @@ mod tests {
             entries: &entries,
             manifest_variables: &manifest_variables,
             url_file: &url_file,
+            shipped: &shipped,
             prior,
         })
+    }
+
+    /// A shipped chrome document's environment: its scripts through its
+    /// `#include`s, in order (an included file's at its directive), and the
+    /// scripts they load into it, the subscript loader's and lazy script
+    /// getters' (after the loading script); but not documents which aren't
+    /// shipped (ex: a test's), nor included files as documents of their own.
+    #[test]
+    fn test_documents() {
+        let rules = Rules::parse(
+            r#"
+[[documents]]
+name = "browser-window"
+include = ["browser/base/content/browser.xhtml"]
+global = "browser-window"
+[[documents]]
+name = "chrome"
+include = ["browser/**/*.xhtml", "browser/**/*.html"]
+exclude = ["**/*.inc.xhtml"]
+global = "chrome-window"
+shipped = true
+"#,
+        )
+        .unwrap();
+        let tree: BTreeMap<&str, &str> = [
+            (
+                "browser/base/content/browser.xhtml",
+                concat!(
+                    "<window>\n",
+                    "<script src=\"chrome://browser/content/global-scripts.js\"></script>\n",
+                    "#include browser-context.inc.xhtml\n",
+                    "<script src=\"chrome://browser/content/browser.js\"></script>\n",
+                    "</window>\n",
+                ),
+            ),
+            (
+                "browser/base/content/browser-context.inc.xhtml",
+                "<script src=\"chrome://browser/content/browser-context.js\"/>\n",
+            ),
+            (
+                "browser/base/content/global-scripts.js",
+                "Services.scriptloader.loadSubScript(\"chrome://browser/content/browser-sets.js\", this);\n",
+            ),
+            ("browser/base/content/browser-context.js", "gContextMenu.takeScreenshot();\n"),
+            (
+                "browser/base/content/browser.js",
+                "XPCOMUtils.defineLazyScriptGetter(this, \"gIdentityHandler\", \"chrome://browser/content/browser-siteIdentity.js\");\n",
+            ),
+            ("browser/base/content/browser-sets.js", "var x = 1;\n"),
+            ("browser/base/content/browser-siteIdentity.js", "var gIdentityHandler = {};\n"),
+            (
+                "browser/components/places/metadataViewer/interactionsViewer.html",
+                "<script type=\"module\" src=\"chrome://browser/content/places/interactionsViewer.js\"></script>\n",
+            ),
+            ("browser/components/places/metadataViewer/interactionsViewer.js", "var y = 1;\n"),
+            ("browser/components/places/tests/test_page.html", "<script src=\"x.js\"></script>\n"),
+        ]
+        .into_iter()
+        .collect();
+        let urls = [
+            (
+                "chrome://browser/content/browser.xhtml",
+                "browser/base/content/browser.xhtml",
+            ),
+            (
+                "chrome://browser/content/global-scripts.js",
+                "browser/base/content/global-scripts.js",
+            ),
+            (
+                "chrome://browser/content/browser-context.js",
+                "browser/base/content/browser-context.js",
+            ),
+            (
+                "chrome://browser/content/browser.js",
+                "browser/base/content/browser.js",
+            ),
+            (
+                "chrome://browser/content/browser-sets.js",
+                "browser/base/content/browser-sets.js",
+            ),
+            (
+                "chrome://browser/content/browser-siteIdentity.js",
+                "browser/base/content/browser-siteIdentity.js",
+            ),
+            (
+                "chrome://browser/content/places/interactionsViewer.html",
+                "browser/components/places/metadataViewer/interactionsViewer.html",
+            ),
+            (
+                "chrome://browser/content/places/interactionsViewer.js",
+                "browser/components/places/metadataViewer/interactionsViewer.js",
+            ),
+        ];
+        let discovery = discover_tree_with_urls(&rules, &tree, None, &urls);
+        let envs: Vec<(String, String, String, Vec<String>)> = discovery
+            .environments
+            .iter()
+            .map(|env| {
+                (
+                    env.root.clone(),
+                    env.flavor.clone(),
+                    env.global.clone(),
+                    env.scripts
+                        .iter()
+                        .map(|s| {
+                            format!(
+                                "{} {:?}{}",
+                                s.path.rsplit('/').next().unwrap(),
+                                s.role,
+                                if s.module { " module" } else { "" }
+                            )
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            envs,
+            [
+                (
+                    "browser/base/content/browser.xhtml".to_string(),
+                    "browser-window".to_string(),
+                    "browser-window".to_string(),
+                    vec![
+                        "global-scripts.js Page".to_string(),
+                        "browser-sets.js Loaded".to_string(),
+                        "browser-context.js Page".to_string(),
+                        "browser.js Page".to_string(),
+                        "browser-siteIdentity.js Loaded".to_string(),
+                    ]
+                ),
+                (
+                    "browser/components/places/metadataViewer/interactionsViewer.html".to_string(),
+                    "chrome".to_string(),
+                    "chrome-window".to_string(),
+                    vec!["interactionsViewer.js Page module".to_string()]
+                ),
+            ]
+        );
     }
 
     /// With prior facts (ex: a try push's tree's), but for the files which

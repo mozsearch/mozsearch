@@ -9,6 +9,14 @@ pub struct URLMapItem {
     pub sym: String,
 }
 
+impl URLMapItem {
+    /// Its file's path (its pretty name is "file <path>"; see
+    /// process-chrome-map.py).
+    pub fn path(&self) -> &str {
+        self.pretty.strip_prefix("file ").unwrap_or(&self.pretty)
+    }
+}
+
 #[derive(Debug)]
 pub struct URLMap {
     data: HashMap<String, Vec<URLMapItem>>,
@@ -27,6 +35,15 @@ impl URLMap {
 
     pub fn get(&self, sym: &String) -> Option<Vec<URLMapItem>> {
         self.data.get(sym).cloned()
+    }
+
+    /// The files it maps URLs to (the files the build ships).
+    pub fn files(&self) -> std::collections::HashSet<String> {
+        self.data
+            .values()
+            .flatten()
+            .map(|item| item.path().to_string())
+            .collect()
     }
 }
 

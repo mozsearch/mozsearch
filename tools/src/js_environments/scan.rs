@@ -679,6 +679,11 @@ pub enum LoadKind {
     Load,
     /// A module's `import`s (static, re-exports, and `import()`s).
     Import,
+    /// A lazy script getter's script, `defineLazyScriptGetter(global,
+    /// names, url)` (`XPCOMUtils`' or `ChromeUtils`'), which the subscript
+    /// loader loads into the global when one of its names is first used
+    /// (ex: browser.js's `gIdentityHandler`, browser-siteIdentity.js).
+    LazyScript,
 }
 
 /// A script's load of another, by a string literal (or not: `literal` is
@@ -806,6 +811,9 @@ pub fn scan_script(source: &str, first_line: u32) -> Vec<Load> {
                 LoadKind::Load
             }
             ("call_expression", "import") if object.is_none() => LoadKind::Import,
+            ("call_expression", "defineLazyScriptGetter") if object.is_some() => {
+                LoadKind::LazyScript
+            }
             _ => continue,
         };
         let line = node.start_position().row as u32 + first_line;
@@ -813,16 +821,17 @@ pub fn scan_script(source: &str, first_line: u32) -> Vec<Load> {
             .filter_map(|i| arguments.named_child(i as u32))
             .filter(|a| a.kind() != "comment")
             .collect();
-        // (importScripts' every argument; the others' first.)
-        let taken = if kind == LoadKind::ImportScripts {
-            args.len()
-        } else {
-            args.len().min(1)
+        // (importScripts' every argument; a lazy script getter's third, its
+        // URL; the others' first.)
+        let taken: &[Node] = match kind {
+            LoadKind::ImportScripts => &args,
+            LoadKind::LazyScript => args.get(2..3).unwrap_or_default(),
+            _ => &args[..args.len().min(1)],
         };
-        if taken == 0 {
+        if taken.is_empty() {
             continue;
         }
-        for arg in &args[..taken] {
+        for arg in taken {
             loads.push(Load {
                 kind,
                 literal: literal_value(*arg, source),

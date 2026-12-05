@@ -345,6 +345,13 @@ pub fn write_projects(
                     .find(|f| f.name == name)
                     .map(|f| f.global.as_str())
             })
+            .or_else(|| {
+                rules
+                    .documents
+                    .iter()
+                    .find(|d| d.name == name)
+                    .map(|d| d.global.as_str())
+            })
             .or_else(|| (name == "wpt" && rules.wpt.is_some()).then_some("window"))
     };
     let selected = |name: &str| match &opts.flavors {

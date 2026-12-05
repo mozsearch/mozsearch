@@ -182,12 +182,14 @@ fn main() {
             .to_string_lossy()
             .to_string(),
     );
+    // (Its items' pretty names are "file <path>"; see process-chrome-map.py.)
     let url_file = |url: &str| {
         url_map
             .get(&format!("URL_{}", mangle_file(url)))
             .and_then(|items| items.into_iter().next())
-            .map(|item| item.pretty)
+            .map(|item| item.path().to_string())
     };
+    let shipped = url_map.files();
     let discovery = discover(Inputs {
         rules: &rules,
         files: &files,
@@ -195,6 +197,7 @@ fn main() {
         entries: &entries,
         manifest_variables: &manifest_variables,
         url_file: &url_file,
+        shipped: &shipped,
         prior: prior.as_ref().map(|(facts, changed)| (facts, changed)),
     });
     fs::write(

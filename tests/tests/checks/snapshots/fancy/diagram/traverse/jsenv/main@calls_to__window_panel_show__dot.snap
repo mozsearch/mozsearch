@@ -1,0 +1,13 @@
+---
+source: src/bin/test-index.rs
+expression: "&fb.contents"
+input_file: inputs/fancy/diagram/traverse/jsenv/calls_to__window_panel_show__dot
+---
+digraph g {
+  node[shape=box fontname="Courier New" fontsize=10]
+  "S_js_typescript_test-ts/jsenv/window/window-main.js/gWindowState.open()."[label="gWindowState::open"]
+  "S_js_typescript_test-ts/jsenv/window/window-panel.js/gWindowPanel.show()."[label="gWindowPanel::show"]
+  "S_js_typescript_test-ts/jsenv/window/window-main.js/gWindowState.open()." -> "S_js_typescript_test-ts/jsenv/window/window-panel.js/gWindowPanel.show()."
+  "S_js_typescript_test-ts/jsenv/window/window-context.js/onWindowCommand()."[label="onWindowCommand"]
+  "S_js_typescript_test-ts/jsenv/window/window-context.js/onWindowCommand()." -> "S_js_typescript_test-ts/jsenv/window/window-main.js/gWindowState.open()."
+}

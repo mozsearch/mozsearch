@@ -63,3 +63,11 @@ lib = ["ESNext"]
 lib = ["ESNext", "WebWorker"]
 [globals.js-shell]
 lib = ["ESNext"]
+
+# A chrome document (files/jsenv/window/), which isn't a test: its scripts,
+# through its #include, and those its scripts load, in its global.
+[[documents]]
+name = "chrome"
+include = ["jsenv/window/*.xhtml"]
+exclude = ["**/*.inc.xhtml"]
+global = "browser-window"

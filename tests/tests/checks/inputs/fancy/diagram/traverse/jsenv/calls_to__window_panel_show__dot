@@ -1,0 +1,1 @@
+crossref-lookup 'S_js_typescript_test-ts/jsenv/window/window-panel.js/gWindowPanel.show().' | traverse --edge=uses | graph --format=raw-dot --hier=flat

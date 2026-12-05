@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<!-- A chrome document (see tests/js-environments.toml's [[documents]]): its
+     scripts, through its #include, and the script window-main.js's lazy
+     script getter loads, share its global. -->
+<window id="jsenv-window" xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul">
+  <script src="window-main.js"/>
+#include window-sets.inc.xhtml
+</window>
