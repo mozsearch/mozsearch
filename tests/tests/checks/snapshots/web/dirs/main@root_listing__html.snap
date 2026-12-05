@@ -251,6 +251,13 @@ input_file: inputs/web/dirs/root_listing__html
         </tr>
 
         <tr>
+          <td class="name"><a href="/tests/source/blob" class="mimetype-fixed-container mimetype-icon-folder">blob</a></td>
+          <td class="description"><a href="/tests/source/blob" title=""></td>
+          <td class="size"><a href="/tests/source/blob"></a></td>
+          <td class="coverage"><a href="/tests/source/blob" class="cov-percentage cov-percentage-none" title="There&#39;s no coverage data available for this folder.">-</a></td>
+        </tr>
+
+        <tr>
           <td class="name"><a href="/tests/source/browser.ini" class="mimetype-fixed-container mimetype-icon-ini">browser.ini</a></td>
           <td class="description"><a href="/tests/source/browser.ini" title=""></td>
           <td class="size"><a href="/tests/source/browser.ini">202</a></td>

@@ -1,0 +1,133 @@
+---
+source: src/bin/test-index.rs
+expression: "&jv.value"
+input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
+---
+{
+  "nodes": [
+    "#leakedURL",
+    "Thumbnail#show",
+    "Thumbnail#hide",
+    "BLOBURL_blob~blob/thumbnail.sys.mjs#Thumbnail",
+    "BLOBURL_blob~blob/thumbnail.sys.mjs"
+  ],
+  "edges": [
+    {
+      "from": "#leakedURL",
+      "to": "BLOBURL_blob~blob/thumbnail.sys.mjs",
+      "jumps": [
+        "blob/thumbnail.sys.mjs#16"
+      ]
+    },
+    {
+      "from": "Thumbnail#show",
+      "to": "BLOBURL_blob~blob/thumbnail.sys.mjs#Thumbnail",
+      "jumps": [
+        "blob/thumbnail.sys.mjs#7"
+      ]
+    },
+    {
+      "from": "BLOBURL_blob~blob/thumbnail.sys.mjs#Thumbnail",
+      "to": "Thumbnail#hide",
+      "jumps": [
+        "blob/thumbnail.sys.mjs#11"
+      ]
+    }
+  ],
+  "wut": {
+    "events": [
+      {
+        "sym": "BLOBURL_blob~blob/thumbnail.sys.mjs#Thumbnail",
+        "pretty": "blob URL",
+        "parent": "BLOBURL_blob",
+        "owner": "Thumbnail",
+        "path": "blob/thumbnail.sys.mjs",
+        "files": [
+          "blob/thumbnail.sys.mjs"
+        ],
+        "senders": 1,
+        "receivers": 1
+      },
+      {
+        "sym": "BLOBURL_blob~blob/thumbnail.sys.mjs",
+        "pretty": "blob URL",
+        "parent": "BLOBURL_blob",
+        "owner": "thumbnail.sys.mjs",
+        "path": "blob/thumbnail.sys.mjs",
+        "files": [
+          "blob/thumbnail.sys.mjs"
+        ],
+        "senders": 1,
+        "receivers": 0
+      }
+    ],
+    "uses": {
+      "#leakedURL": [
+        {
+          "follow": null,
+          "event": "blob URL",
+          "slot": "send",
+          "path": "blob/thumbnail.sys.mjs",
+          "lno": 16,
+          "line": "return URL.createObjectURL(blob);",
+          "bounds": [
+            11,
+            26
+          ]
+        }
+      ],
+      "Thumbnail#hide": [
+        {
+          "follow": {
+            "sym": "#url",
+            "direction": "backward"
+          },
+          "event": "blob URL",
+          "slot": "recv",
+          "path": "blob/thumbnail.sys.mjs",
+          "lno": 11,
+          "line": "URL.revokeObjectURL(this.url);",
+          "bounds": [
+            4,
+            19
+          ]
+        }
+      ],
+      "Thumbnail#show": [
+        {
+          "follow": {
+            "sym": "#url",
+            "direction": "forward"
+          },
+          "event": "blob URL",
+          "slot": "send",
+          "path": "blob/thumbnail.sys.mjs",
+          "lno": 7,
+          "line": "this.url = URL.createObjectURL(blob);",
+          "bounds": [
+            15,
+            30
+          ]
+        }
+      ]
+    },
+    "carries": {
+      "#leakedURL": [
+        1
+      ],
+      "BLOBURL_blob~blob/thumbnail.sys.mjs": [
+        1
+      ],
+      "BLOBURL_blob~blob/thumbnail.sys.mjs#Thumbnail": [
+        0
+      ],
+      "Thumbnail#hide": [
+        0
+      ],
+      "Thumbnail#show": [
+        0
+      ]
+    },
+    "split": "owner"
+  }
+}

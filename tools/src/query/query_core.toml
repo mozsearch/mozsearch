@@ -848,6 +848,14 @@ command = "wut"
 amend = true
 args.max-events = "$0"
 
+# (A station for each event, the default, or for each of its owners, the
+# classes or files of its senders and receivers: `wut-split:owner`.)
+[term.wut-split]
+[[term.wut-split.group.wut]]
+command = "wut"
+amend = true
+args.split = "$0"
+
 # (By platform, the default, or by subsystem: `wut-lanes:subsystem`.)
 [term.wut-lanes]
 [[term.wut-lanes.group.wut]]

@@ -753,7 +753,7 @@ function clusterHeaderTitle(cluster) {
 
 // The clusters' boxes, behind the blocks, outermost first (a collapsed
 // one's, made and measured already, at its place).
-function createClusterNodes(container, root, onToggle) {
+function createClusterNodes(container, root, onToggle, headerExtra = null) {
   const nodes = [];
   const visit = (cluster, depth) => {
     if (cluster.collapsed) {
@@ -778,6 +778,12 @@ function createClusterNodes(container, root, onToggle) {
         header.append(clusterToggle(cluster, onToggle));
       }
       header.append(clusterTitleNode(cluster));
+      // (The view's additions to an expanded cluster's header, ex: wut.js's
+      // link to its code's trace.)
+      const extra = headerExtra?.(cluster);
+      if (extra) {
+        header.append(extra);
+      }
       header.title = clusterHeaderTitle(cluster);
       box.append(header);
       cluster.boxNode = box;
@@ -847,7 +853,7 @@ Graph.prototype.renderClustered = function () {
   });
   placeCluster(root, 0, 0);
   this.size = { x: root.width, y: root.height };
-  createClusterNodes(this.graphContainer, root, onToggle);
+  createClusterNodes(this.graphContainer, root, onToggle, this.options.clusterHeaderExtra);
   this.createSVGNode();
   this.drawClusterEdges(root);
   this.createLoopEdgeNodes();

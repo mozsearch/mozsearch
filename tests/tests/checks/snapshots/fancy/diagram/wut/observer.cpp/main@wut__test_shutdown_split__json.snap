@@ -1,0 +1,122 @@
+---
+source: src/bin/test-index.rs
+expression: "&jv.value"
+input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown_split__json
+---
+{
+  "nodes": [
+    "_ZN13observer_test12ShutdownSoonEPNS_15ObserverServiceE",
+    "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE",
+    "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_",
+    "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs",
+    "OBSTOPIC_test@2Dshutdown~observer/observer.cpp"
+  ],
+  "edges": [
+    {
+      "from": "_ZN13observer_test12ShutdownSoonEPNS_15ObserverServiceE",
+      "to": "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_",
+      "jumps": [
+        "observer/observer.cpp#51"
+      ]
+    },
+    {
+      "from": "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE",
+      "to": "OBSTOPIC_test@2Dshutdown~observer/observer.cpp",
+      "jumps": [
+        "observer/observer.cpp#40"
+      ]
+    },
+    {
+      "from": "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_",
+      "to": "OBSTOPIC_test@2Dshutdown~observer/observer.cpp",
+      "jumps": [
+        "observer/observer.cpp#52"
+      ]
+    },
+    {
+      "from": "OBSTOPIC_test@2Dshutdown~observer/observer.cpp",
+      "to": "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs",
+      "jumps": [
+        "observer/observer.cpp#32"
+      ]
+    }
+  ],
+  "wut": {
+    "events": [
+      {
+        "sym": "OBSTOPIC_test@2Dshutdown~observer/observer.cpp",
+        "pretty": "test-shutdown",
+        "parent": "OBSTOPIC_test@2Dshutdown",
+        "owner": "observer.cpp",
+        "path": "observer/observer.cpp",
+        "files": [
+          "observer/observer.cpp"
+        ],
+        "senders": 2,
+        "receivers": 1
+      }
+    ],
+    "uses": {
+      "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs": [
+        {
+          "follow": null,
+          "event": "test-shutdown",
+          "slot": "recv",
+          "path": "observer/observer.cpp",
+          "lno": 32,
+          "line": "if (!strcmp(aTopic, NS_TEST_SHUTDOWN_TOPIC)) {",
+          "bounds": [
+            20,
+            42
+          ]
+        }
+      ],
+      "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE": [
+        {
+          "follow": null,
+          "event": "test-shutdown",
+          "slot": "send",
+          "path": "observer/observer.cpp",
+          "lno": 40,
+          "line": "aObs->NotifyObservers(nullptr, NS_TEST_SHUTDOWN_TOPIC, nullptr);",
+          "bounds": [
+            31,
+            53
+          ]
+        }
+      ],
+      "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_": [
+        {
+          "follow": null,
+          "event": "test-shutdown",
+          "slot": "send",
+          "path": "observer/observer.cpp",
+          "lno": 52,
+          "line": "aService->NotifyObservers(nullptr, NS_TEST_SHUTDOWN_TOPIC, nullptr);",
+          "bounds": [
+            35,
+            57
+          ]
+        }
+      ]
+    },
+    "carries": {
+      "OBSTOPIC_test@2Dshutdown~observer/observer.cpp": [
+        0
+      ],
+      "_ZN13observer_test12ShutdownSoonEPNS_15ObserverServiceE": [
+        0
+      ],
+      "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs": [
+        0
+      ],
+      "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE": [
+        0
+      ],
+      "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_": [
+        0
+      ]
+    },
+    "split": "owner"
+  }
+}

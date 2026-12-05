@@ -57,6 +57,187 @@ pub enum WutLanes {
     Subsystem,
 }
 
+/// How a wut diagram's events are split (see wut.js).
+#[derive(Clone, Copy, Debug, PartialEq, ValueEnum)]
+pub enum WutSplit {
+    /// A station for each event.
+    None,
+    /// A station for each of an event's owners: the classes (or else the
+    /// files) of its senders and receivers (see `owner_of`), so that each
+    /// owner's are a diagram of their own, ex: blob URLs', which, unlike an
+    /// observer topic's broadcasts, the code making them mostly revokes, in
+    /// the same class or file (and an owner making some but revoking none
+    /// stands out).
+    Owner,
+}
+
+/// The owner of a sender or receiver `sym` of an event, whose use of it is
+/// in `path` (see `WutSplit::Owner`): its class (a lambda's creator's), by
+/// its structured record's parent (but a namespace), or js-analyze's
+/// `Class#method` symbol's, in that file, or else the file; as a key, and
+/// its name.
+async fn owner_of(
+    server: &(dyn AbstractServer + Send + Sync),
+    sym: Ustr,
+    path: Ustr,
+) -> Result<(String, String)> {
+    let mut current = sym;
+    let mut class: Option<String> = None;
+    for _ in 0..8 {
+        let info = server.crossref_lookup(&current).await?;
+        let meta = info.as_ref().and_then(|info| info.meta.as_ref());
+        if let Some(creator) = meta
+            .and_then(|meta| meta.extra.get("lambdaCreator"))
+            .and_then(Value::as_str)
+        {
+            current = ustr(creator);
+            continue;
+        }
+        let closure =
+            |parent: &str| parent.len() == 18 && parent[2..].bytes().all(|b| b.is_ascii_hexdigit());
+        if let Some(parent) = meta.and_then(|meta| meta.parent_sym)
+            && !parent.starts_with("NS_")
+            && !closure(&parent)
+        {
+            class = match parent.strip_prefix("T_") {
+                Some(name) => Some(name.to_string()),
+                None => server
+                    .crossref_lookup(&parent)
+                    .await?
+                    .and_then(|info| info.meta)
+                    .map(|meta| meta.pretty.to_string()),
+            };
+        } else if let Some((name, _)) = current.split_once('#')
+            && !name.is_empty()
+            && !current.starts_with("S_")
+        {
+            class = Some(name.to_string());
+        }
+        break;
+    }
+    let file = path.rsplit('/').next().unwrap_or(&path).to_string();
+    Ok(match class {
+        Some(class) => (
+            format!("{}#{}", path, class),
+            class.rsplit("::").next().unwrap_or(&class).to_string(),
+        ),
+        None => (path.to_string(), file),
+    })
+}
+
+/// The events each node is on the way to (through `senders`) or from
+/// (through `receivers`), by their indices in `events`, from a
+/// mozsearch-interactive graph's `edges` (see `WutCommand::execute`).
+fn carried_events(
+    edges: &Value,
+    events: &[Ustr],
+    senders: &HashSet<Ustr>,
+    receivers: &HashSet<Ustr>,
+) -> BTreeMap<Ustr, BTreeSet<usize>> {
+    let mut callers: HashMap<Ustr, Vec<Ustr>> = HashMap::new();
+    let mut callees: HashMap<Ustr, Vec<Ustr>> = HashMap::new();
+    for edge in edges.as_array().into_iter().flatten() {
+        let (Some(from), Some(to)) = (edge["from"].as_str(), edge["to"].as_str()) else {
+            continue;
+        };
+        callers.entry(ustr(to)).or_default().push(ustr(from));
+        callees.entry(ustr(from)).or_default().push(ustr(to));
+    }
+    let mut carries: BTreeMap<Ustr, BTreeSet<usize>> = BTreeMap::new();
+    for (i, event) in events.iter().enumerate() {
+        carries.entry(*event).or_default().insert(i);
+        for (next, side) in [(&callers, senders), (&callees, receivers)] {
+            let mut queue = vec![*event];
+            while let Some(current) = queue.pop() {
+                for other in next.get(&current).into_iter().flatten() {
+                    if side.contains(other) && carries.entry(*other).or_default().insert(i) {
+                        queue.push(*other);
+                    }
+                }
+            }
+        }
+    }
+    carries
+}
+
+/// A source record of a value (a local's, argument's, field's or
+/// property's, by its syntax), or of an event's use: its line, columns and
+/// symbol (the first of its symbols).
+struct SourceValue {
+    lno: u32,
+    start: u32,
+    end: u32,
+    sym: Ustr,
+    value: bool,
+}
+
+impl SourceValue {
+    fn of(record: &Value) -> Option<Self> {
+        record.get("source")?;
+        let (lno, cols) = record["loc"].as_str()?.split_once(':')?;
+        let (start, end) = cols.split_once('-')?;
+        let sym = record["sym"].as_str()?.split(',').next()?;
+        let syntax = record["syntax"].as_str().unwrap_or_default();
+        let value = syntax.split(',').any(|kind| {
+            matches!(
+                kind,
+                "field" | "var" | "variable" | "local" | "arg" | "prop" | "param"
+            )
+        });
+        Some(SourceValue {
+            lno: lno.parse().ok()?,
+            start: start.parse().ok()?,
+            end: end.parse().ok()?,
+            sym: ustr(sym),
+            value,
+        })
+    }
+}
+
+/// Where the value of a use of `event` on line `lno` (crossref's `line` and
+/// `bounds`, which are its trimmed text's) is, to follow (see wut.js's
+/// trace links): a sent (made) value's, forward from the variable or field
+/// it's assigned to (the line's last value before it, with an `=` between,
+/// ex: `this.#lastAvatarURL = URL.createObjectURL(file)`'s
+/// `#lastAvatarURL`), or a received (revoked) one's, backward from the first
+/// value after it (ex: `URL.revokeObjectURL(this.#lastAvatarURL)`'s); by the
+/// event's own source record's columns, on the line.
+fn value_place(
+    values: &[SourceValue],
+    event: Ustr,
+    lno: u32,
+    line: &str,
+    bounds: (u32, u32),
+    received: bool,
+) -> Option<(Ustr, &'static str)> {
+    let on_line: Vec<&SourceValue> = values.iter().filter(|value| value.lno == lno).collect();
+    let use_ = on_line.iter().find(|value| value.sym == event)?;
+    let indent = use_.start.checked_sub(bounds.0)?;
+    if received {
+        return on_line
+            .iter()
+            .filter(|value| value.value && value.start >= use_.end)
+            .min_by_key(|value| value.start)
+            .map(|value| (value.sym, "backward"));
+    }
+    // (The nearest value before it with an `=` between, not the call's own
+    // object, ex: `URL.`.)
+    let mut before: Vec<&&SourceValue> = on_line
+        .iter()
+        .filter(|value| value.value && value.end <= use_.start)
+        .collect();
+    before.sort_by_key(|value| std::cmp::Reverse(value.end));
+    before
+        .into_iter()
+        .find(|value| {
+            let between = line
+                .get((value.end - indent) as usize..(use_.start - indent) as usize)
+                .unwrap_or_default();
+            between.contains('=') && !between.contains("==") && !between.contains("=>")
+        })
+        .map(|value| (value.sym, "forward"))
+}
+
 /// A diagram of a family of events' senders and receivers (see the
 /// module's comment), from the events' crossref data (ex: an observer topic's,
 /// by its name, as `calls-to:`'s).
@@ -88,6 +269,10 @@ pub struct Wut {
     /// How the senders are grouped.
     #[clap(long, value_enum, default_value = "platform")]
     pub lanes: WutLanes,
+
+    /// How the events are split.
+    #[clap(long, value_enum, default_value = "none")]
+    pub split: WutSplit,
 }
 
 /// An event symbol's kind, its prefix (ex: "OBSTOPIC", an observer topic's),
@@ -375,6 +560,262 @@ impl PipelineCommand for WutCommand {
             .collect();
         merge_graph_inputs(&mut output, receivers);
 
+        // The nodes' uses of the events (for their context menus' "Go to use
+        // of ..." items; see wut.js's `nodeJumps`), and whether their
+        // contexts fill the events' send slots, and recv slots (ex: both,
+        // `SelectableProfile#getAvatarURL`, which revokes its last blob URL
+        // and makes another).
+        struct EventUse {
+            event: usize,
+            sym: Ustr,
+            path: Ustr,
+            lno: u32,
+            line: String,
+            bounds: (u32, u32),
+            sends: bool,
+            receives: bool,
+        }
+        let in_graph: HashSet<Ustr> = graph_nodes(&output).into_iter().collect();
+        let mut uses: Vec<EventUse> = vec![];
+        for (i, event) in events.iter().enumerate() {
+            let mut slots: HashMap<Ustr, (bool, bool)> = HashMap::new();
+            for slot in event
+                .crossref_info
+                .meta
+                .iter()
+                .flat_map(|meta| &meta.binding_slots)
+                .filter(|slot| slot.props.owner_lang == BindingOwnerLang::Event)
+            {
+                let kinds = slots.entry(slot.sym).or_default();
+                match slot.props.slot_kind {
+                    BindingSlotKind::Send => kinds.0 = true,
+                    BindingSlotKind::Recv => kinds.1 = true,
+                    _ => {}
+                }
+            }
+            for hits in event.crossref_info.uses.iter().flatten() {
+                if skip(&hits.path_kind, &hits.path) {
+                    continue;
+                }
+                for line in &hits.lines {
+                    if line.contextsym.is_empty() || !in_graph.contains(&line.contextsym) {
+                        continue;
+                    }
+                    let (sends, receives) =
+                        slots.get(&line.contextsym).copied().unwrap_or_default();
+                    uses.push(EventUse {
+                        event: i,
+                        sym: line.contextsym,
+                        path: hits.path,
+                        lno: line.lineno,
+                        line: line.line.clone(),
+                        bounds: line.bounds,
+                        sends,
+                        receives,
+                    });
+                }
+            }
+        }
+
+        // (With `--split owner`, a station for each event's owners; see
+        // `WutSplit::Owner`.)
+        let mut split_json: Option<Vec<Value>> = None;
+        if self.args.split == WutSplit::Owner {
+            let mut class_owners: HashMap<Ustr, (String, String)> = HashMap::new();
+            for use_ in &uses {
+                if !class_owners.contains_key(&use_.sym) {
+                    class_owners.insert(use_.sym, owner_of(server, use_.sym, use_.path).await?);
+                }
+            }
+            // (A file's classes are its owners if they make and revoke (send
+            // and receive) the event, ex: contentSearchHandoffUI.mjs's two
+            // controllers; see below for those which don't.)
+            let mut paired: HashMap<(usize, Ustr, String), (bool, bool)> = HashMap::new();
+            for use_ in &uses {
+                let flags = paired
+                    .entry((use_.event, use_.path, class_owners[&use_.sym].0.clone()))
+                    .or_default();
+                flags.0 |= use_.sends;
+                flags.1 |= use_.receives;
+            }
+            let mut classes_of: HashMap<(usize, Ustr), usize> = HashMap::new();
+            let mut unpaired: HashSet<(usize, Ustr, String)> = HashSet::new();
+            for ((event, path, class), (sends, receives)) in &paired {
+                *classes_of.entry((*event, *path)).or_default() += 1;
+                if !(*sends && *receives) {
+                    unpaired.insert((*event, *path, class.clone()));
+                }
+            }
+            // (A file's classes which don't pair up are the file, with those
+            // of its functions in no class, ex: ConfigSearchEngine.sys.mjs's
+            // IconHandler and ConfigSearchEngine; but those which do stay
+            // owners of their own, ex: blob/thumbnail.sys.mjs's Thumbnail, a
+            // class of a file whose function makes a blob URL it doesn't
+            // revoke.)
+            let mut owners: HashMap<(usize, Ustr), (String, String)> = HashMap::new();
+            for use_ in &uses {
+                owners.entry((use_.event, use_.sym)).or_insert_with(|| {
+                    let class = &class_owners[&use_.sym];
+                    if classes_of[&(use_.event, use_.path)] > 1
+                        && unpaired.contains(&(use_.event, use_.path, class.0.clone()))
+                    {
+                        let file = use_.path.rsplit('/').next().unwrap_or(&use_.path);
+                        (use_.path.to_string(), file.to_string())
+                    } else {
+                        class.clone()
+                    }
+                });
+            }
+            // (Each split: its event, owner's key and name, file, and its
+            // senders and receivers.)
+            let mut splits: Vec<(usize, String, String, Ustr, BTreeSet<Ustr>, BTreeSet<Ustr>)> =
+                vec![];
+            let mut split_of: HashMap<(usize, String), usize> = HashMap::new();
+            for use_ in &uses {
+                let (key, name) = owners[&(use_.event, use_.sym)].clone();
+                let j = *split_of
+                    .entry((use_.event, key.clone()))
+                    .or_insert_with(|| {
+                        splits.push((
+                            use_.event,
+                            key,
+                            name,
+                            use_.path,
+                            BTreeSet::new(),
+                            BTreeSet::new(),
+                        ));
+                        splits.len() - 1
+                    });
+                if use_.sends || !use_.receives {
+                    splits[j].4.insert(use_.sym);
+                }
+                if use_.receives {
+                    splits[j].5.insert(use_.sym);
+                }
+            }
+            let split_sym = |j: usize| -> Ustr {
+                ustr(&format!("{}~{}", events[splits[j].0].symbol, splits[j].1))
+            };
+            let event_index: HashMap<Ustr, usize> = events
+                .iter()
+                .enumerate()
+                .map(|(i, event)| (event.symbol, i))
+                .collect();
+            let jumps_of = |sym: Ustr, event: usize| -> Vec<String> {
+                uses.iter()
+                    .filter(|use_| use_.sym == sym && use_.event == event)
+                    .map(|use_| format!("{}#{}", use_.path, use_.lno))
+                    .collect()
+            };
+            let split_for = |sym: Ustr, event: usize| -> Option<usize> {
+                let (key, _) = owners.get(&(event, sym))?;
+                split_of.get(&(event, key.clone())).copied()
+            };
+            for edge in output.graphs[0]["edges"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+            {
+                let from = ustr(edge["from"].as_str().unwrap_or_default());
+                let to = ustr(edge["to"].as_str().unwrap_or_default());
+                if let Some(&i) = event_index.get(&to)
+                    && let Some(j) = split_for(from, i)
+                {
+                    edge["to"] = json!(split_sym(j));
+                    edge["jumps"] = json!(jumps_of(from, i));
+                } else if let Some(&i) = event_index.get(&from)
+                    && let Some(j) = split_for(to, i)
+                {
+                    edge["from"] = json!(split_sym(j));
+                    edge["jumps"] = json!(jumps_of(to, i));
+                }
+            }
+            let mut nodes: Vec<Value> = output.graphs[0]["nodes"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|node| {
+                    !node
+                        .as_str()
+                        .is_some_and(|sym| event_index.contains_key(&ustr(sym)))
+                })
+                .collect();
+            let mut json_splits = vec![];
+            for (j, (event, key, name, path, senders, receivers)) in splits.iter().enumerate() {
+                let sym = split_sym(j);
+                nodes.push(json!(sym));
+                let first = uses
+                    .iter()
+                    .find(|use_| use_.event == *event && owners[&(use_.event, use_.sym)].0 == *key)
+                    .map(|use_| format!("{}#{}", use_.path, use_.lno));
+                let pretty = events[*event].get_pretty();
+                if let Ok(jumpref) = serde_json::from_value(json!({
+                    "sym": sym,
+                    "pretty": format!("{} · {}", pretty, name),
+                    "jumps": { "def": first },
+                })) {
+                    output.symbols.insert(sym, jumpref);
+                }
+                json_splits.push(json!({
+                    "sym": sym,
+                    "pretty": pretty,
+                    "parent": events[*event].symbol,
+                    "owner": name,
+                    "path": path,
+                    "files": [path],
+                    "senders": senders.len(),
+                    "receivers": receivers.len(),
+                }));
+            }
+            output.graphs[0]["nodes"] = json!(nodes);
+            split_json = Some(json_splits);
+        }
+        // (And where each use's value is, for following it in its code (see
+        // `value_place`): from the files' analyses' source records.)
+        let mut file_values: HashMap<Ustr, Vec<SourceValue>> = HashMap::new();
+        for use_ in &uses {
+            if file_values.contains_key(&use_.path) {
+                continue;
+            }
+            let mut values = vec![];
+            if let Ok(mut records) = server.fetch_raw_analysis(&use_.path).await {
+                while let Some(record) = records.next().await {
+                    if let Some(value) = SourceValue::of(&record) {
+                        values.push(value);
+                    }
+                }
+            }
+            file_values.insert(use_.path, values);
+        }
+        let mut uses_json: BTreeMap<Ustr, Vec<Value>> = BTreeMap::new();
+        for use_ in &uses {
+            let event_sym = events[use_.event].symbol;
+            let follow = value_place(
+                &file_values[&use_.path],
+                event_sym,
+                use_.lno,
+                &use_.line,
+                use_.bounds,
+                use_.receives && !use_.sends,
+            )
+            .map(|(sym, direction)| json!({ "sym": sym, "direction": direction }));
+            uses_json.entry(use_.sym).or_default().push(json!({
+                "follow": follow,
+                "event": events[use_.event].get_pretty(),
+                "slot": match (use_.sends, use_.receives) {
+                    (true, true) => "both",
+                    (false, true) => "recv",
+                    (true, false) => "send",
+                    (false, false) => "use",
+                },
+                "path": use_.path,
+                "lno": use_.lno,
+                "line": use_.line,
+                "bounds": [use_.bounds.0, use_.bounds.1],
+            }));
+        }
+
         // The nodes' platform families: those of all of their definitions'
         // files (but tests'), or declarations', or their jumprefs' (ex: one
         // method symbol of two platforms' implementations of a class, as
@@ -458,16 +899,19 @@ impl PipelineCommand for WutCommand {
                 platforms.insert(sym, families.into_iter().collect());
             }
         }
-        let events_json: Vec<Value> = events
-            .iter()
-            .map(|event| {
-                json!({
-                    "sym": event.symbol,
-                    "pretty": event.get_pretty(),
-                    "files": sender_files(&event.crossref_info, &skip),
+        let events_json: Vec<Value> = match split_json {
+            Some(splits) => splits,
+            None => events
+                .iter()
+                .map(|event| {
+                    json!({
+                        "sym": event.symbol,
+                        "pretty": event.get_pretty(),
+                        "files": sender_files(&event.crossref_info, &skip),
+                    })
                 })
-            })
-            .collect();
+                .collect(),
+        };
         // (Its controls, the panel's, for its own terms (see query_core.toml's
         // `wut-depth:` and the others), rather than the traversals', but for
         // the data items, ex: the roots, `*syms*`.)
@@ -506,6 +950,18 @@ impl PipelineCommand for WutCommand {
                 "value": include_tests, "default": false,
             }),
             json!({
+                "name": "wut-split", "label": "Stations",
+                "value": match self.args.split {
+                    WutSplit::None => "none",
+                    WutSplit::Owner => "owner",
+                },
+                "default": "none",
+                "choices": [
+                    { "value": "none", "label": "one for each event" },
+                    { "value": "owner", "label": "one for each owner (class or file)" },
+                ],
+            }),
+            json!({
                 "name": "wut-lanes", "label": "Senders' boxes",
                 "value": match self.args.lanes {
                     WutLanes::Platform => "platform",
@@ -519,18 +975,158 @@ impl PipelineCommand for WutCommand {
             }),
         ]);
         output.options = json!([{ "section": "Wut", "items": items }]);
+        // (Which events each node is on the way to, or from: a sender's, those
+        // its calls through senders lead to; a receiver's, those whose calls
+        // through receivers lead to it; for the diagram's "Events" facet, see
+        // facets.rs's `graph_facets`, as wut.js's `computeCarries`.)
+        let event_syms: Vec<Ustr> = events_json
+            .iter()
+            .filter_map(|event| event["sym"].as_str().map(ustr))
+            .collect();
+        let carries = carried_events(
+            &output.graphs[0]["edges"],
+            &event_syms,
+            &sender_nodes.iter().copied().collect(),
+            &receiver_nodes.iter().copied().collect(),
+        );
         output.graphs[0]["wut"] = json!({
+            "carries": carries,
             "events": events_json,
             "files": all_files,
             "senders": sender_nodes,
             "receivers": receiver_nodes,
             "platforms": platforms,
             "subsystems": subsystems,
+            "uses": uses_json,
+            "split": match self.args.split {
+                WutSplit::None => "none",
+                WutSplit::Owner => "owner",
+            },
             "lanes": match self.args.lanes {
                 WutLanes::Platform => "platform",
                 WutLanes::Subsystem => "subsystem",
             },
         });
         Ok(PipelineValues::GraphInput(output))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn value(lno: u32, start: u32, end: u32, sym: &str, value: bool) -> SourceValue {
+        SourceValue {
+            lno,
+            start,
+            end,
+            sym: ustr(sym),
+            value,
+        }
+    }
+
+    #[test]
+    fn test_value_place() {
+        let event = ustr("BLOBURL_blob");
+        // `    let url = URL.createObjectURL(blob);`: the variable it's
+        // assigned to, not the call's object, `URL.`.
+        let made = [
+            value(3, 8, 11, "url", true),
+            value(3, 14, 17, "URL.", true),
+            value(3, 18, 33, "BLOBURL_blob", false),
+            value(3, 34, 38, "blob", true),
+        ];
+        assert_eq!(
+            value_place(
+                &made,
+                event,
+                3,
+                "let url = URL.createObjectURL(blob);",
+                (14, 29),
+                false
+            ),
+            Some((ustr("url"), "forward"))
+        );
+        // `    URL.revokeObjectURL(this.url);`: the revoked argument.
+        let revoked = [
+            value(4, 4, 7, "URL.", true),
+            value(4, 8, 23, "BLOBURL_blob", false),
+            value(4, 29, 32, "this.url", true),
+        ];
+        assert_eq!(
+            value_place(
+                &revoked,
+                event,
+                4,
+                "URL.revokeObjectURL(this.url);",
+                (4, 19),
+                true
+            ),
+            Some((ustr("this.url"), "backward"))
+        );
+        // `    return URL.createObjectURL(blob);`, `if (a == URL.createObjectURL(b))`:
+        // no assignment.
+        let returned = [
+            value(5, 11, 14, "URL.", true),
+            value(5, 15, 30, "BLOBURL_blob", false),
+        ];
+        assert_eq!(
+            value_place(
+                &returned,
+                event,
+                5,
+                "return URL.createObjectURL(blob);",
+                (11, 26),
+                false
+            ),
+            None
+        );
+        let compared = [
+            value(6, 8, 9, "a", true),
+            value(6, 13, 16, "URL.", true),
+            value(6, 17, 32, "BLOBURL_blob", false),
+        ];
+        assert_eq!(
+            value_place(
+                &compared,
+                event,
+                6,
+                "if (a == URL.createObjectURL(b))",
+                (13, 28),
+                false
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn test_carried_events() {
+        // A sender's caller and a receiver's callee carry the event; a sender
+        // of another event, and a callee of a node that isn't a receiver,
+        // don't.
+        let edges = json!([
+            { "from": "caller", "to": "sender" },
+            { "from": "sender", "to": "E" },
+            { "from": "other", "to": "F" },
+            { "from": "E", "to": "receiver" },
+            { "from": "receiver", "to": "callee" },
+            { "from": "unrelated", "to": "callee2" },
+        ]);
+        let senders: HashSet<Ustr> = ["caller", "sender", "other"].map(ustr).into();
+        let receivers: HashSet<Ustr> = ["receiver", "callee", "callee2"].map(ustr).into();
+        let carries = carried_events(&edges, &[ustr("E"), ustr("F")], &senders, &receivers);
+        let of = |sym: &str| -> Vec<usize> {
+            carries
+                .get(&ustr(sym))
+                .map(|events| events.iter().copied().collect())
+                .unwrap_or_default()
+        };
+        assert_eq!(of("caller"), [0]);
+        assert_eq!(of("sender"), [0]);
+        assert_eq!(of("receiver"), [0]);
+        assert_eq!(of("callee"), [0]);
+        assert_eq!(of("other"), [1]);
+        assert!(of("callee2").is_empty());
+        assert_eq!(of("E"), [0]);
     }
 }

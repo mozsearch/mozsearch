@@ -337,12 +337,45 @@ fn history_grep_facets(server: &(dyn AbstractServer + Send + Sync), grep: &Histo
 /// if the query has those terms, with all of them (its own nodes can still
 /// be linked trees', ex: a spec's symbol, whose definition is).
 fn graph_facets_value(
+    server: &(dyn AbstractServer + Send + Sync),
     tree: &str,
     preset: &str,
     query: &str,
     rev: Option<&str>,
     graphs: &GraphInput,
 ) -> Value {
+    // (A wut diagram's nodes' platforms, by all of their definitions' files,
+    // and the events they're on the way to or from; see cmd_wut.rs.)
+    let wut = &graphs.graphs[0]["wut"];
+    let wut_events: Vec<(usize, ustr::Ustr, String, String)> = wut["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(i, event)| {
+            let pretty = event["pretty"].as_str().unwrap_or_default();
+            let (name, title) = match event["owner"].as_str() {
+                Some(owner) => (
+                    format!("{} · {}", pretty, owner),
+                    format!(
+                        "{} in {}",
+                        pretty,
+                        event["path"].as_str().unwrap_or_default()
+                    ),
+                ),
+                None => (
+                    pretty.to_string(),
+                    format!("On the way to or from {}", pretty),
+                ),
+            };
+            (
+                i,
+                ustr::ustr(event["sym"].as_str().unwrap_or_default()),
+                name,
+                title,
+            )
+        })
+        .collect();
     let nodes: Vec<GraphFacetNode> = graphs
         .graphs
         .as_array()
@@ -374,6 +407,29 @@ fn graph_facets_value(
                         .map_or(jump.as_str(), |(path, _)| path)
                         .to_string()
                 }),
+            platforms: vec![],
+            events: wut["carries"][jumpref.sym.as_str()]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|i| wut_events.get(i.as_u64()? as usize).cloned())
+                .collect(),
+        })
+        .map(|mut node| {
+            node.platforms = match wut["platforms"].is_object() {
+                true => wut["platforms"][node.sym.as_str()]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| p.as_str().map(ustr::ustr))
+                    .collect(),
+                false => node
+                    .path
+                    .as_deref()
+                    .map(|path| server.path_platforms(path))
+                    .unwrap_or_default(),
+            };
+            node
         })
         .collect();
     if nodes.is_empty() {
@@ -790,9 +846,14 @@ async fn handle_query(
             _ => Value::Null,
         };
         let graph_facets = match &result {
-            PipelineValues::GraphInput(graphs) => {
-                graph_facets_value(&tree, &preset, user_query, rev.map(String::as_str), graphs)
-            }
+            PipelineValues::GraphInput(graphs) => graph_facets_value(
+                server.as_ref(),
+                &tree,
+                &preset,
+                user_query,
+                rev.map(String::as_str),
+                graphs,
+            ),
             _ => Value::Null,
         };
         // (A view's own items' facets, ex: a crash report's threads; see

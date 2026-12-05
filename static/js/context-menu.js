@@ -1624,6 +1624,20 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
       // clicked on on the window global.
       const exposeSymbolsForDebugging = window.CLICKED_SYMBOLS = [];
 
+      // ## A diagram node's own jumps, if its view has any (ex: a wut
+      // diagram's node's uses of its events, "Go to use of createObjectURL";
+      // see wut.js's `nodeJumps`).
+      if (symbolToken.id?.startsWith("Gidn") && typeof window.graphNodeJumps === "function") {
+        for (const jump of window.graphNodeJumps(symbols)) {
+          jumpMenuItems.push(new GotoMenuItem({
+            html: this.fmt("Go to use of <strong>_</strong>", jump.name) + this.fmt(" _", jump.where),
+            href: `/${tree}/source/${jump.path}#${jump.lno}`,
+            icon: "export-alt",
+            section: "jumps",
+          }));
+        }
+      }
+
       // ## Diagram edge specialization
       if (symbolToken.id?.startsWith("Gide")) {
         // The "data-symbols" we have is of the form `A->B` where A is a comma

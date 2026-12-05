@@ -5831,6 +5831,14 @@ g.edge.hovered-in-edge path.interactive-graph-edge-colored {
 .interactive-graph-cluster-lane {
   border-width: 2px;
 }
+/* (A split event's diagram, and one with no receivers, ex: an owner's blob
+   URLs it doesn't revoke.) */
+.interactive-graph-cluster-flow {
+  border-width: 2px;
+}
+.interactive-graph-cluster-flow.wut-flow-unpaired {
+  border-style: dashed;
+}
 .interactive-graph-cluster-side {
   border-style: none;
   background-color: transparent;
@@ -5898,6 +5906,48 @@ g.edge.hovered-in-edge path.interactive-graph-edge-colored {
 }
 .wut-hint {
   opacity: 0.7;
+}
+/* An expanded box's link to its code's trace, and the lightbox it opens
+   (see wut.js's `traceLink` and `openLightbox`). */
+.wut-trace-link {
+  margin-left: 0.6em;
+  font-weight: normal;
+}
+.wut-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background-color: color-mix(in srgb, var(--page-foreground) 35%, transparent);
+}
+.wut-lightbox {
+  position: absolute;
+  inset: 2vh 2vw;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--page-border-color);
+  border-radius: 8px;
+  background-color: var(--page-background);
+  box-shadow: 0 4px 24px color-mix(in srgb, var(--page-foreground) 40%, transparent);
+}
+.wut-lightbox-bar {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--page-border-color);
+  font-size: 0.85rem;
+}
+.wut-lightbox-bar select {
+  max-width: 70%;
+}
+.wut-lightbox-close {
+  margin-left: auto;
+  font-size: 1.2rem;
+}
+.wut-lightbox-frame {
+  flex: 1;
+  border: none;
+  width: 100%;
 }
 
 .interactive-graph-edge-implementation {

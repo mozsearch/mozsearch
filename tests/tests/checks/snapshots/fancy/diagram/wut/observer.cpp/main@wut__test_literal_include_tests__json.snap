@@ -25,6 +25,20 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
     }
   ],
   "wut": {
+    "carries": {
+      "OBSTOPIC_test@2Dliteral": [
+        0
+      ],
+      "Observer#notify": [
+        0
+      ],
+      "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE": [
+        0
+      ],
+      "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs": [
+        0
+      ]
+    },
     "events": [
       {
         "sym": "OBSTOPIC_test@2Dliteral",
@@ -55,6 +69,51 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
       ]
     },
     "subsystems": {},
+    "uses": {
+      "Observer#notify": [
+        {
+          "follow": null,
+          "event": "test-literal",
+          "slot": "send",
+          "path": "observer/observer.sys.mjs",
+          "lno": 23,
+          "line": "Services.obs.notifyObservers(null, \"test-literal\");",
+          "bounds": [
+            36,
+            48
+          ]
+        }
+      ],
+      "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE": [
+        {
+          "follow": null,
+          "event": "test-literal",
+          "slot": "send",
+          "path": "observer/tests/observer_test.cpp",
+          "lno": 17,
+          "line": "aObs->NotifyObservers(nullptr, \"test-literal\", nullptr);",
+          "bounds": [
+            32,
+            44
+          ]
+        }
+      ],
+      "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs": [
+        {
+          "follow": null,
+          "event": "test-literal",
+          "slot": "recv",
+          "path": "observer/observer.cpp",
+          "lno": 29,
+          "line": "if (!strcmp(aTopic, \"test-literal\")) {",
+          "bounds": [
+            21,
+            33
+          ]
+        }
+      ]
+    },
+    "split": "none",
     "lanes": "platform"
   }
 }

@@ -30,6 +30,23 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown__json
     }
   ],
   "wut": {
+    "carries": {
+      "OBSTOPIC_test@2Dshutdown": [
+        0
+      ],
+      "_ZN13observer_test12ShutdownSoonEPNS_15ObserverServiceE": [
+        0
+      ],
+      "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs": [
+        0
+      ],
+      "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE": [
+        0
+      ],
+      "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_": [
+        0
+      ]
+    },
     "events": [
       {
         "sym": "OBSTOPIC_test@2Dshutdown",
@@ -65,6 +82,51 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown__json
       ]
     },
     "subsystems": {},
+    "uses": {
+      "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs": [
+        {
+          "follow": null,
+          "event": "test-shutdown",
+          "slot": "recv",
+          "path": "observer/observer.cpp",
+          "lno": 32,
+          "line": "if (!strcmp(aTopic, NS_TEST_SHUTDOWN_TOPIC)) {",
+          "bounds": [
+            20,
+            42
+          ]
+        }
+      ],
+      "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE": [
+        {
+          "follow": null,
+          "event": "test-shutdown",
+          "slot": "send",
+          "path": "observer/observer.cpp",
+          "lno": 40,
+          "line": "aObs->NotifyObservers(nullptr, NS_TEST_SHUTDOWN_TOPIC, nullptr);",
+          "bounds": [
+            31,
+            53
+          ]
+        }
+      ],
+      "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_": [
+        {
+          "follow": null,
+          "event": "test-shutdown",
+          "slot": "send",
+          "path": "observer/observer.cpp",
+          "lno": 52,
+          "line": "aService->NotifyObservers(nullptr, NS_TEST_SHUTDOWN_TOPIC, nullptr);",
+          "bounds": [
+            35,
+            57
+          ]
+        }
+      ]
+    },
+    "split": "none",
     "lanes": "platform"
   }
 }

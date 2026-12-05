@@ -31,6 +31,39 @@ const WUT_FAMILY_NAMES = {
 const WUT_COLORS = 8;
 const WUT_DASHES = [null, null, null, "7 3", "2 3", "9 3 2 3", "1 3", "12 4"];
 
+// A node's use of an event's name (see `WutView::nodeJumps`): its own, if
+// it's a call's (ex: `URL.createObjectURL(...)`'s "createObjectURL"), or the
+// call's it's in (ex: "notifyObservers", around an observer topic's string),
+// but a receiver's (whose use is a comparison, ex: `topic == "..."`, or
+// `strcmp(aTopic, "...")`), which is the event's.
+function wutUseName(use) {
+  const [start, end] = use.bounds;
+  const text = use.line.slice(start, end);
+  if (/^[A-Za-z_$][\w$]*$/.test(text) && /^\s*\(/.test(use.line.slice(end))) {
+    return text;
+  }
+  if (use.slot !== "recv") {
+    // (The innermost call whose parenthesis is open before the use.)
+    let depth = 0;
+    const before = use.line.slice(0, start);
+    for (let k = before.length - 1; k >= 0; k--) {
+      if (before[k] === ")") {
+        depth++;
+      } else if (before[k] === "(") {
+        if (depth === 0) {
+          const name = before.slice(0, k).match(/([A-Za-z_$][\w$]*)\s*$/);
+          if (name) {
+            return name[1];
+          }
+          break;
+        }
+        depth--;
+      }
+    }
+  }
+  return use.event;
+}
+
 // The name a summary lists a node by: its class's, or its own, if it's
 // not a method's (a free function's, or a JS module's top-level one); a
 // lambda's creator's (see `lambdaCreator`); and js-analyze's "Class#method"'s
@@ -95,7 +128,36 @@ class WutView {
     this.eventIndex = new Map(wut.events.map((event, i) => [event.sym, i]));
     this.senders = new Set(wut.senders);
     this.receivers = new Set(wut.receivers);
+    this.split = wut.split === "owner";
+    // (Split events' colors are their events', in order, ex: every blob URL
+    // owner's line is the first color.)
+    const parents = [...new Set(wut.events.map(event => event.parent || event.sym))];
+    this.colorIndex = wut.events.map(event => parents.indexOf(event.parent || event.sym));
     this.computeCarries(input.edges || []);
+    // (For the context menu's "Go to use of ..." items.)
+    window.graphNodeJumps = syms => this.nodeJumps(syms);
+  }
+
+  /**
+   * A node's uses of the events, as its context menu's "Go to use of ..."
+   * items (see context-menu.js): each one's name, that of the call it's in
+   * (ex: "createObjectURL", the use's own, or "notifyObservers", around an
+   * observer topic's string), or the event's, for a receiver's comparison
+   * (ex: `topic == "network:link-status-changed"`), and where it is.
+   */
+  nodeJumps(syms) {
+    const jumps = [];
+    for (const sym of syms) {
+      for (const use of this.wut.uses?.[sym] || []) {
+        jumps.push({
+          name: wutUseName(use),
+          where: `(${use.path.split("/").pop()}:${use.lno})`,
+          path: use.path,
+          lno: use.lno,
+        });
+      }
+    }
+    return jumps;
   }
 
   // A sender's lane by its subsystem (with `wut-lanes:subsystem`, ex: blob
@@ -121,7 +183,161 @@ class WutView {
   }
 
   color(i) {
-    return { stroke: `var(--wut-line-${(i % WUT_COLORS) + 1})`, dash: WUT_DASHES[i] || null };
+    const c = this.colorIndex?.[i] ?? i;
+    return { stroke: `var(--wut-line-${(c % WUT_COLORS) + 1})`, dash: WUT_DASHES[c] || null };
+  }
+
+  // The traces of an expanded box's blocks' uses' values (see cmd_wut.rs's
+  // `value_place`), as dataflow subway maps' queries: forward from where a
+  // made (sent) value goes, backward from where a revoked (received) one
+  // comes from.
+  traces(blocks) {
+    const tree = document.getElementById("data")?.getAttribute("data-tree") || "";
+    const quote = value => `'${value.replace(/[\\']/g, c => `\\${c}`)}'`;
+    const traces = [];
+    for (const block of blocks) {
+      for (const use of block.syms.flatMap(sym => this.wut.uses?.[sym] || [])) {
+        if (!use.follow) {
+          continue;
+        }
+        const query = `follow-${use.follow.direction}:${quote(use.follow.sym)} ` +
+          `follow-at:${quote(`${use.path}#${use.lno}`)} follow-hops:2`;
+        traces.push({
+          label: `${use.follow.direction === "forward" ? "Where" : "What"} ${wutUseName(use)}'s ` +
+            `${use.follow.direction === "forward" ? "value goes" : "argument comes from"}: ` +
+            `${block.pretty.split("::").pop()} (${use.path.split("/").pop()}:${use.lno})`,
+          href: `/${tree}/query/default?q=${encodeURIComponent(query)}`,
+        });
+      }
+    }
+    return traces;
+  }
+
+  /**
+   * An expanded box's header's link to its code's traces (see `traces`): a
+   * link (so it opens in a new tab or window, and can be copied), which
+   * opens a lightbox over the diagram (see `openLightbox`) when it's
+   * clicked.
+   */
+  traceLink(cluster) {
+    if (cluster.collapsed || cluster.kind === "root") {
+      return null;
+    }
+    const traces = this.traces(blocksWithin(cluster));
+    if (!traces.length) {
+      return null;
+    }
+    const link = document.createElement("a");
+    link.classList.add("wut-trace-link");
+    link.href = traces[0].href;
+    link.textContent = "⤢ in its code";
+    link.title = `Its code, as the subway map of a trace: ${traces[0].label}` +
+      (traces.length > 1 ? ` (and ${traces.length - 1} more)` : "");
+    // (Not the viewport's panning.)
+    link.addEventListener("pointerdown", event => event.stopPropagation());
+    link.addEventListener("click", event => {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      this.openLightbox(traces, 0);
+    });
+    return link;
+  }
+
+  /**
+   * A lightbox over the diagram, of a trace's page (in a frame), with a
+   * picker of the box's other traces, a link to open it on its own, and a
+   * close button (as Escape and clicking outside it), which goes back to the
+   * diagram as it was, without navigating.
+   */
+  openLightbox(traces, index) {
+    document.querySelector(".wut-lightbox-backdrop")?.remove();
+    const backdrop = document.createElement("div");
+    backdrop.classList.add("wut-lightbox-backdrop");
+    const box = document.createElement("div");
+    box.classList.add("wut-lightbox");
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    const bar = document.createElement("div");
+    bar.classList.add("wut-lightbox-bar");
+    const frame = document.createElement("iframe");
+    frame.classList.add("wut-lightbox-frame");
+    const open = document.createElement("a");
+    open.target = "_blank";
+    open.textContent = "Open on its own";
+    const show = i => {
+      frame.src = traces[i].href;
+      open.href = traces[i].href;
+      frame.title = traces[i].label;
+    };
+    if (traces.length > 1) {
+      const picker = document.createElement("select");
+      traces.forEach((trace, i) => {
+        const option = document.createElement("option");
+        option.value = String(i);
+        option.textContent = trace.label;
+        picker.append(option);
+      });
+      picker.value = String(index);
+      picker.addEventListener("change", () => show(Number(picker.value)));
+      bar.append(picker);
+    } else {
+      const label = document.createElement("span");
+      label.textContent = traces[index].label;
+      bar.append(label);
+    }
+    const close = document.createElement("button");
+    close.type = "button";
+    close.classList.add("wut-lightbox-close");
+    close.textContent = "×";
+    close.title = "Back to the diagram";
+    const dismiss = () => {
+      backdrop.remove();
+      document.removeEventListener("keydown", onKey, true);
+    };
+    const onKey = event => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        dismiss();
+      }
+    };
+    close.addEventListener("click", dismiss);
+    backdrop.addEventListener("click", event => {
+      if (event.target === backdrop) {
+        dismiss();
+      }
+    });
+    document.addEventListener("keydown", onKey, true);
+    bar.append(open, close);
+    box.append(bar, frame);
+    backdrop.append(box);
+    document.body.append(backdrop);
+    show(index);
+    close.focus();
+  }
+
+  // A split event's diagram's box's name (see `WutSplit::Owner`): its owner
+  // and how many of its uses make and revoke (send and receive) it.
+  flowLabel(i) {
+    const event = this.wut.events[i];
+    const [made, unmade] = event.parent?.startsWith("BLOBURL_")
+      ? ["create", "revoke"] : ["send", "receive"];
+    // (Ex: "1 creates", "2 create", "nothing revokes".)
+    const count = (n, verb) => (n === 0 ? `nothing ${verb}s` : `${n} ${verb}${n === 1 ? "s" : ""}`);
+    return `${event.owner} — ${count(event.senders, made)}, ${count(event.receivers, unmade)}`;
+  }
+
+  // The split event a node is of: its own, a station's, or the first its
+  // calls lead to or come from.
+  flowOf(block) {
+    const sym = block.syms[0];
+    if (this.eventIndex.has(sym)) {
+      return this.eventIndex.get(sym);
+    }
+    const carried = [...this.blockCarries(block)];
+    return carried.length ? Math.min(...carried) : null;
   }
 
   // Which events each symbol is on the way to (a sender's, by the calls
@@ -238,6 +454,23 @@ class WutView {
       classStep = [{ key: `class:${currentTree}:T_${lambda[1]}`, label: lambda[1].split("::").pop(),
                      kind: "class", full: lambda[1] }];
     }
+    // (Split by owners, each split event's nodes are a diagram of their own.)
+    if (this.split) {
+      const i = this.flowOf(block);
+      const flow = i === null ? [] : [{
+        key: `flow:${i}`, label: this.flowLabel(i), kind: "flow", keep: true,
+        full: `${this.wut.events[i].pretty} in ${this.wut.events[i].path}`, view: { flow: i },
+      }];
+      if (role === "event") {
+        block.decorate = node => {
+          node.classList.add("wut-event");
+          node.style.setProperty("--wut-color", this.color(i).stroke);
+        };
+        return flow;
+      }
+      block.decorate = node => { node.dataset.wutOn = this.onFamilies([block]).join(" "); };
+      return [...flow, ...classStep.map(step => ({ ...step, key: `${step.key}@${i}` }))];
+    }
     if (role === "event") {
       const i = this.eventIndex.get(sym);
       block.decorate = node => {
@@ -302,7 +535,7 @@ class WutView {
         return null;
       },
       collapsedByDefault: cluster =>
-        cluster.kind === "lane" || (!!cluster.view?.receiver && cluster.parent?.kind === "root"),
+        !this.split && (cluster.kind === "lane" || (!!cluster.view?.receiver && cluster.parent?.kind === "root")),
       clusterSummary: (cluster, blocks) => this.summary(cluster, blocks),
       edgeColors: originals => {
         const events = new Set();
@@ -325,6 +558,7 @@ class WutView {
         g.dataset.wutOn = [...on].join(" ");
       },
       afterLayout: graph => this.afterLayout(graph),
+      clusterHeaderExtra: cluster => this.traceLink(cluster),
     };
   }
 
@@ -410,6 +644,11 @@ class WutView {
     const visit = cluster => {
       if (cluster.boxNode) {
         cluster.boxNode.dataset.wutOn = this.onFamilies(blocksWithin(cluster)).join(" ");
+        // (A split event's diagram with no receivers, ex: an owner's blob
+        // URLs it doesn't revoke.)
+        if (cluster.view?.flow !== undefined && !this.wut.events[cluster.view.flow].receivers) {
+          cluster.boxNode.classList.add("wut-flow-unpaired");
+        }
       }
       if (!cluster.collapsed) {
         cluster.children.forEach(visit);
@@ -436,7 +675,13 @@ class WutView {
     title.textContent = "What sends these events, on which platforms, and what receives them:";
     legend.append(title);
     const events = document.createElement("ul");
-    this.wut.events.forEach((event, i) => {
+    // (Split, each event once, with its owners' count, and how many make it
+    // but don't revoke it, or send it but don't receive it.)
+    const shown = this.split
+      ? this.wut.events.map((event, i) => [event, i])
+        .filter(([event], i, all) => all.findIndex(([other]) => other.parent === event.parent) === i)
+      : this.wut.events.map((event, i) => [event, i]);
+    shown.forEach(([event, i]) => {
       const item = document.createElement("li");
       const svg = document.createElementNS(SVG_NS, "svg");
       svg.setAttribute("width", "28");
@@ -457,8 +702,18 @@ class WutView {
       name.textContent = event.pretty;
       const files = document.createElement("span");
       files.classList.add("wut-dir");
-      files.textContent = ` sent from ${event.files.length} file${event.files.length == 1 ? "" : "s"}`;
-      files.title = event.files.join("\n");
+      if (this.split) {
+        const owners = this.wut.events.filter(other => other.parent === event.parent);
+        const unpaired = owners.filter(other => !other.receivers).length;
+        const [made, unmade] = event.parent.startsWith("BLOBURL_")
+          ? ["make them", "revoke them"] : ["send it", "receive it"];
+        files.textContent = ` in ${owners.length} owners' diagrams (classes or files); ` +
+          `${unpaired} ${made} but don't ${unmade} (dashed)`;
+        files.title = owners.map(other => `${other.owner}: ${other.path}`).join("\n");
+      } else {
+        files.textContent = ` sent from ${event.files.length} file${event.files.length == 1 ? "" : "s"}`;
+        files.title = event.files.join("\n");
+      }
       item.append(svg, name, files);
       events.append(item);
     });

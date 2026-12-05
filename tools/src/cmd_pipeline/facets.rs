@@ -1126,16 +1126,7 @@ pub fn file_facets(
             vec![ustr(&format!("{}:", type_name)), ustr(&extension)],
             path,
         );
-        let platforms = match file.platforms.is_empty() {
-            true => NO_PLATFORM_DATA.to_string(),
-            false => file
-                .platforms
-                .iter()
-                .map(|p| p.as_str())
-                .collect::<Vec<_>>()
-                .join("+"),
-        };
-        platform_facet.place_item(vec![ustr(&platforms)], path);
+        platform_facet.place_item(vec![ustr(&platforms_value(&file.platforms))], path);
     }
 
     // The facets' values, and the values each file is in (with their
@@ -1170,23 +1161,7 @@ pub fn file_facets(
     // type, or alone at the top if its type is the only one, ex: "C/C++
     // (.h)" beside "C/C++ (.cpp)".)
     // (Ex: "Android and iOS only", "All platforms", or "No platform data".)
-    let platform_name = |value: &str, _parent: &str| {
-        if value == NO_PLATFORM_DATA {
-            return "No platform data".to_string();
-        }
-        if value == ALL_PLATFORMS {
-            return "All platforms".to_string();
-        }
-        let names: Vec<String> = value
-            .split('+')
-            .map(crate::file_format::repo_data_ingestion::platform_family_name)
-            .collect();
-        match names.as_slice() {
-            [one] => format!("{} only", one),
-            [first @ .., last] => format!("{} and {} only", first.join(", "), last),
-            [] => value.to_string(),
-        }
-    };
+    let platform_name = |value: &str, _parent: &str| platform_value_name(value);
     let type_name = |value: &str, parent: &str| match value.split_once(':') {
         Some((type_name, "")) => type_name.to_string(),
         Some((type_name, extension)) if parent.is_empty() => {
@@ -1204,7 +1179,10 @@ pub fn file_facets(
         Option<ResultFacetRoot>,
         &'n dyn Fn(&str, &str) -> String,
     );
+    // (Platforms first: whether code is desktop's or mobile's, or every
+    // platform's, is often what a search is about.)
     let facet_specs: [FacetSpec; 5] = [
+        ("platform", None, platform_facet.compile(), &platform_name),
         ("kind", None, kind_facet.compile(), &|value, _| {
             kind_name(value)
         }),
@@ -1216,7 +1194,6 @@ pub fn file_facets(
         ),
         ("dir", Some("Directory"), dir_facet.compile(), &dir_name),
         ("type", None, type_facet.compile(), &type_name),
-        ("platform", None, platform_facet.compile(), &platform_name),
     ];
     for (key, label, root, name) in facet_specs {
         let Some(root) = root else {
@@ -1251,24 +1228,7 @@ pub fn file_facets(
                 None if group.label == UNKNOWN_SUBSYSTEM => {
                     "Files without subsystems, or not in the indexed revision".to_string()
                 }
-                None if key == "platform" && group.label == ALL_PLATFORMS => {
-                    "Files every platform's builds analyze or package (or generate files from)"
-                        .to_string()
-                }
-                None if key == "platform" && group.label == NO_PLATFORM_DATA => {
-                    "Files no platform's builds analyze, package, generate files from or register \
-                     as tests, as far as their lists say (ex: docs, build files, reftests)"
-                        .to_string()
-                }
-                None if key == "platform" => format!(
-                    "Files only {} builds analyze or package",
-                    group
-                        .label
-                        .split('+')
-                        .map(crate::file_format::repo_data_ingestion::platform_family_name)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
+                None if key == "platform" => platform_value_title(&group.label, "Files"),
                 None if key == "type" => match group.label.split_once(':') {
                     Some((type_name, "")) => format!("{} files", type_name),
                     Some((type_name, extension)) => format!("{} files: {}", type_name, extension),
@@ -1379,6 +1339,70 @@ pub struct GraphFacetNode {
     pub subsystem: Option<Ustr>,
     pub class: Option<Ustr>,
     pub path: Option<String>,
+    /// Its platform families (see `ConcisePerFileInfo::platforms`): none for
+    /// no platform data.
+    pub platforms: Vec<Ustr>,
+    /// The diagram's events it's on the way to or from (a wut diagram's; see
+    /// cmd_wut.rs's `carried_events`): each one's order (its color's), symbol
+    /// (its station's), name and title.
+    pub events: Vec<(usize, Ustr, String, String)>,
+}
+
+/// A "Platforms" facet's value of files' (or nodes') platform families: ex:
+/// "android+ios", `ALL_PLATFORMS`, or `NO_PLATFORM_DATA`, for none.
+pub fn platforms_value(platforms: &[Ustr]) -> String {
+    match platforms.is_empty() {
+        true => NO_PLATFORM_DATA.to_string(),
+        false => platforms
+            .iter()
+            .map(|p| p.as_str())
+            .collect::<Vec<_>>()
+            .join("+"),
+    }
+}
+
+/// A "Platforms" facet's value's name: ex: "Android and iOS only", "All
+/// platforms", or "No platform data".
+pub fn platform_value_name(value: &str) -> String {
+    if value == NO_PLATFORM_DATA {
+        return "No platform data".to_string();
+    }
+    if value == ALL_PLATFORMS {
+        return "All platforms".to_string();
+    }
+    let names: Vec<String> = value
+        .split('+')
+        .map(crate::file_format::repo_data_ingestion::platform_family_name)
+        .collect();
+    match names.as_slice() {
+        [one] => format!("{} only", one),
+        [first @ .., last] => format!("{} and {} only", first.join(", "), last),
+        [] => value.to_string(),
+    }
+}
+
+/// A "Platforms" facet's value's title, of `what` (ex: "Files").
+pub fn platform_value_title(value: &str, what: &str) -> String {
+    match value {
+        ALL_PLATFORMS => format!(
+            "{} every platform's builds analyze or package (or generate files from)",
+            what
+        ),
+        NO_PLATFORM_DATA => format!(
+            "{} no platform's builds analyze, package, generate files from or register \
+             as tests, as far as their lists say (ex: docs, build files, reftests)",
+            what
+        ),
+        _ => format!(
+            "{} only {} builds analyze or package",
+            what,
+            value
+                .split('+')
+                .map(crate::file_format::repo_data_ingestion::platform_family_name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
 }
 
 /// facets.js's data for a diagram's node (see query_results/graph_input.liquid):
@@ -1534,6 +1558,73 @@ pub fn graph_facets(
             .any(|value| value.count < total || splits(&value.values, total))
     }
     let mut facets = vec![];
+    // (The diagram's subject first: a wut diagram's events, its stations,
+    // which its colors are of, in their order; then their platforms.)
+    let mut events: Vec<(usize, Ustr, String, String, HashSet<Ustr>)> = vec![];
+    for node in nodes {
+        for (order, sym, name, title) in &node.events {
+            let i = match events.iter().position(|event| event.1 == *sym) {
+                Some(i) => i,
+                None => {
+                    events.push((*order, *sym, name.clone(), title.clone(), HashSet::new()));
+                    events.len() - 1
+                }
+            };
+            events[i].4.insert(node.pretty);
+            memberships
+                .entry(node.sym)
+                .or_default()
+                .entry("event")
+                .or_default()
+                .insert(sym.to_string());
+        }
+    }
+    if !events.is_empty() {
+        events.sort_by_key(|event| event.0);
+        let values = events
+            .into_iter()
+            .map(|(_, sym, name, title, blocks)| FacetValueView {
+                value: sym.to_string(),
+                name,
+                title,
+                count: blocks.len() as u32,
+                ..Default::default()
+            })
+            .collect();
+        facets.push(FacetView::new("event", "Events".to_string(), values));
+    }
+    let mut platforms: BTreeMap<String, HashSet<Ustr>> = BTreeMap::new();
+    for node in nodes {
+        platforms
+            .entry(platforms_value(&node.platforms))
+            .or_default()
+            .insert(node.pretty);
+    }
+    // (Only if some value would leave something out.)
+    if platforms.len() > 1 {
+        for node in nodes {
+            memberships
+                .entry(node.sym)
+                .or_default()
+                .entry("platform")
+                .or_default()
+                .insert(platforms_value(&node.platforms));
+        }
+    }
+    if platforms.len() > 1 {
+        let mut values: Vec<FacetValueView> = platforms
+            .into_iter()
+            .map(|(value, blocks)| FacetValueView {
+                name: platform_value_name(&value),
+                title: platform_value_title(&value, "Nodes whose files"),
+                count: blocks.len() as u32,
+                value,
+                ..Default::default()
+            })
+            .collect();
+        values.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));
+        facets.push(FacetView::new("platform", "Platforms".to_string(), values));
+    }
     let subsystems = views(root, &names, own_tree, several_trees, several_trees);
     let linked_trees = match several_trees {
         true => subsystems
@@ -2101,6 +2192,74 @@ mod tests {
     }
 
     #[test]
+    fn test_graph_facets_events_platforms() {
+        // A wut diagram's nodes: its events first (its stations, in their
+        // order), then their platforms, before their subsystems.
+        // (b's station is the first.)
+        let event = |sym: &str, name: &str| {
+            let order = if sym.ends_with('b') { 0 } else { 1 };
+            (
+                order,
+                ustr(sym),
+                name.to_string(),
+                format!("{} title", name),
+            )
+        };
+        let node = |sym: &str, platforms: &[&str], events: Vec<(usize, Ustr, String, String)>| {
+            GraphFacetNode {
+                sym: ustr(sym),
+                pretty: ustr(sym),
+                tree: None,
+                subsystem: Some(ustr("Core/Networking")),
+                class: None,
+                path: None,
+                platforms: platforms.iter().map(|p| ustr(p)).collect(),
+                events,
+            }
+        };
+        let nodes = vec![
+            node("OBSTOPIC_b", &[], vec![event("OBSTOPIC_b", "b")]),
+            node("OBSTOPIC_a", &[], vec![event("OBSTOPIC_a", "a")]),
+            node(
+                "win",
+                &["windows"],
+                vec![event("OBSTOPIC_b", "b"), event("OBSTOPIC_a", "a")],
+            ),
+            node("android", &["android"], vec![event("OBSTOPIC_b", "b")]),
+            node("shared", &[ALL_PLATFORMS], vec![event("OBSTOPIC_a", "a")]),
+        ];
+        let facets = graph_facets("tree", &nodes, false);
+        let keys: Vec<String> = facets.facets.iter().map(|f| f.key.to_string()).collect();
+        assert_eq!(keys, ["event", "platform"]);
+        let values = |i: usize| -> Vec<String> {
+            facets.facets[i]
+                .values
+                .iter()
+                .map(|v| format!("{} {}", v.name, v.count))
+                .collect()
+        };
+        assert_eq!(values(0), ["b 3", "a 3"]);
+        assert_eq!(
+            values(1),
+            [
+                "No platform data 2",
+                "All platforms 1",
+                "Android only 1",
+                "Windows only 1"
+            ]
+        );
+        let data: HashMap<_, _> = facets
+            .nodes
+            .iter()
+            .map(|n| (n.sym.as_str(), n.facets.as_str()))
+            .collect();
+        assert_eq!(
+            data["win"],
+            r#"{"event":["OBSTOPIC_a","OBSTOPIC_b"],"platform":["windows"],"subsystem":["Core","Core/Networking"]}"#
+        );
+    }
+
+    #[test]
     fn test_graph_facets() {
         let node = |sym: &str,
                     pretty: &str,
@@ -2114,6 +2273,8 @@ mod tests {
                 subsystem: subsystem.map(ustr),
                 class: class.map(ustr),
                 path: None,
+                platforms: vec![],
+                events: vec![],
             }
         };
         // A spec's algorithms, and a linked tree's implementations of them
