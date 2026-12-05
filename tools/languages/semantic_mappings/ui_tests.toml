@@ -1,0 +1,80 @@
+# Tests' clicks of Firefox's UI elements (see ui_markup.toml's `UI_<id>`):
+# a test clicking an element activates it, as a key sending its command
+# does, so its click is a `send` slot of the element (whose callers, in a
+# diagram, are what activates it; diagrams leave test code out, but with
+# `include-tests`), and the tests clicking an element are its send slots in
+# test files:
+# - `X.click()` and `X.doCommand()`, where X is an element an id gets (see
+#   `js_values::element_id_of`: `document.getElementById("ID")`, a
+#   `querySelector("#ID")`, or a variable, member or getter holding one);
+# - EventUtils' and BrowserTestUtils' synthesized clicks of such an element
+#   (`synthesizeMouseAtCenter(X, ...)`, `synthesizeMouse(X, ...)`,
+#   `sendMouseEvent(event, X)`), or of an id's selector, `"#ID"` (ex:
+#   `BrowserTestUtils.synthesizeMouseAtCenter("#ID", {}, browser)`).
+grammar = "typescript"
+paths = [
+  "**/test/**/*.js",
+  "**/test/**/*.mjs",
+  "**/tests/**/*.js",
+  "**/tests/**/*.mjs",
+  "**/browser_*.js",
+]
+exclude_paths = [
+  "testing/web-platform/**",
+  "third_party/**",
+  "**/node_modules/**",
+  "**/vendor/**",
+]
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression object: (_) @element property: (property_identifier) @id)
+  arguments: (arguments)
+  (#match? @id "^(click|doCommand)$"))
+'''
+slot = "send"
+sym = "UI_{{ element_id }}"
+pretty = "#{{ element_id }}"
+syntax_kind = "test {{ id }}"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: [(identifier) @id (member_expression property: (property_identifier) @id)]
+  arguments: (arguments . (_) @element)
+  (#match? @id "^(synthesizeMouseAtCenter|synthesizeMouse|synthesizeClick)$"))
+'''
+slot = "send"
+sym = "UI_{{ element_id }}"
+pretty = "#{{ element_id }}"
+syntax_kind = "test {{ id }}"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: [(identifier) @id (member_expression property: (property_identifier) @id)]
+  arguments: (arguments . (_) . (_) @element)
+  (#eq? @id "sendMouseEvent"))
+'''
+slot = "send"
+sym = "UI_{{ element_id }}"
+pretty = "#{{ element_id }}"
+syntax_kind = "test sendMouseEvent"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: [(identifier) @f (member_expression property: (property_identifier) @f)]
+  arguments: (arguments . (string (string_fragment) @id))
+  (#match? @f "^(synthesizeMouseAtCenter|synthesizeMouse|synthesizeClick)$")
+  (#match? @id "^#[A-Za-z_][-A-Za-z0-9_:.]*$"))
+'''
+slot = "send"
+sym = "UI_{{ id | remove_first: '#' }}"
+pretty = "{{ id }}"
+syntax_kind = "test {{ f }}"

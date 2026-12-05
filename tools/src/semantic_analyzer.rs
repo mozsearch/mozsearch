@@ -4372,6 +4372,29 @@ RUN_ON_PROJECT_ALIASES = {
     }
 
     #[test]
+    fn test_ui_tests() {
+        // Tests' clicks of UI elements (by their ids, through variables, or
+        // by their selectors) send them; but not an element no id gets.
+        let source = concat!(
+            "let button = document.getElementById(\"open-settings\");\n",
+            "EventUtils.synthesizeMouseAtCenter(button, {});\n",
+            "document.getElementById(\"clear-cookies\").click();\n",
+            "await BrowserTestUtils.synthesizeMouseAtCenter(\"#open-settings\", {}, browser);\n",
+            "EventUtils.sendMouseEvent({ type: \"click\" }, button);\n",
+            "el.click();\n",
+        );
+        assert_eq!(
+            single_file_uses("ui_tests.toml", "ui/dialog/test/browser_settings.js", source),
+            [
+                "2 UI_open-settings Send",
+                "3 UI_clear-cookies Send",
+                "4 UI_open-settings Send",
+                "5 UI_open-settings Send",
+            ]
+        );
+    }
+
+    #[test]
     fn test_blob_url_uses() {
         // A blob URL's uses, of what holds one the file makes: a variable, in
         // its function (but not another function's of the same name); a

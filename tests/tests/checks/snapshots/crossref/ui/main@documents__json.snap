@@ -1,0 +1,275 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(scil).unwrap()"
+input_file: inputs/crossref/ui/documents__json
+---
+{
+  "symbol_crossref_infos": [
+    {
+      "symbol": "UI_open-settings",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "ui/dialog/settings.js",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 7,
+                "bounds": [
+                  25,
+                  38
+                ],
+                "line": "document.getElementById(\"open-settings\").addEventListener(\"click\", () => {",
+                "context": "",
+                "contextsym": ""
+              },
+              {
+                "lno": 7,
+                "bounds": [
+                  59,
+                  64
+                ],
+                "line": "document.getElementById(\"open-settings\").addEventListener(\"click\", () => {",
+                "context": "",
+                "contextsym": ""
+              }
+            ]
+          },
+          {
+            "path": "ui/dialog/test/browser_settings.js",
+            "path_kind": "test",
+            "lines": [
+              {
+                "lno": 6,
+                "bounds": [
+                  11,
+                  34
+                ],
+                "line": "EventUtils.synthesizeMouseAtCenter(button, {});",
+                "context": "",
+                "contextsym": ""
+              }
+            ]
+          }
+        ],
+        "defs": [
+          {
+            "path": "ui/dialog/settings.xhtml",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 4,
+                "bounds": [
+                  12,
+                  25
+                ],
+                "line": "<button id=\"open-settings\" data-l10n-id=\"open-settings-label\"/>",
+                "context": "#SettingsWindow",
+                "contextsym": "UI_SettingsWindow"
+              }
+            ]
+          }
+        ],
+        "callees": [
+          {
+            "jump": "ui/dialog/settings.js#8",
+            "kind": "method",
+            "pretty": "openSettingsDialog",
+            "sym": "S_js_typescript_test-ts/ui/dialog/settings.js/openSettingsDialog()."
+          }
+        ],
+        "meta": {
+          "structured": 1,
+          "pretty": "#open-settings",
+          "sym": "UI_open-settings",
+          "type_pretty": null,
+          "kind": "ui",
+          "subsystem": null,
+          "implKind": "ui",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": []
+        }
+      },
+      "relation": "Queried",
+      "quality": "ExplicitSymbol",
+      "overloads_hit": []
+    },
+    {
+      "symbol": "UI_clear-cookies",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "ui/dialog/test/browser_settings.js",
+            "path_kind": "test",
+            "lines": [
+              {
+                "lno": 7,
+                "bounds": [
+                  41,
+                  46
+                ],
+                "line": "document.getElementById(\"clear-cookies\").click();",
+                "context": "",
+                "contextsym": ""
+              }
+            ]
+          }
+        ],
+        "defs": [
+          {
+            "path": "ui/dialog/settings-dialog.xhtml",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 8,
+                "bounds": [
+                  14,
+                  27
+                ],
+                "line": "<checkbox id=\"clear-cookies\" data-l10n-id=\"clear-cookies-label\"/>",
+                "context": "#SettingsDialog",
+                "contextsym": "UI_SettingsDialog"
+              }
+            ]
+          }
+        ],
+        "callees": [],
+        "meta": {
+          "structured": 1,
+          "pretty": "#clear-cookies",
+          "sym": "UI_clear-cookies",
+          "type_pretty": null,
+          "kind": "ui",
+          "subsystem": null,
+          "implKind": "ui",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": []
+        }
+      },
+      "relation": "Queried",
+      "quality": "ExplicitSymbol",
+      "overloads_hit": []
+    },
+    {
+      "symbol": "FILE_ui/dialog/settings@2Ddialog@2Exhtml",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "ui/dialog/settings.js",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 4,
+                "bounds": [
+                  16,
+                  75
+                ],
+                "line": "gSubDialog.open(\"chrome://global/content/test/dialog/settings-dialog.xhtml\");",
+                "context": "openSettingsDialog",
+                "contextsym": "S_js_typescript_test-ts/ui/dialog/settings.js/openSettingsDialog()."
+              },
+              {
+                "lno": 4,
+                "bounds": [
+                  17,
+                  74
+                ],
+                "line": "gSubDialog.open(\"chrome://global/content/test/dialog/settings-dialog.xhtml\");",
+                "context": "openSettingsDialog",
+                "contextsym": "S_js_typescript_test-ts/ui/dialog/settings.js/openSettingsDialog()."
+              }
+            ]
+          }
+        ],
+        "defs": [
+          {
+            "path": "ui/dialog/settings-dialog.xhtml",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 1,
+                "bounds": [
+                  0,
+                  0
+                ],
+                "line": "<?xml version=\"1.0\"?>",
+                "context": "ui/dialog/settings-dialog.xhtml",
+                "contextsym": "FILE_ui/dialog/settings@2Ddialog@2Exhtml"
+              }
+            ]
+          }
+        ],
+        "callees": [
+          {
+            "jump": "ui/dialog/settings-dialog.js#21",
+            "kind": "field",
+            "pretty": "gSettingsDialog",
+            "sym": "S_js_typescript_test-ts/ui/dialog/settings-dialog.js/gSettingsDialog."
+          },
+          {
+            "jump": "ui/dialog/settings-dialog.js#13",
+            "kind": "method",
+            "pretty": "gSettingsDialog::clear",
+            "sym": "S_js_typescript_test-ts/ui/dialog/settings-dialog.js/gSettingsDialog.clear()."
+          },
+          {
+            "jump": "ui/dialog/settings-dialog.js#21",
+            "kind": "method",
+            "pretty": "gSettingsDialog::init",
+            "sym": "S_js_typescript_test-ts/ui/dialog/settings-dialog.js/gSettingsDialog.init()."
+          }
+        ],
+        "meta": {
+          "structured": 1,
+          "pretty": "ui/dialog/settings-dialog.xhtml",
+          "sym": "FILE_ui/dialog/settings@2Ddialog@2Exhtml",
+          "type_pretty": null,
+          "kind": "ui",
+          "subsystem": null,
+          "implKind": "impl",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [
+            {
+              "slotKind": "send",
+              "slotLang": "js",
+              "implKind": null,
+              "ownerLang": "event",
+              "sym": "S_js_typescript_test-ts/ui/dialog/settings.js/openSettingsDialog()."
+            }
+          ],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": []
+        }
+      },
+      "relation": "Queried",
+      "quality": "ExplicitSymbol",
+      "overloads_hit": []
+    }
+  ],
+  "unknown_symbols": []
+}
