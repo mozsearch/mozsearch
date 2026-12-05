@@ -31,6 +31,41 @@ const WUT_FAMILY_NAMES = {
 const WUT_COLORS = 8;
 const WUT_DASHES = [null, null, null, "7 3", "2 3", "9 3 2 3", "1 3", "12 4"];
 
+// The name a summary lists a node by: its class's, or its own, if it's
+// not a method's (a free function's, or a JS module's top-level one); a
+// lambda's creator's (see `lambdaCreator`); and js-analyze's "Class#method"'s
+// class.
+function wutSummaryName(sym, pretty) {
+  const info = (typeof SYM_INFO !== "undefined" && SYM_INFO[sym]) || {};
+  const lambda = pretty.match(/^(.*)::[^:]+::\(lambda\d*\)$/);
+  if (lambda) {
+    const creator = info.meta?.lambdaCreator;
+    const creatorInfo = creator && typeof SYM_INFO !== "undefined" && SYM_INFO[creator];
+    if (creatorInfo) {
+      return wutSummaryName(creator, creatorInfo.pretty || "");
+    }
+    return pretty.replace(/::\(lambda\d*\)$/, "").split("::").slice(-2).join("::");
+  }
+  const parent = info.meta?.parentsym;
+  if (parent?.startsWith("T_") && !/^T_[0-9a-f]{16}$/.test(parent)) {
+    return parent.slice(2).split("::").pop();
+  }
+  if (pretty.includes("#") && !pretty.includes("::")) {
+    return pretty.split("#")[0] || pretty.slice(1);
+  }
+  return pretty.split("::").pop();
+}
+
+// Platform families' names, as one: "Desktop" for Linux's, macOS' and
+// Windows'.
+function wutFamiliesLabel(families) {
+  const desktop = ["linux", "mac", "windows"];
+  if (families.length === 3 && desktop.every(family => families.includes(family))) {
+    return "Desktop";
+  }
+  return families.map(family => WUT_FAMILY_NAMES[family] || family).join(" + ");
+}
+
 // The lane of files whose builds' platform families are `families` (see
 // `AbstractServer::path_platforms`): its key, name and order.
 function wutLane(families) {
@@ -48,7 +83,7 @@ function wutLane(families) {
   const first = WUT_FAMILIES.indexOf(sorted[0]);
   return {
     key: sorted.join(","),
-    label: sorted.map(family => WUT_FAMILY_NAMES[family] || family).join(" + "),
+    label: wutFamiliesLabel(sorted),
     order: (first < 0 ? 7 : first) * 10 + sorted.length,
     families: sorted,
   };
@@ -61,6 +96,28 @@ class WutView {
     this.senders = new Set(wut.senders);
     this.receivers = new Set(wut.receivers);
     this.computeCarries(input.edges || []);
+  }
+
+  // A sender's lane by its subsystem (with `wut-lanes:subsystem`, ex: blob
+  // URLs', which are mostly every platform's or desktop's JS), in the
+  // subsystems' order; its platforms are its summary's, if they're some.
+  subsystemLane(sym) {
+    if (!this.subsystemOrder) {
+      const subsystems = new Set(this.wut.senders.map(sender => this.subsystemOf(sender)));
+      this.subsystemOrder = new Map([...subsystems].sort().map((name, i) => [name, i]));
+    }
+    const subsystem = this.subsystemOf(sym);
+    return {
+      key: `subsystem:${subsystem}`, label: subsystem, order: this.subsystemOrder.get(subsystem),
+      families: null, subsystem: true,
+    };
+  }
+
+  // (Or its file's, for a symbol with no structured record, ex: js-analyze's;
+  // see cmd_wut.rs's `subsystems`.)
+  subsystemOf(sym) {
+    return (typeof SYM_INFO !== "undefined" && SYM_INFO[sym]?.meta?.subsystem) ||
+      this.wut.subsystems?.[sym] || "Unknown subsystem";
   }
 
   color(i) {
@@ -191,13 +248,16 @@ class WutView {
     }
     const families = this.blockFamilies(block);
     if (role === "sender") {
-      const lane = wutLane(this.wut.platforms[sym]);
+      const lane = this.wut.lanes === "subsystem"
+        ? this.subsystemLane(sym)
+        : wutLane(this.wut.platforms[sym]);
       block.decorate = node => { node.dataset.wutOn = this.onFamilies([block]).join(" "); };
       // (A class's cluster is its lane's, as two platforms' implementations
       // of a class are of one class symbol, ex: nsNetworkLinkService's.)
       return [
         { key: `lane:${lane.key}`, label: lane.label, kind: "lane", keep: true,
-          full: `Senders whose files ${lane.families ? `are only ${lane.label}'s` : lane.key === "all" ? "every platform builds" : "have no platform data"}`,
+          full: lane.subsystem ? `Senders in ${lane.label}`
+            : `Senders whose files ${lane.families ? `are only ${lane.label}'s` : lane.key === "all" ? "every platform builds" : "have no platform data"}`,
           view: lane },
         ...classStep.map(step => ({ ...step, key: `${step.key}@${lane.key}` })),
       ];
@@ -207,13 +267,13 @@ class WutView {
       if (families) {
         const tag = document.createElement("div");
         tag.classList.add("interactive-graph-block-tag", "wut-platform-tag");
-        tag.textContent = families.map(family => WUT_FAMILY_NAMES[family] || family).join(" + ");
+        tag.textContent = wutFamiliesLabel(families);
         node.prepend(tag);
       }
     };
     // (A receiver's subsystem's box, under the events, whose lines go to
     // it, by the subsystem's whole name.)
-    const subsystem = SYM_INFO?.[sym]?.meta?.subsystem || "Unknown subsystem";
+    const subsystem = this.subsystemOf(sym);
     return [
       // (Not a "subsystem" cluster, which graph-clusters.js splits when its
       // blocks don't call one another, as receivers mostly don't.)
@@ -276,11 +336,7 @@ class WutView {
     const classes = new Map();
     for (const block of blocks) {
       const info = (typeof SYM_INFO !== "undefined" && SYM_INFO[block.syms[0]]) || {};
-      const lambda = block.pretty.match(/^(.*)::[^:]+::\(lambda\d*\)$/);
-      const parent = info.meta?.parentsym;
-      const name = lambda ? lambda[1].split("::").pop()
-        : parent?.startsWith("T_") ? parent.slice(2).split("::").pop()
-        : block.pretty.split("::").pop();
+      const name = wutSummaryName(block.syms[0], block.pretty);
       const def = info.jumps?.def?.split("#")[0];
       const dir = def ? def.split("/").slice(0, -1).join("/") : "";
       if (!classes.has(name)) {
@@ -294,12 +350,7 @@ class WutView {
     // (And their platforms, if they're platform-specific, ex: a receiver's.)
     const families = new Map();
     for (const block of blocks) {
-      const info = (typeof SYM_INFO !== "undefined" && SYM_INFO[block.syms[0]]) || {};
-      const lambda = block.pretty.match(/^(.*)::[^:]+::\(lambda\d*\)$/);
-      const parent = info.meta?.parentsym;
-      const name = lambda ? lambda[1].split("::").pop()
-        : parent?.startsWith("T_") ? parent.slice(2).split("::").pop()
-        : block.pretty.split("::").pop();
+      const name = wutSummaryName(block.syms[0], block.pretty);
       if (!families.has(name)) {
         families.set(name, new Set());
       }
@@ -316,7 +367,7 @@ class WutView {
       if (!cluster.view?.families && !on.includes("*")) {
         const tag = document.createElement("span");
         tag.classList.add("wut-platform-tag");
-        tag.textContent = ` ${WUT_FAMILIES.filter(family => on.includes(family)).map(family => WUT_FAMILY_NAMES[family]).join(" + ")}`;
+        tag.textContent = ` ${wutFamiliesLabel(WUT_FAMILIES.filter(family => on.includes(family)))}`;
         item.append(tag);
       }
       if (dirs.size) {

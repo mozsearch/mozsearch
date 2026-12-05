@@ -2340,6 +2340,13 @@ pub fn merge_records(existing: &str, mut records: Vec<Record>) -> Vec<String> {
     let mut has_file_def = false;
     let mut contexts: std::collections::HashMap<u32, Vec<(u32, String, String)>> =
         Default::default();
+    // (The file's definitions' symbols by their pretty names, for contexts
+    // with no symbols, ex: js-analyze's, whose context "DeleteProfileCard.init"
+    // is the definition with that pretty name's, "DeleteProfileCard#init", or
+    // the innermost one's its name starts with, ex:
+    // "ProfileAvatarSelector.handleFileUpload.blobURL", in an assignment's
+    // value, `this.blobURL = ...`; none for a name two definitions have.)
+    let mut defs: std::collections::HashMap<String, Option<String>> = Default::default();
     for line in &lines {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
@@ -2354,6 +2361,18 @@ pub fn merge_records(existing: &str, mut records: Vec<Record>) -> Vec<String> {
                 .is_some_and(|s| s.starts_with("FILE_"))
         {
             has_file_def = true;
+        }
+        if value["kind"] == "def"
+            && let (Some(pretty), Some(sym)) = (value["pretty"].as_str(), value["sym"].as_str())
+            && !sym.is_empty()
+        {
+            defs.entry(pretty.to_string())
+                .and_modify(|only| {
+                    if only.as_deref() != Some(sym) {
+                        *only = None;
+                    }
+                })
+                .or_insert_with(|| Some(sym.to_string()));
         }
         let context = value["context"].as_str().unwrap_or_default();
         if !context.is_empty() {
@@ -2380,7 +2399,23 @@ pub fn merge_records(existing: &str, mut records: Vec<Record>) -> Vec<String> {
                     .or_else(|| candidates.iter().min_by_key(|c| c.0));
                 if let Some((_, context, contextsym)) = nearest {
                     target.data.context = context.clone();
-                    target.data.contextsym = contextsym.clone();
+                    target.data.contextsym = match contextsym.is_empty() {
+                        true => {
+                            let mut name = context.as_str();
+                            loop {
+                                match defs.get(name) {
+                                    Some(Some(sym)) => break sym.clone(),
+                                    Some(None) => break String::new(),
+                                    None => {}
+                                }
+                                match name.rsplit_once('.') {
+                                    Some((outer, _)) => name = outer,
+                                    None => break String::new(),
+                                }
+                            }
+                        }
+                        false => contextsym.clone(),
+                    };
                 }
             }
         }
@@ -2972,6 +3007,74 @@ pretty = "{{ item }}"
     }
 
     #[test]
+    fn test_merge_records_js_analyze_contexts() {
+        // js-analyze's records' contexts have no symbols, but name the
+        // file's definitions (ex: a class's method's qualified one), or what's
+        // in them (ex: an assignment's value's, `this.url = ...`'s, whose
+        // context is "A.init.url"), whose symbols they are, unless two
+        // definitions have the name.
+        let def = |line: u32, pretty: &str, sym: &str| {
+            format!(
+                r##"{{"loc":"{}:2-6","target":1,"kind":"def","pretty":"{}","sym":"{}","context":"A"}}"##,
+                line, pretty, sym
+            )
+        };
+        let use_ = |line: u32, context: &str| {
+            format!(
+                r##"{{"loc":"{}:4-7","target":1,"kind":"use","pretty":"URL","sym":"#URL","context":"{}"}}"##,
+                line, context
+            )
+        };
+        let existing = [
+            def(1, "A", "#A"),
+            def(2, "init", "#init"),
+            def(2, "A.init", "A#init"),
+            use_(3, "A.init"),
+            use_(4, "A.init.url"),
+            def(6, "A.go", "A#go"),
+            def(7, "A.go", "A#go2"),
+            use_(8, "A.go"),
+            use_(9, "A.go.url"),
+        ]
+        .join("\n");
+        let source = concat!(
+            "class A {\n",
+            "  async init() {\n",
+            "    let url = URL.createObjectURL(blob);\n",
+            "    this.url = URL.createObjectURL(blob);\n",
+            "  }\n",
+            "  go() {}\n",
+            "  go() {\n",
+            "    URL.revokeObjectURL(url);\n",
+            "    this.url = URL.createObjectURL(blob);\n",
+            "  }\n",
+            "}\n",
+        );
+        let mappings = builtin_mappings().unwrap();
+        let applying: Vec<&CompiledMapping> = mappings
+            .iter()
+            .filter(|m| m.applies_to("a.mjs") && m.applies_to_source(source))
+            .collect();
+        let merged = merge_records(&existing, analyze(&applying, "a.mjs", source).unwrap());
+        let contextsym = |line: &str| -> String {
+            let record = merged
+                .iter()
+                .find(|record| {
+                    record.contains("BLOBURL_blob")
+                        && record.contains(r#""target":1"#)
+                        && record.contains(&format!(r#""loc":"{}"#, line))
+                })
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_str(record).unwrap();
+            value["contextsym"].as_str().unwrap_or_default().to_string()
+        };
+        assert_eq!(contextsym("00003"), "A#init");
+        assert_eq!(contextsym("00004"), "A#init");
+        assert_eq!(contextsym("00008"), "");
+        assert_eq!(contextsym("00009"), "");
+    }
+
+    #[test]
     fn test_yaml_errors() {
         // Keys and pairs which parse around an error are still entries.
         let keys = mapping(
@@ -3379,6 +3482,31 @@ RUN_ON_PROJECT_ALIASES = {
                 "18 OBSTOPIC_init@2Dtopic",
                 "22 OBSTOPIC_default@2Dcapture@2Dtopic",
                 "37 OBSTOPIC_network@3Alink@2Dstatus@2Dchanged Send",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_blob_urls() {
+        // `URL.createObjectURL` makes a blob URL and `URL.revokeObjectURL`
+        // revokes one, as any object's `URL` (ex: a content window's) has
+        // them, but not functions of those names.
+        let source = concat!(
+            "let url = URL.createObjectURL(blob);\n",
+            "URL.revokeObjectURL(url);\n",
+            "img.src = this.contentWindow.URL.createObjectURL(blob);\n",
+            "win.URL.revokeObjectURL(img.src);\n",
+            "createObjectURL(blob);\n",
+            "this.createObjectURL(blob);\n",
+            "lazy.MyURLs.revokeObjectURL(url);\n",
+        );
+        assert_eq!(
+            single_file_uses("blob_urls_js.toml", "a.sys.mjs", source),
+            [
+                "1 BLOBURL_blob Send",
+                "2 BLOBURL_blob Recv",
+                "3 BLOBURL_blob Send",
+                "4 BLOBURL_blob Recv",
             ]
         );
     }

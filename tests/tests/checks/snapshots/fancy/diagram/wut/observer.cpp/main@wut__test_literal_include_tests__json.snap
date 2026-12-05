@@ -6,10 +6,15 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
 {
   "nodes": [
     "OBSTOPIC_test@2Dliteral",
+    "Observer#notify",
     "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE",
     "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"
   ],
   "edges": [
+    {
+      "from": "Observer#notify",
+      "to": "OBSTOPIC_test@2Dliteral"
+    },
     {
       "from": "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE",
       "to": "OBSTOPIC_test@2Dliteral"
@@ -25,14 +30,17 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
         "sym": "OBSTOPIC_test@2Dliteral",
         "pretty": "test-literal",
         "files": [
+          "observer/observer.sys.mjs",
           "observer/tests/observer_test.cpp"
         ]
       }
     ],
     "files": [
+      "observer/observer.sys.mjs",
       "observer/tests/observer_test.cpp"
     ],
     "senders": [
+      "Observer#notify",
       "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE"
     ],
     "receivers": [
@@ -45,6 +53,8 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
       "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs": [
         "all"
       ]
-    }
+    },
+    "subsystems": {},
+    "lanes": "platform"
   }
 }

@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use async_trait::async_trait;
-use clap::{Args, Parser};
+use clap::{Args, Parser, ValueEnum};
 use serde_json::{Value, json};
 use tokio_stream::StreamExt;
 use ustr::{Ustr, ustr};
@@ -45,6 +45,17 @@ use crate::{
 /// The most files sending the queried events whose analysis is read for the
 /// others they send.
 const MAX_SENDER_FILES: usize = 24;
+
+/// How a wut diagram groups the senders (see wut.js).
+#[derive(Clone, Copy, Debug, PartialEq, ValueEnum)]
+pub enum WutLanes {
+    /// By the platforms their files are (ex: an observer topic's, sent by
+    /// each platform's network link service).
+    Platform,
+    /// By their subsystems (ex: blob URLs', mostly every platform's or
+    /// desktop's JS).
+    Subsystem,
+}
 
 /// A diagram of a family of events' senders and receivers (see the
 /// module's comment), from the events' crossref data (ex: an observer topic's,
@@ -73,6 +84,17 @@ pub struct Wut {
     /// `Traverse::include_tests`).
     #[clap(long, value_parser)]
     pub include_tests: bool,
+
+    /// How the senders are grouped.
+    #[clap(long, value_enum, default_value = "platform")]
+    pub lanes: WutLanes,
+}
+
+/// An event symbol's kind, its prefix (ex: "OBSTOPIC", an observer topic's),
+/// for its family, which is of its kind (ex: no observer topics in a blob
+/// URL's).
+fn event_kind(sym: &str) -> &str {
+    sym.split_once('_').map_or(sym, |(kind, _)| kind)
 }
 
 #[derive(Debug)]
@@ -236,10 +258,14 @@ impl PipelineCommand for WutCommand {
             files.extend(sender_files(&event.crossref_info, &skip));
         }
 
-        // The other events at least two of those files send (by their
-        // analysis records' send slots), most sent first.
+        // The other events of their kinds at least two of those files send
+        // (by their analysis records' send slots), most sent first.
         if !self.args.no_family && (events.len() as u32) < self.args.max_events {
             let queried: HashSet<Ustr> = events.iter().map(|event| event.symbol).collect();
+            let kinds: HashSet<String> = events
+                .iter()
+                .map(|event| event_kind(&event.symbol).to_string())
+                .collect();
             let mut sent_by: HashMap<Ustr, BTreeSet<Ustr>> = HashMap::new();
             for path in files.iter().take(MAX_SENDER_FILES) {
                 let Ok(mut records) = server.fetch_raw_analysis(path).await else {
@@ -251,6 +277,7 @@ impl PipelineCommand for WutCommand {
                     }
                     if let Some(sym) = record["sym"].as_str()
                         && !queried.contains(&ustr(sym))
+                        && kinds.contains(event_kind(sym))
                     {
                         sent_by.entry(ustr(sym)).or_default().insert(*path);
                     }
@@ -356,6 +383,9 @@ impl PipelineCommand for WutCommand {
         // them has platform data.
         let mut platforms: BTreeMap<Ustr, Vec<Ustr>> = BTreeMap::new();
         let mut file_platforms: HashMap<String, Vec<Ustr>> = HashMap::new();
+        // (And the subsystems of those with no structured record, ex:
+        // js-analyze's symbols, by their first such file's.)
+        let mut subsystems: BTreeMap<Ustr, Ustr> = BTreeMap::new();
         for sym in graph_nodes(&output) {
             // (A lambda has no definitions or declarations, but its uses, so
             // its platforms are those of the function making it, its
@@ -400,6 +430,20 @@ impl PipelineCommand for WutCommand {
                         .map_or(jump.as_str(), |(path, _)| path)
                         .to_string(),
                 );
+            }
+            let has_subsystem = output
+                .symbols
+                .get(&sym)
+                .and_then(|jumpref| jumpref.meta.as_ref())
+                .is_some_and(|meta| meta.subsystem.is_some());
+            if !has_subsystem
+                && let Some(subsystem) = paths
+                    .iter()
+                    .next()
+                    .and_then(|path| server.file_facet_info(path))
+                    .and_then(|(_, subsystem)| subsystem)
+            {
+                subsystems.insert(sym, subsystem);
             }
             let mut families: BTreeSet<Ustr> = BTreeSet::new();
             for path in paths {
@@ -461,6 +505,18 @@ impl PipelineCommand for WutCommand {
                 "name": "include-tests", "label": "Test files' calls", "type": "bool",
                 "value": include_tests, "default": false,
             }),
+            json!({
+                "name": "wut-lanes", "label": "Senders' boxes",
+                "value": match self.args.lanes {
+                    WutLanes::Platform => "platform",
+                    WutLanes::Subsystem => "subsystem",
+                },
+                "default": "platform",
+                "choices": [
+                    { "value": "platform", "label": "by platform" },
+                    { "value": "subsystem", "label": "by subsystem" },
+                ],
+            }),
         ]);
         output.options = json!([{ "section": "Wut", "items": items }]);
         output.graphs[0]["wut"] = json!({
@@ -469,6 +525,11 @@ impl PipelineCommand for WutCommand {
             "senders": sender_nodes,
             "receivers": receiver_nodes,
             "platforms": platforms,
+            "subsystems": subsystems,
+            "lanes": match self.args.lanes {
+                WutLanes::Platform => "platform",
+                WutLanes::Subsystem => "subsystem",
+            },
         });
         Ok(PipelineValues::GraphInput(output))
     }

@@ -176,6 +176,43 @@ fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     serde_json::from_slice(bytes).map_err(ServerError::from)
 }
 
+/// Data made locally, from `SEARCHFOX_REMOTE_OVERLAY`, a directory, which the
+/// remote server's lookups prefer to the remote index's, for trying out
+/// changes to indexing against a server which doesn't have them yet (ex: a
+/// new semantic mapping's records; see the notes' wut-diagram.md):
+/// `crossref.json`'s symbols' crossref data (an object of them by symbol) and
+/// `analysis/PATH`'s files' analyses (processed records, one per line).
+struct Overlay {
+    crossref: HashMap<String, Value>,
+    analysis_dir: PathBuf,
+}
+
+impl Overlay {
+    fn analysis(&self, path: &str) -> Option<String> {
+        if path.split('/').any(|part| part == ".." || part.is_empty()) {
+            return None;
+        }
+        fs::read_to_string(self.analysis_dir.join(path)).ok()
+    }
+}
+
+fn overlay() -> Option<&'static Overlay> {
+    static OVERLAY: OnceLock<Option<Overlay>> = OnceLock::new();
+    OVERLAY
+        .get_or_init(|| {
+            let dir = PathBuf::from(std::env::var("SEARCHFOX_REMOTE_OVERLAY").ok()?);
+            let crossref = fs::read_to_string(dir.join("crossref.json"))
+                .ok()
+                .and_then(|text| from_str(&text).ok())
+                .unwrap_or_default();
+            Some(Overlay {
+                crossref,
+                analysis_dir: dir.join("analysis"),
+            })
+        })
+        .as_ref()
+}
+
 /// The files' platform families from `SEARCHFOX_REMOTE_PLATFORMS`, if it's
 /// set: a file of "PATH\tFAMILIES" lines (comma-separated, as
 /// `ConcisePerFileInfo::platforms`, ex: from the configuration's lists by
@@ -541,8 +578,12 @@ impl AbstractServer for RemoteServer {
     }
 
     async fn fetch_raw_analysis<'a>(&self, sf_path: &str) -> Result<BoxStream<'a, Value>> {
-        // (Processed, as the local index's are; see `data_api`.)
-        let body = self.api("analysis", Some(sf_path), &[]).await?;
+        // (Processed, as the local index's are; see `data_api`.  Or the
+        // overlay's, if it has the file's.)
+        let body = match overlay().and_then(|overlay| overlay.analysis(sf_path)) {
+            Some(text) => Arc::new(text.into_bytes()),
+            None => self.api("analysis", Some(sf_path), &[]).await?,
+        };
         let text = String::from_utf8_lossy(&body);
         let values: Result<Vec<Value>> = text
             .lines()
@@ -716,10 +757,22 @@ impl AbstractServer for RemoteServer {
     }
 
     async fn crossref_lookup(&self, symbol: &str) -> Result<Option<CrossrefData>> {
+        if let Some(value) = overlay().and_then(|overlay| overlay.crossref.get(symbol)) {
+            return Ok(Some(serde_json::from_value(value.clone())?));
+        }
         parse(&self.api("crossref", None, &[("sym", symbol)]).await?)
     }
 
     async fn jumpref_lookup(&self, symbol: &str) -> Result<Option<JumprefData>> {
+        // (An overlay's symbol's, from its crossref data's structured record.)
+        if let Some(value) = overlay().and_then(|overlay| overlay.crossref.get(symbol)) {
+            let meta = &value["meta"];
+            return Ok(Some(serde_json::from_value(serde_json::json!({
+                "sym": symbol,
+                "pretty": meta["pretty"].as_str().unwrap_or(symbol),
+                "meta": meta,
+            }))?));
+        }
         parse(&self.api("jumpref", None, &[("sym", symbol)]).await?)
     }
 

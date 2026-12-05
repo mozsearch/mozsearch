@@ -1,0 +1,39 @@
+# Blob URLs in JS (see semantic_analyzer.rs): `URL.createObjectURL(blob)`
+# makes one and `URL.revokeObjectURL(url)` revokes it (as any object's `URL`
+# has them, ex: `this.contentWindow.URL.createObjectURL(blob)`, a content
+# window's, but not functions of those names, ex: a wrapper's), as uses of one
+# event, `BLOBURL_blob` ("blob URL"), whose `send` slots the functions making
+# them fill and whose `recv` slots those revoking them do (see
+# `AnalysisTarget::slot`), in the contexts of the JS analysis's records on
+# their lines: so that a wut diagram (`wut-sym:BLOBURL_blob`) shows what makes
+# blob URLs, and how it's called, and what revokes them.  (Which URLs a
+# revocation revokes, and what a blob URL is passed to, are dataflow's.)
+grammar = "typescript"
+paths = ["**/*.js", "**/*.mjs", "**/*.jsm"]
+contains = ["createObjectURL", "revokeObjectURL"]
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression object: (_) @object property: (property_identifier) @id)
+  (#eq? @id "createObjectURL")
+  (#match? @object "(^|[.])URL$"))
+'''
+slot = "send"
+sym = "BLOBURL_blob"
+pretty = "blob URL"
+syntax_kind = "blob URL"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression object: (_) @object property: (property_identifier) @id)
+  (#eq? @id "revokeObjectURL")
+  (#match? @object "(^|[.])URL$"))
+'''
+slot = "recv"
+sym = "BLOBURL_blob"
+pretty = "blob URL"
+syntax_kind = "blob URL"

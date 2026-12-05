@@ -47,7 +47,7 @@ input_file: inputs/crossref/observer/topics__json
                 ],
                 "line": "Services.obs.addObserver(this, \"test-literal\");",
                 "context": "Observer.init",
-                "contextsym": ""
+                "contextsym": "Observer#init"
               },
               {
                 "lno": 17,
@@ -67,7 +67,7 @@ input_file: inputs/crossref/observer/topics__json
                 ],
                 "line": "Services.obs.notifyObservers(null, \"test-literal\");",
                 "context": "Observer.notify",
-                "contextsym": ""
+                "contextsym": "Observer#notify"
               }
             ]
           },
@@ -100,6 +100,13 @@ input_file: inputs/crossref/observer/topics__json
           "alignmentBytes": null,
           "ownVFPtrBytes": null,
           "bindingSlots": [
+            {
+              "slotKind": "send",
+              "slotLang": "js",
+              "implKind": null,
+              "ownerLang": "event",
+              "sym": "Observer#notify"
+            },
             {
               "slotKind": "send",
               "slotLang": "cpp",
@@ -242,7 +249,7 @@ input_file: inputs/crossref/observer/topics__json
                 ],
                 "line": "Services.obs.addObserver(this, TEST_TOPIC);",
                 "context": "Observer.init",
-                "contextsym": ""
+                "contextsym": "Observer#init"
               },
               {
                 "lno": 15,
@@ -252,11 +259,39 @@ input_file: inputs/crossref/observer/topics__json
                 ],
                 "line": "case TEST_TOPIC:",
                 "context": "Observer.observe",
-                "contextsym": ""
+                "contextsym": "Observer#observe"
               }
             ]
           }
-        ]
+        ],
+        "meta": {
+          "structured": 1,
+          "pretty": "test-js-topic",
+          "sym": "OBSTOPIC_test@2Djs@2Dtopic",
+          "type_pretty": null,
+          "kind": "event",
+          "subsystem": null,
+          "implKind": "event",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [
+            {
+              "slotKind": "recv",
+              "slotLang": "js",
+              "implKind": null,
+              "ownerLang": "event",
+              "sym": "Observer#observe"
+            }
+          ],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": []
+        }
       },
       "relation": "Queried",
       "quality": "ExplicitSymbol",

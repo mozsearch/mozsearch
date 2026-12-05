@@ -5,4 +5,7 @@ input_file: inputs/fancy/diagram/traverse/observer.cpp/uses__test_literal__dot
 ---
 digraph g {
   node[shape=box fontname="Courier New" fontsize=10]
+  "Observer#notify"[label="Observer#notify"]
+  "OBSTOPIC_test@2Dliteral"[label="test-literal"]
+  "Observer#notify" -> "OBSTOPIC_test@2Dliteral"
 }

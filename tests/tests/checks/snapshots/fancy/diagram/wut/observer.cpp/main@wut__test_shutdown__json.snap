@@ -63,6 +63,8 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown__json
       "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_": [
         "all"
       ]
-    }
+    },
+    "subsystems": {},
+    "lanes": "platform"
   }
 }

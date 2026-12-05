@@ -848,6 +848,13 @@ command = "wut"
 amend = true
 args.max-events = "$0"
 
+# (By platform, the default, or by subsystem: `wut-lanes:subsystem`.)
+[term.wut-lanes]
+[[term.wut-lanes.group.wut]]
+command = "wut"
+amend = true
+args.lanes = "$0"
+
 [term.wut-family]
 [[term.wut-family.group.wut]]
 command = "wut"
