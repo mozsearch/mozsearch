@@ -13,7 +13,14 @@ set -o pipefail # Check all commands in a pipeline
 # sizes, and the projects of PROJECTS (a list of their tsconfig.json or
 # jsconfig.json files, relative to ROOT), in its order (a file in several
 # projects has a document in each, the last of which is its analysis; see
-# scip-indexer).
+# scip-indexer).  A project whose line has a tab and "classic" after it is
+# indexed with --classic-scripts (its classic scripts are scripts, whose
+# top-level declarations are globals, ex: Firefox's preferences.js's
+# `gotoPref`, which privacy.mjs calls, though it uses
+# `ChromeUtils.importESModule`, which made it a CommonJS module to
+# TypeScript), after the others (whose CommonJS modules are, ex: DevTools'
+# `require()`ing modules), and the two indexes are one (concatenated, as SCIP
+# indexes can be).
 #
 # Usage: scip-typescript-index.sh ROOT PROJECTS OUTPUT [ONLY_FILES]
 
@@ -27,7 +34,29 @@ PROJECTS=$(realpath "$2")
 OUTPUT=$(realpath -m "$3")
 ONLY_FILES=${4:+$(realpath "$4")}
 
-mapfile -t PROJECT_LIST < "$PROJECTS"
+PLAIN=()
+CLASSIC=()
+while IFS=$'\t' read -r PROJECT MODE; do
+    [ -n "$PROJECT" ] || continue
+    if [ "${MODE:-}" = classic ]; then
+        CLASSIC+=("$PROJECT")
+    else
+        PLAIN+=("$PROJECT")
+    fi
+done < "$PROJECTS"
 cd "$ROOT"
-scip-typescript index --no-progress-bar --stable-type-ordering --max-file-byte-size 0 \
-    ${ONLY_FILES:+--only-files "$ONLY_FILES"} --output "$OUTPUT" "${PROJECT_LIST[@]}"
+index() {
+    scip-typescript index --no-progress-bar --stable-type-ordering --max-file-byte-size 0 \
+        ${ONLY_FILES:+--only-files "$ONLY_FILES"} "$@"
+}
+PARTS=()
+if [ ${#PLAIN[@]} -gt 0 ]; then
+    index --output "$OUTPUT.plain" "${PLAIN[@]}"
+    PARTS+=("$OUTPUT.plain")
+fi
+if [ ${#CLASSIC[@]} -gt 0 ]; then
+    index --classic-scripts --output "$OUTPUT.classic" "${CLASSIC[@]}"
+    PARTS+=("$OUTPUT.classic")
+fi
+cat "${PARTS[@]}" > "$OUTPUT"
+rm -f "${PARTS[@]}"
