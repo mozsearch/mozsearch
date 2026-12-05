@@ -43,8 +43,9 @@ QUEUE = "https://firefox-ci-tc.services.mozilla.com/api/queue/v1"
 USER_AGENT = "searchfox-cli/0.1"
 # The most screenshots an element keeps.
 MAX_SHOTS = 4
-# The most screenshots a document's view has.
-MAX_VIEW_SHOTS = 16
+# The most screenshots a document's view has (ex: preferences.xhtml's
+# panes, their sections, and their dialogs: 89).
+MAX_VIEW_SHOTS = 96
 
 
 def fetch(url):
@@ -193,6 +194,26 @@ def coverage(rect, size, regions):
     return min(1, covered / (cw * ch))
 
 
+def shown(rect, size, regions):
+    """How much of an element's box is in the image's screen parts (not past
+    its edges, ex: a pane's element below the fold, nor in hotpink)."""
+    x, y, w, h = rect
+    if w <= 0 or h <= 0:
+        return 0
+    inside = 0
+    for rx, ry, rw, rh in regions or [[0, 0, size[0], size[1]]]:
+        rx2, ry2 = min(rx + rw, size[0]), min(ry + rh, size[1])
+        ix = max(0, min(x + w, rx2) - max(x, rx, 0))
+        iy = max(0, min(y + h, ry2) - max(y, ry, 0))
+        inside += ix * iy
+    return min(1, inside / (w * h))
+
+
+# An element less shown than this isn't in a screenshot (ex: the privacy
+# pane's "Clear Data..." button, whose top 11 pixels are at its bottom).
+MIN_SHOWN = 0.5
+
+
 POPUP_TAGS = ("panel", "menupopup", "popup", "tooltip")
 
 
@@ -279,7 +300,7 @@ def main():
     for name, path in sorted(local.items()):
         with open(path) as f:
             note = json.load(f)
-        if note.get("version") not in (1, 2):
+        if note.get("version") not in (1, 2, 3):
             continue
         if note["version"] == 1:
             note["elements"] = uncovered_elements(note)
@@ -301,12 +322,17 @@ def main():
             "documents": docs,
         }
         area = size[0] * size[1]
-        by_shot[base] = note.get("elements", [])
         regions = note.get("regions", [])
-        for el in note.get("elements", []):
+        by_shot[base] = [
+            el for el in note.get("elements", []) if shown(el["rect"], size, regions) >= MIN_SHOWN
+        ]
+        for el in by_shot[base]:
             doc = docs[el["doc"]] if el.get("doc") is not None and el["doc"] < len(docs) else {}
             candidates.setdefault(el["id"], []).append(
                 (
+                    # (Wholly shown first, then the crops most the screen's,
+                    # then the smallest.)
+                    -round(shown(el["rect"], size, regions), 1),
                     -round(coverage(el["rect"], size, regions), 1),
                     area,
                     base,
@@ -317,21 +343,25 @@ def main():
                 )
             )
 
-    if args.analysis:
-        definers = analysis_definers(args.analysis)
-    else:
-        definers = source_definers(args.files_root, candidates.keys())
+    # With both, the analysis's definitions and, for ids it lacks, the
+    # sources' (ex: a partial analysis, a prototype's).
+    definers = analysis_definers(args.analysis) if args.analysis else {}
+    if args.files_root:
+        for element_id, defs in source_definers(
+            args.files_root, set(candidates) - set(definers)
+        ).items():
+            definers[element_id] = defs
 
     # The best few screenshots of each element: the smallest, one of each
     # configuration set.
     used = set()
     files = {}
     for element_id, cands in candidates.items():
-        # (The screenshots whose crops around it are most the screen's, not
-        # hotpink, then the smallest.)
-        cands.sort(key=lambda c: (c[0], c[1], c[2]))
+        # (The screenshots showing it whole, whose crops around it are most
+        # the screen's, not hotpink, then the smallest.)
+        cands.sort(key=lambda c: c[:4])
         chosen, combos = [], set()
-        for _, area, base, rect, doc_path, popup, tag in cands:
+        for _, _, area, base, rect, doc_path, popup, tag in cands:
             combo = tuple(shots[base]["combo"][:1])
             if combo in combos and len(cands) > MAX_SHOTS:
                 continue
@@ -401,7 +431,8 @@ def main():
             json.dump(
                 {
                     "meta": meta,
-                    "shots": {b: shots[b] for b in bases},
+                    # (In the configurations' order.)
+                    "shots": {b: shots[b] for b in sorted(bases)},
                     "elements": {
                         b: [
                             {
