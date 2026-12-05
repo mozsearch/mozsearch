@@ -549,6 +549,23 @@ async function handle(req, res) {
     return;
   }
 
+  // (UI screenshots' data, from UI_SCREENSHOTS, a directory
+  // scripts/ui-screenshots.py wrote, if it's given.)
+  match = pathname.match(/^\/[^/]+\/ui-screenshots\/(.+)$/);
+  if (match && process.env.UI_SCREENSHOTS) {
+    const root = path.resolve(process.env.UI_SCREENSHOTS);
+    const file = path.resolve(root, match[1]);
+    if (file.startsWith(root + path.sep) && fs.existsSync(file)) {
+      res.writeHead(200, {
+        "Content-Type": file.endsWith(".png") ? "image/png" : "application/json",
+      });
+      fs.createReadStream(file).pipe(res);
+    } else {
+      res.writeHead(404).end();
+    }
+    return;
+  }
+
   if (PIPELINE_SERVER && /^\/[^/]+\/query\//.test(pathname)) {
     await proxy(req, res, PIPELINE_SERVER);
     return;

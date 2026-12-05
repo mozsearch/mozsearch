@@ -4,6 +4,7 @@ use super::cmd_augment_results::AugmentResults;
 use super::cmd_batch_render::BatchRender;
 use super::cmd_block_diagram::BlockDiagram;
 use super::cmd_bug_comment::BugComment;
+use super::cmd_ui_view::UIView;
 use super::cmd_cat_html::CatHtml;
 use super::cmd_compile_results::CompileResults;
 use super::cmd_crash_set::CrashSet;
@@ -114,6 +115,9 @@ pub enum Command {
     TryReview(TryReview),
     LockRegions(LockRegions),
     BugComment(BugComment),
+    /// A document's screenshots, with its UI elements on them (see
+    /// `cmd_ui_view`).
+    UiView(UIView),
     Landings(Landings),
     RevAt(RevAt),
     HistoryGrep(HistoryGrepCommandArgs),

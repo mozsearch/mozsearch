@@ -42,6 +42,11 @@
 {% elsif results.TextFile.mime_type == "application/vnd.searchfox.rev-at+html" %}
 {%- comment %}(The head a tree's branch had at a time; see cmd_rev_at.rs.){% endcomment %}
     {{ results.TextFile.contents }}
+{% elsif results.TextFile.mime_type == "application/vnd.searchfox.ui-view+json" %}
+{%- comment %}(A document's screenshots, with its UI elements on them; see cmd_ui_view.rs and ui-screenshots.js.){% endcomment %}
+<script type="application/json" data-global="UI_VIEW">{{ results.TextFile.contents | escape_script_json }}</script>
+<div id="ui-view" class="ui-view"></div>
+<script defer src="/{{tree}}/static/js/ui-screenshots.js"></script>
 {% elsif results.TextFile.mime_type == "text/x-dot" %}
 <pre>{{ results.TextFile.contents | escape }}</pre>
 {% else %}

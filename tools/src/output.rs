@@ -423,8 +423,15 @@ pub fn generate_footer(
         "coverage-history.js",
         "query-frames.js",
     ];
+    // (Markup's and JS's listings' UI elements' screenshots; see
+    // static/js/ui-screenshots.js.)
+    let ui_screenshots = [".xhtml", ".html", ".htm", ".xul", ".js", ".mjs"]
+        .iter()
+        .any(|extension| path.ends_with(extension))
+        .then_some("ui-screenshots.js");
     let script_tags: Vec<_> = scripts
         .iter()
+        .chain(ui_screenshots.iter())
         .map(|s| {
             F::T(format!(
                 r#"<script src="/{}/static/js/{}"></script>"#,

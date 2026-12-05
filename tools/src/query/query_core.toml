@@ -947,6 +947,15 @@ args.threads = "$0"
 command = "bug-comment"
 args.positional = "$0"
 
+# A document's screenshots, with its UI elements on them (a prototype:
+# "browser/base/content/browser.xhtml"; see cmd_ui_view.rs and
+# static/js/ui-screenshots.js), whose context menus go to the code they run,
+# their diagrams, and the tests clicking them.
+[term.ui-view]
+[[term.ui-view.group.ui-view]]
+command = "ui-view"
+args.positional = "$0"
+
 # The head the tree's branch had at a time, roughly ("2024-08-30", or
 # "2024-08-30T07:26Z"; see cmd_rev_at.rs), which /search goes through to (see
 # dwim.toml's "rev-at").
@@ -1165,6 +1174,9 @@ output = "result"
 output = "result"
 
 [group.bug-comment]
+output = "result"
+
+[group.ui-view]
 output = "result"
 
 [group.rev-at]

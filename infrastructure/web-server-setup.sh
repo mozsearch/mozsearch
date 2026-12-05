@@ -69,6 +69,7 @@ do
     mkdir -p $DOCROOT/raw-analysis/$TREE_NAME
     mkdir -p $DOCROOT/raw/$TREE_NAME
     mkdir -p $DOCROOT/hyperblame/$TREE_NAME
+    mkdir -p $DOCROOT/ui-screenshots/$TREE_NAME
     mkdir -p $DOCROOT/file-lists/$TREE_NAME/file-lists
 
     ln -s $WORKING/$TREE_NAME/file $DOCROOT/file/$TREE_NAME/source
@@ -76,6 +77,7 @@ do
     ln -s $WORKING/$TREE_NAME/analysis $DOCROOT/raw-analysis/$TREE_NAME/raw-analysis
     ln -s $WORKING/$TREE_NAME/raw $DOCROOT/raw/$TREE_NAME/raw
     ln -s $WORKING/$TREE_NAME/hyperblame $DOCROOT/hyperblame/$TREE_NAME/hyperblame
+    ln -s $WORKING/$TREE_NAME/ui-screenshots $DOCROOT/ui-screenshots/$TREE_NAME/ui-screenshots
 
     for FILE_LIST in repo-files objdir-files; do
         ln -s $WORKING/$TREE_NAME/$FILE_LIST $DOCROOT/file-lists/$TREE_NAME/file-lists/$FILE_LIST

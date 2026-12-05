@@ -1904,6 +1904,21 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
           diagrammableSyms.push(symInfo);
         }
 
+        // A UI element's screenshots, the whole screenshot with it outlined
+        // (see ui-screenshots.js).
+        const uiShots = window.UIScreenshots?.entriesFor(sym);
+        if (uiShots) {
+          jumpMenuItems.push(new MenuItem({
+            html: this.fmt("Show <strong>_</strong> in a screenshot", `#${uiShots.id}`),
+            action: () => {
+              this.hide();
+              UIScreenshots.lightbox(uiShots.id, uiShots.entries, uiShots.data, 0);
+            },
+            icon: "docs",
+            section: "jumps",
+          }));
+        }
+
         // Define a helper we can also use for the binding slots below.
         const jumpify = (jumpref, pretty) => {
           // The symbol's documentation on other sites (ex: MDN's page for a

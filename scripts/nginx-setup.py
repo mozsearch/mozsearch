@@ -549,6 +549,19 @@ for repo in config['trees']:
         'gunzip on;',
     ])
 
+    # UI screenshots and their elements' boxes, by file (see
+    # ui-screenshots.py and static/js/ui-screenshots.js), if the tree has
+    # them.
+    location(f'/{repo}/ui-screenshots', [
+        f'root {doc_root};',
+        'try_files /ui-screenshots/$uri =404;',
+        'types { image/png png; application/json json; }',
+        'default_type application/octet-stream;',
+        'add_header Cache-Control "must-revalidate";',
+        'gzip_static always;',
+        'gunzip on;',
+    ])
+
     # The token-centric blame's data files for the tip's source listings; see
     # `format::hyperblame_files`.  (The web-server generates them for other
     # revisions under `rev-hyperblame`.)

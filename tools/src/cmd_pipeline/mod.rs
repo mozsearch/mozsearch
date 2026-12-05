@@ -18,6 +18,7 @@ mod cmd_block_diagram;
 mod cmd_cat_html;
 mod cmd_compile_results;
 pub mod cmd_bug_comment;
+pub mod cmd_ui_view;
 pub mod cmd_crash_set;
 pub mod cmd_lock_held;
 pub mod cmd_try_review;

@@ -5,3 +5,5 @@
 {{ graph.graph }}
 <script type="application/json" data-global="GRAPH_EXTRA" data-append>{{ graph.extra | json_script }}</script>
 {% endfor %}
+{%- comment %}(Its UI elements' screenshots, for their nodes' menus; see ui-screenshots.js.){% endcomment %}
+<script defer src="/{{tree}}/static/js/ui-screenshots.js"></script>

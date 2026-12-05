@@ -299,6 +299,12 @@ if should_perform "semantic-analyze"; then
     $MOZSEARCH_PATH/scripts/semantic-analyze.sh $CONFIG_FILE $TREE_NAME || handle_tree_error "semantic-analyze.sh"
 fi
 
+# (Its UI screenshots, once its markup's UI elements are analyzed, by the
+# files defining them; see ui-screenshots.sh.)
+if should_perform "ui-screenshots"; then
+    $MOZSEARCH_PATH/scripts/ui-screenshots.sh $CONFIG_REPO $CONFIG_FILE $TREE_NAME || handle_tree_error "ui-screenshots.sh"
+fi
+
 if should_perform "spec-analyze"; then
     $MOZSEARCH_PATH/scripts/spec-analyze.sh $CONFIG_REPO $CONFIG_FILE $TREE_NAME || handle_tree_error "spec-analyze.sh"
 fi

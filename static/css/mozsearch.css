@@ -9266,3 +9266,140 @@ mark.tr-indent-added {
 .tr-hunk-head .review-strip {
   margin-inline-start: 0.4em;
 }
+
+/* UI screenshots (see static/js/ui-screenshots.js): an element's crop, which
+   a hovered id shows, and the lightbox with the whole screenshot; the outline
+   is blue with a white halo, since the screenshots' parts which aren't the
+   screen's are hotpink. */
+.ui-shot-has {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.ui-shot-card {
+  position: absolute;
+  z-index: 1000;
+  background: var(--color-bg, #fff);
+  border: 1px solid #8f8f9d;
+  border-radius: 4px;
+  padding: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+.ui-shot-caption {
+  font-size: 12px;
+  max-width: 360px;
+  margin-top: 4px;
+}
+.ui-shot-crop {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 1px solid #cfcfd8;
+  background-color: #fff;
+  background-repeat: no-repeat;
+  cursor: zoom-in;
+}
+.ui-shot-outline {
+  position: absolute;
+  border: 2px solid #0060df;
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+  pointer-events: none;
+}
+.ui-shot-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.78);
+  cursor: zoom-out;
+}
+.ui-shot-lightbox figure {
+  margin: 0;
+}
+.ui-shot-frame {
+  position: relative;
+}
+.ui-shot-frame img {
+  display: block;
+}
+.ui-shot-lightbox figcaption {
+  max-width: 92vw;
+  margin-top: 8px;
+  color: #fff;
+  font-size: 13px;
+}
+.ui-shot-lightbox .ui-shot-outline {
+  border-width: 3px;
+}
+
+/* A UI view (`ui-view:` queries; see ui-screenshots.js's `UIView`). */
+.ui-view-note {
+  color: #5b5b66;
+}
+.ui-view-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+.ui-view-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: none;
+  width: 168px;
+  padding: 4px;
+  border: 2px solid transparent;
+  background: none;
+  font-size: 11px;
+  cursor: pointer;
+}
+.ui-view-thumb.selected {
+  border-color: #0060df;
+}
+.ui-view-thumb img {
+  max-width: 160px;
+  max-height: 100px;
+  object-fit: contain;
+}
+.ui-view-stage {
+  margin-top: 8px;
+}
+.ui-view-box {
+  position: absolute;
+  padding: 0;
+  border: 1px solid transparent;
+  background: none;
+  cursor: pointer;
+}
+.ui-view-box:hover,
+.ui-view-box:focus {
+  border: 2px solid #0060df;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+.ui-view-menu {
+  position: absolute;
+  z-index: 1000;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  background: var(--color-bg, #fff);
+  border: 1px solid #8f8f9d;
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  font-size: 13px;
+}
+.ui-view-menu li a {
+  display: block;
+  padding: 3px 12px;
+}
+.ui-view-menu-header {
+  padding: 3px 12px;
+  font-weight: bold;
+}
+.wut-ui-shot .wut-ui-tag::after {
+  content: " · screenshot";
+  color: #0060df;
+}

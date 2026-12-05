@@ -564,6 +564,17 @@ class WutView {
       label.textContent = `“${ui.label}”`;
       node.append(label);
     }
+    // (Its screenshot's crop, when it's hovered, and "Show #id in a
+    // screenshot" in its menu; see ui-screenshots.js.)
+    const id = block.syms[0].slice("UI_".length);
+    window.UIScreenshots?.forId(id).then(found => {
+      if (!found) {
+        return;
+      }
+      node.classList.add("wut-ui-shot");
+      node.addEventListener("mouseenter", () => UIScreenshots.hoverSoon(node, id, found.data));
+      node.addEventListener("mouseleave", () => UIScreenshots.unhoverSoon());
+    });
   }
 
   clusterPath(block, currentTree) {

@@ -21,6 +21,7 @@ use crate::{
 use super::{
     cmd_augment_results::AugmentResultsCommand, cmd_batch_render::BatchRenderCommand,
     cmd_block_diagram::BlockDiagramCommand, cmd_bug_comment::BugCommentCommand,
+    cmd_ui_view::UIViewCommand,
     cmd_crash_set::CrashSetCommand, cmd_crash_stack::CrashStackCommand,
     cmd_dataflow::DataflowCommand, cmd_format_symbols::FormatSymbolsCommand,
     cmd_fuse_crossrefs::FuseCrossrefsCommand, cmd_history_grep::HistoryGrepCommand,
@@ -113,6 +114,7 @@ pub fn fab_command_from_opts(
         (Command::TryReview(c), _) => Ok(Box::new(TryReviewCommand { args: c })),
         (Command::LockRegions(c), _) => Ok(Box::new(LockRegionsCommand { args: c })),
         (Command::BugComment(c), _) => Ok(Box::new(BugCommentCommand { args: c })),
+        (Command::UiView(c), _) => Ok(Box::new(UIViewCommand { args: c })),
         (Command::Landings(l), _) => Ok(Box::new(LandingsCommand { args: l })),
         (Command::RevAt(r), _) => Ok(Box::new(RevAtCommand { args: r })),
 
