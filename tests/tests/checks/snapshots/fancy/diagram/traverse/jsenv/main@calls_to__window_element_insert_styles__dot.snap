@@ -1,0 +1,11 @@
+---
+source: src/bin/test-index.rs
+expression: "&fb.contents"
+input_file: inputs/fancy/diagram/traverse/jsenv/calls_to__window_element_insert_styles__dot
+---
+digraph g {
+  node[shape=box fontname="Courier New" fontsize=10]
+  "S_js_typescript_test-ts/jsenv/window/window-context.js/onWindowLoad()."[label="onWindowLoad"]
+  "S_js_typescript_test-ts/jsenv/window/window-elements.js/WindowElement#insertStyles()."[label="WindowElement::insertStyles"]
+  "S_js_typescript_test-ts/jsenv/window/window-context.js/onWindowLoad()." -> "S_js_typescript_test-ts/jsenv/window/window-elements.js/WindowElement#insertStyles()."
+}

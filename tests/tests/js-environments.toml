@@ -5,7 +5,11 @@
 # ex: jsenv-pages/), with Test262's.
 load_globals = ["xpcshell", "js-shell"]
 # (Its helpers are in a function it calls at once.)
-unwrap = ["jsenv/shell/shell.js", "testing/web-platform/tests/resources/testharness.js"]
+unwrap = [
+  "jsenv/shell/shell.js",
+  "jsenv/window/window-elements.js",
+  "testing/web-platform/tests/resources/testharness.js",
+]
 
 [[flavors]]
 name = "xpcshell"
@@ -64,10 +68,13 @@ lib = ["ESNext", "WebWorker"]
 [globals.js-shell]
 lib = ["ESNext"]
 
-# A chrome document (files/jsenv/window/), which isn't a test: its scripts,
+# A chrome document (files/jsenv/window/), which isn't a test: its prelude's
+# script (as Firefox's customElements.js) and those it loads, its scripts,
 # through its #include, and those its scripts load, in its global.
 [[documents]]
 name = "chrome"
 include = ["jsenv/window/*.xhtml"]
 exclude = ["**/*.inc.xhtml"]
 global = "browser-window"
+prelude = ["jsenv/window/window-elements.js"]
+

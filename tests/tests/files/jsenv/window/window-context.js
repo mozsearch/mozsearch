@@ -4,3 +4,7 @@
 function onWindowCommand() {
   return gWindowState.open();
 }
+
+function onWindowLoad() {
+  return WindowElement.insertStyles();
+}

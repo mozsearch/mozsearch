@@ -52,7 +52,7 @@ pub struct Rules {
 /// preprocessor's, ex: browser.xhtml's of browser-context.inc.xhtml, whose
 /// script is browser-context.js), and the scripts they load into it (the
 /// subscript loader's, and lazy script getters', ex: browser.js's of
-/// browser-siteIdentity.js).
+/// browser-siteIdentity.js), after its `prelude`'s.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocumentRule {
@@ -63,6 +63,13 @@ pub struct DocumentRule {
     pub global: String,
     #[serde(default)]
     pub shipped: bool,
+    /// The scripts the platform loads into each of its documents before
+    /// their own, by URL (or path), and the scripts they load (ex: Firefox's
+    /// customElements.js, which CustomElementsListener.sys.mjs's subscript
+    /// loader loads into each system-principal document once its root element
+    /// is inserted, and which loads its custom elements' scripts).
+    #[serde(default)]
+    pub prelude: Vec<String>,
 }
 
 /// Globs' set (`*` not matching `/`; an invalid glob matching nothing).

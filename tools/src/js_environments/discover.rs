@@ -38,6 +38,9 @@ pub enum Role {
     Include,
     /// A script another loads (`importScripts`, the subscript loader, `load()`).
     Loaded,
+    /// A script the platform loads into a document before its own (see
+    /// `rules::DocumentRule::prelude`).
+    Prelude,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -469,15 +472,36 @@ impl<'a> Discoverer<'a> {
                         && (!rule.shipped || self.inputs.shipped.contains(page.as_str()))
                 });
             if let Some((rule, _)) = matched {
-                self.document_environment(page, &rule.global, &rule.name);
+                self.document_environment(page, rule);
             }
         }
     }
 
-    /// A document's environment: its page's, with its `#include`s' scripts
-    /// (see `included_scripts`).
-    fn document_environment(&mut self, page: &str, global: &str, flavor: &str) -> Option<usize> {
-        self.page_environment_with(page, global, flavor, None, 0, true)
+    /// A document's environment: its rule's prelude's scripts (see
+    /// `rules::DocumentRule::prelude`), and its page's, with its `#include`s'
+    /// scripts (see `included_scripts`).
+    fn document_environment(
+        &mut self,
+        page: &str,
+        rule: &super::rules::DocumentRule,
+    ) -> Option<usize> {
+        let mut prelude = vec![];
+        for url in &rule.prelude {
+            let resolved = self
+                .resolve(url, dir_of(page), false)
+                .or_else(|| self.inputs.files.contains(url).then(|| url.clone()));
+            match resolved {
+                Some(path) => prelude.push(Script {
+                    path,
+                    role: Role::Prelude,
+                    module: false,
+                    inline: vec![],
+                    from: None,
+                }),
+                None => self.note(page, 0, "Prelude", Some(url.clone())),
+            }
+        }
+        self.page_environment_with(page, &rule.global, &rule.name, None, 0, Some(prelude))
     }
 
     /// A page's environment: its scripts (and the environments of its frames
@@ -490,10 +514,11 @@ impl<'a> Discoverer<'a> {
         parent: Option<(usize, Started)>,
         depth: usize,
     ) -> Option<usize> {
-        self.page_environment_with(page, global, flavor, parent, depth, false)
+        self.page_environment_with(page, global, flavor, parent, depth, None)
     }
 
-    /// `page_environment`, with its `#include`s' scripts, if `includes`.
+    /// `page_environment`, for a document (see `document_environment`): with
+    /// its prelude's scripts first, and its `#include`s' scripts.
     fn page_environment_with(
         &mut self,
         page: &str,
@@ -501,8 +526,9 @@ impl<'a> Discoverer<'a> {
         flavor: &str,
         parent: Option<(usize, Started)>,
         depth: usize,
-        includes: bool,
+        document: Option<Vec<Script>>,
     ) -> Option<usize> {
+        let includes = document.is_some();
         let scan = self.page_scan(page)?.clone();
         let wpt = flavor == "wpt";
         let base_dir = match &scan.base {
@@ -511,7 +537,7 @@ impl<'a> Discoverer<'a> {
             }
             _ => dir_of(page).to_string(),
         };
-        let mut scripts: Vec<Script> = vec![];
+        let mut scripts: Vec<Script> = document.unwrap_or_default();
         let mut inline: Vec<(u32, u32)> = vec![];
         let source = self.read(page).unwrap_or_default();
         // (Its `#include`s' scripts, by their directives' lines, before its
@@ -557,9 +583,10 @@ impl<'a> Discoverer<'a> {
         for (_, more) in included {
             scripts.extend(more);
         }
-        // (A script once, where it's first.)
-        let mut seen_scripts: HashSet<(String, Role)> = HashSet::new();
-        scripts.retain(|s| seen_scripts.insert((s.path.clone(), s.role)));
+        // (A script once, where it's first, ex: a prelude's script a page
+        // loads too; the page's inline scripts, at its path, apart.)
+        let mut seen_scripts: HashSet<(String, bool)> = HashSet::new();
+        scripts.retain(|s| seen_scripts.insert((s.path.clone(), s.role == Role::Inline)));
         if let Some(s) = scripts.iter_mut().find(|s| s.role == Role::Inline) {
             s.inline = inline;
         } else if !scan.handlers.is_empty() {
@@ -1688,11 +1715,14 @@ mod tests {
         })
     }
 
-    /// A shipped chrome document's environment: its scripts through its
-    /// `#include`s, in order (an included file's at its directive), and the
-    /// scripts they load into it, the subscript loader's and lazy script
-    /// getters' (after the loading script); but not documents which aren't
-    /// shipped (ex: a test's), nor included files as documents of their own.
+    /// A shipped chrome document's environment: its prelude's scripts and
+    /// what they load (customElements.js's custom elements' scripts, by a
+    /// loop's variable, and lazily, by an element creation callback's), its
+    /// scripts through its `#include`s, in order (an included file's at its
+    /// directive), and the scripts they load into it, the subscript loader's
+    /// and lazy script getters' (after the loading script); a prelude's
+    /// script the page loads too once; but not documents which aren't shipped
+    /// (ex: a test's), nor included files as documents of their own.
     #[test]
     fn test_documents() {
         let rules = Rules::parse(
@@ -1701,16 +1731,39 @@ mod tests {
 name = "browser-window"
 include = ["browser/base/content/browser.xhtml"]
 global = "browser-window"
+prelude = ["chrome://global/content/customElements.js"]
 [[documents]]
 name = "chrome"
 include = ["browser/**/*.xhtml", "browser/**/*.html"]
 exclude = ["**/*.inc.xhtml"]
 global = "chrome-window"
 shipped = true
+prelude = ["chrome://global/content/customElements.js"]
 "#,
         )
         .unwrap();
         let tree: BTreeMap<&str, &str> = [
+            (
+                "toolkit/content/customElements.js",
+                concat!(
+                    "(() => {\n",
+                    "  for (let [tag, script] of [[\"menulist\", \"chrome://global/content/elements/menulist.js\"]]) {\n",
+                    "    customElements.setElementCreationCallback(tag, () => {\n",
+                    "      Services.scriptloader.loadSubScript(script, window);\n",
+                    "    });\n",
+                    "  }\n",
+                    "  for (let script of [\"chrome://global/content/elements/button.js\"]) {\n",
+                    "    Services.scriptloader.loadSubScript(script, window);\n",
+                    "  }\n",
+                    "})();\n",
+                ),
+            ),
+            ("toolkit/content/widgets/menulist.js", "{ class MozMenuList {} }\n"),
+            ("toolkit/content/widgets/button.js", "{ class MozButton {} }\n"),
+            (
+                "browser/components/dialog/dialog.xhtml",
+                "<script src=\"chrome://global/content/customElements.js\"/>\n",
+            ),
             (
                 "browser/base/content/browser.xhtml",
                 concat!(
@@ -1778,6 +1831,22 @@ shipped = true
                 "chrome://browser/content/places/interactionsViewer.js",
                 "browser/components/places/metadataViewer/interactionsViewer.js",
             ),
+            (
+                "chrome://global/content/customElements.js",
+                "toolkit/content/customElements.js",
+            ),
+            (
+                "chrome://global/content/elements/menulist.js",
+                "toolkit/content/widgets/menulist.js",
+            ),
+            (
+                "chrome://global/content/elements/button.js",
+                "toolkit/content/widgets/button.js",
+            ),
+            (
+                "chrome://browser/content/dialog.xhtml",
+                "browser/components/dialog/dialog.xhtml",
+            ),
         ];
         let discovery = discover_tree_with_urls(&rules, &tree, None, &urls);
         let envs: Vec<(String, String, String, Vec<String>)> = discovery
@@ -1810,6 +1879,9 @@ shipped = true
                     "browser-window".to_string(),
                     "browser-window".to_string(),
                     vec![
+                        "customElements.js Prelude".to_string(),
+                        "menulist.js Loaded".to_string(),
+                        "button.js Loaded".to_string(),
                         "global-scripts.js Page".to_string(),
                         "browser-sets.js Loaded".to_string(),
                         "browser-context.js Page".to_string(),
@@ -1818,10 +1890,25 @@ shipped = true
                     ]
                 ),
                 (
+                    "browser/components/dialog/dialog.xhtml".to_string(),
+                    "chrome".to_string(),
+                    "chrome-window".to_string(),
+                    vec![
+                        "customElements.js Prelude".to_string(),
+                        "menulist.js Loaded".to_string(),
+                        "button.js Loaded".to_string(),
+                    ]
+                ),
+                (
                     "browser/components/places/metadataViewer/interactionsViewer.html".to_string(),
                     "chrome".to_string(),
                     "chrome-window".to_string(),
-                    vec!["interactionsViewer.js Page module".to_string()]
+                    vec![
+                        "customElements.js Prelude".to_string(),
+                        "menulist.js Loaded".to_string(),
+                        "button.js Loaded".to_string(),
+                        "interactionsViewer.js Page module".to_string()
+                    ]
                 ),
             ]
         );

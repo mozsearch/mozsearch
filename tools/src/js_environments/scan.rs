@@ -729,6 +729,117 @@ fn literal_value(node: Node, source: &str) -> Option<String> {
     }
 }
 
+/// The array literal an expression is: itself, or a variable's, by its
+/// declaration (`const NAME = [...]`) in a block around `at` (or the
+/// program's top level), before it.
+fn array_literal<'t>(node: Node<'t>, at: Node<'t>, source: &str) -> Option<Node<'t>> {
+    match node.kind() {
+        "array" => Some(node),
+        "parenthesized_expression" => array_literal(node.named_child(0)?, at, source),
+        "identifier" => {
+            let name = &source[node.byte_range()];
+            let mut scope = at.parent();
+            while let Some(block) = scope {
+                if matches!(block.kind(), "statement_block" | "program") {
+                    for i in 0..block.named_child_count() {
+                        let Some(statement) = block.named_child(i as u32) else {
+                            continue;
+                        };
+                        if statement.start_byte() >= at.start_byte() {
+                            break;
+                        }
+                        if !matches!(
+                            statement.kind(),
+                            "lexical_declaration" | "variable_declaration"
+                        ) {
+                            continue;
+                        }
+                        for j in 0..statement.named_child_count() {
+                            let Some(declarator) = statement.named_child(j as u32) else {
+                                continue;
+                            };
+                            if declarator.kind() == "variable_declarator"
+                                && declarator
+                                    .child_by_field_name("name")
+                                    .is_some_and(|n| &source[n.byte_range()] == name)
+                                && let Some(value) = declarator.child_by_field_name("value")
+                                && value.kind() == "array"
+                            {
+                                return Some(value);
+                            }
+                        }
+                    }
+                }
+                scope = block.parent();
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// An array literal's items (not its comments, nor its holes' commas).
+fn array_items(array: Node) -> Vec<Node> {
+    (0..array.named_child_count())
+        .filter_map(|i| array.named_child(i as u32))
+        .filter(|item| item.kind() != "comment")
+        .collect()
+}
+
+/// The string literals a variable takes, if it's a `for ... of` loop's over
+/// an array literal (or a variable's, see `array_literal`) of them, around
+/// `node`, its use: ex: customElements.js's `for (let script of ["...",
+/// ...]) { loadSubScript(script, window); }`, or a destructuring loop's
+/// `for (let [tag, script] of [["tag", "..."], ...])`'s `script`.
+fn loop_literals(node: Node, source: &str) -> Option<Vec<String>> {
+    if node.kind() != "identifier" {
+        return None;
+    }
+    let name = &source[node.byte_range()];
+    let mut ancestor = node.parent();
+    while let Some(statement) = ancestor {
+        ancestor = statement.parent();
+        if statement.kind() != "for_in_statement"
+            || !statement
+                .child_by_field_name("operator")
+                .is_some_and(|o| &source[o.byte_range()] == "of")
+        {
+            continue;
+        }
+        let (Some(left), Some(right)) = (
+            statement.child_by_field_name("left"),
+            statement.child_by_field_name("right"),
+        ) else {
+            continue;
+        };
+        // (Its place in the loop's pattern: the whole item, or an index.)
+        let index = match left.kind() {
+            "identifier" if &source[left.byte_range()] == name => None,
+            "array_pattern" => match array_items(left)
+                .iter()
+                .position(|n| n.kind() == "identifier" && &source[n.byte_range()] == name)
+            {
+                Some(index) => Some(index),
+                None => continue,
+            },
+            _ => continue,
+        };
+        let array = array_literal(right, statement, source)?;
+        let values: Vec<String> = array_items(array)
+            .into_iter()
+            .filter_map(|item| match index {
+                None => literal_value(item, source),
+                Some(index) if item.kind() == "array" => {
+                    literal_value(*array_items(item).get(index)?, source)
+                }
+                Some(_) => None,
+            })
+            .collect();
+        return (!values.is_empty()).then_some(values);
+    }
+    None
+}
+
 fn callee_name<'a>(node: Node, source: &'a str) -> (&'a str, Option<&'a str>) {
     // (A call's or construction's function: its name, and its object's text
     // if it's a member.)
@@ -832,6 +943,19 @@ pub fn scan_script(source: &str, first_line: u32) -> Vec<Load> {
             continue;
         }
         for arg in taken {
+            // (A loop's variable over literals, a load of each.)
+            if let Some(values) = literal_value(*arg, source)
+                .is_none()
+                .then(|| loop_literals(*arg, source))
+                .flatten()
+            {
+                loads.extend(values.into_iter().map(|value| Load {
+                    kind,
+                    literal: Some(value),
+                    line,
+                }));
+                continue;
+            }
             loads.push(Load {
                 kind,
                 literal: literal_value(*arg, source),
@@ -1057,6 +1181,44 @@ const m = await import("./lazy.mjs");
                 (LoadKind::Import, lit("./fixture_FIXTURE.js"), 11),
                 (LoadKind::Import, lit("../reexported.mjs"), 12),
                 (LoadKind::Import, lit("./lazy.mjs"), 13),
+            ]
+        );
+    }
+
+    /// A loop's variable over an array literal of URLs (or a variable's), as
+    /// customElements.js loads its custom elements' scripts, is a load of
+    /// each; but not a loop's over something else, nor another variable.
+    #[test]
+    fn test_scan_loop_literals() {
+        let script = r#"
+for (let script of ["a.js", "b.js"]) {
+  Services.scriptloader.loadSubScript(script, window);
+}
+for (let [tag, script] of [["x-c", "c.js"], ["x-d", "d.js"]]) {
+  customElements.setElementCreationCallback(tag, () => {
+    Services.scriptloader.loadSubScript(script, window);
+  });
+}
+const LIST = ["e.js"];
+for (const url of LIST) Services.scriptloader.loadSubScript(url, this);
+for (let url of computed()) Services.scriptloader.loadSubScript(url, this);
+for (let [tag, script] of [["x-f", "f.js"]]) Services.scriptloader.loadSubScript(other, this);
+"#;
+        let loads: Vec<(LoadKind, Option<String>, u32)> = scan_script(script, 1)
+            .into_iter()
+            .map(|l| (l.kind, l.literal, l.line))
+            .collect();
+        let lit = |s: &str| Some(s.to_string());
+        assert_eq!(
+            loads,
+            vec![
+                (LoadKind::SubScript, lit("a.js"), 3),
+                (LoadKind::SubScript, lit("b.js"), 3),
+                (LoadKind::SubScript, lit("c.js"), 7),
+                (LoadKind::SubScript, lit("d.js"), 7),
+                (LoadKind::SubScript, lit("e.js"), 11),
+                (LoadKind::SubScript, None, 12),
+                (LoadKind::SubScript, None, 13),
             ]
         );
     }

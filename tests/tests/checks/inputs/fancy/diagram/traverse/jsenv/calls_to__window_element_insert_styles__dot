@@ -1,0 +1,1 @@
+crossref-lookup 'S_js_typescript_test-ts/jsenv/window/window-elements.js/WindowElement#insertStyles().' | traverse --edge=uses | graph --format=raw-dot --hier=flat
