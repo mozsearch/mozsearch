@@ -165,6 +165,16 @@ input_file: inputs/crossref/observer/topics__json
                 "line": "aObs->NotifyObservers(nullptr, NS_TEST_SHUTDOWN_TOPIC, nullptr);",
                 "context": "observer_test::Shutdown",
                 "contextsym": "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE"
+              },
+              {
+                "lno": 52,
+                "bounds": [
+                  35,
+                  57
+                ],
+                "line": "aService->NotifyObservers(nullptr, NS_TEST_SHUTDOWN_TOPIC, nullptr);",
+                "context": "observer_test::ShutdownSoon::(lambda1)",
+                "contextsym": "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_"
               }
             ]
           }
@@ -194,6 +204,13 @@ input_file: inputs/crossref/observer/topics__json
               "implKind": null,
               "ownerLang": "event",
               "sym": "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE"
+            },
+            {
+              "slotKind": "send",
+              "slotLang": "cpp",
+              "implKind": null,
+              "ownerLang": "event",
+              "sym": "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_"
             }
           ],
           "ontologySlots": [],

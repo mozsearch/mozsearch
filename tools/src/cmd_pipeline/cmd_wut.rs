@@ -15,7 +15,7 @@
 //! the files sending them, the nodes of each traversal (`senders`, from the
 //! uses traversal, and `receivers`), and the nodes' platform families, by
 //! their definitions' files (see `AbstractServer::path_platforms`; none for
-//! files with no platform data).
+//! files with no platform data), or a lambda's by its creator's.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -357,8 +357,15 @@ impl PipelineCommand for WutCommand {
         let mut platforms: BTreeMap<Ustr, Vec<Ustr>> = BTreeMap::new();
         let mut file_platforms: HashMap<String, Vec<Ustr>> = HashMap::new();
         for sym in graph_nodes(&output) {
+            // (A lambda has no definitions or declarations, but its uses, so
+            // its platforms are those of the function making it, its
+            // `lambdaCreator`, or of that one's, for a lambda in a lambda.)
             let mut paths: BTreeSet<String> = BTreeSet::new();
-            if let Some(info) = server.crossref_lookup(&sym).await? {
+            let mut current = sym;
+            for _ in 0..8 {
+                let Some(info) = server.crossref_lookup(&current).await? else {
+                    break;
+                };
                 for hits in [&info.definitions, &info.declarations] {
                     if paths.is_empty() {
                         paths.extend(
@@ -368,6 +375,15 @@ impl PipelineCommand for WutCommand {
                                 .map(|hits| hits.path.to_string()),
                         );
                     }
+                }
+                let creator = info
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.extra.get("lambdaCreator"))
+                    .and_then(Value::as_str);
+                match creator {
+                    Some(creator) if paths.is_empty() => current = ustr(creator),
+                    _ => break,
                 }
             }
             if paths.is_empty()

@@ -40,4 +40,18 @@ void Shutdown(ObserverService* aObs) {
   aObs->NotifyObservers(nullptr, NS_TEST_SHUTDOWN_TOPIC, nullptr);
 }
 
+// A lambda notifying observers of test-shutdown, which has no definitions
+// (but its uses), so a wut diagram's platforms for it are its creator's; it's
+// passed to a function the tree doesn't define, so it isn't known when it's
+// called, and diagrams keep it (see traverse's `fold_lambdas`).
+void Dispatch(void (*aFunction)(ObserverService*), ObserverService* aObs);
+
+void ShutdownSoon(ObserverService* aObs) {
+  Dispatch(
+      [](ObserverService* aService) {
+        aService->NotifyObservers(nullptr, NS_TEST_SHUTDOWN_TOPIC, nullptr);
+      },
+      aObs);
+}
+
 }  // namespace observer_test

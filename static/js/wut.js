@@ -37,7 +37,9 @@ function wutLane(families) {
   if (!families || !families.length) {
     return { key: "none", label: "No platform data", order: 90, families: null };
   }
-  if (families.includes("all")) {
+  // (Or every family, ex: a symbol defined in each platform's copy of a
+  // generated file, `__GENERATED__/__PLATFORM__/`.)
+  if (families.includes("all") || WUT_FAMILIES.every(family => families.includes(family))) {
     return { key: "all", label: "All platforms", order: 80, families: null };
   }
   const known = WUT_FAMILIES.filter(family => families.includes(family));

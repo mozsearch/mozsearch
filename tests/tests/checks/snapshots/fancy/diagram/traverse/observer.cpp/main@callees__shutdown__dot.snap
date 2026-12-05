@@ -8,6 +8,10 @@ digraph g {
   "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE"[label="observer_test::Shutdown"]
   "OBSTOPIC_test@2Dshutdown"[label="test-shutdown"]
   "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE" -> "OBSTOPIC_test@2Dshutdown"
+  "_ZN13observer_test12ShutdownSoonEPNS_15ObserverServiceE"[label="observer_test::ShutdownSoon"]
+  "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_"[label="observer_test::ShutdownSoon::(lambda1)"]
+  "_ZN13observer_test12ShutdownSoonEPNS_15ObserverServiceE" -> "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_"
   "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"[label="observer_test::Observer::Observe"]
   "OBSTOPIC_test@2Dshutdown" -> "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"
+  "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_" -> "OBSTOPIC_test@2Dshutdown"
 }

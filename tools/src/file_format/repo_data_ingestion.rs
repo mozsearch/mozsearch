@@ -945,11 +945,19 @@ impl RepoIngestion {
     /// files register, ex: no browser/ tests for Android's builds, which
     /// don't build browser/, whatever the tests' manifests' skip-ifs say),
     /// and its build's generated files (`generated-files-PLATFORM.list`, with
-    /// `./` prefixes), for the IDL files they were generated from, by their
-    /// names (if no other IDL file has them): XPIDL's `nsIFoo.h` for
-    /// nsIFoo.idl, IPDL's `PFoo.h` or `PFoo.cpp` for PFoo.ipdl and `Foo.h`
-    /// for Foo.ipdlh, and WebIDL's `FooBinding.h` for Foo.webidl, as their
-    /// moz.build files' conditions chose them.  So it notes each file's
+    /// `./` prefixes): the generated files themselves, as the tree has the
+    /// ones whose platforms' builds' copies were the same, in one file of
+    /// `__GENERATED__/` (see the configuration's collapse-generated-files.py:
+    /// ex: XPIDL's `__GENERATED__/dist/include/nsIFoo.h`, every platform's,
+    /// or a Windows-only header, though its path has no platform in it), and
+    /// the IDL files they were generated from, by their names (if no other
+    /// IDL file has them): XPIDL's `nsIFoo.h` for nsIFoo.idl, IPDL's `PFoo.h`
+    /// or `PFoo.cpp` for PFoo.ipdl and `Foo.h` for Foo.ipdlh, and WebIDL's
+    /// `FooBinding.h` for Foo.webidl, as their moz.build files' conditions
+    /// chose them.  A generated file whose builds' copies were different is
+    /// in each platform's directory, `__GENERATED__/__PLATFORM__/` (ex:
+    /// `__GENERATED__/__win64-opt__/dist/include/mozilla-config.h`), which
+    /// says whose it is, whether or not there are lists.  So it notes each file's
     /// families (see `ConcisePerFileInfo::platforms`): those of the files
     /// only some of the families have, and `ALL_PLATFORMS` for those all of
     /// them have.  The tree's platforms are those with analyzed files' lists
@@ -966,6 +974,8 @@ impl RepoIngestion {
         const PACKAGED: usize = 1;
         const TESTS: usize = 2;
         const GENERATED: usize = 3;
+        // (A generated file in a platform's directory, by its path.)
+        const GENERATED_PATH: usize = 4;
         let kinds = [
             ("analysis-files-", ".list", ANALYZED),
             ("", ".chrome-map.json", PACKAGED),
@@ -1008,11 +1018,13 @@ impl RepoIngestion {
         }
         let every = (1u32 << families.len()) - 1;
         let family_bit = |family: &str| 1u32 << families.iter().position(|f| f == family).unwrap();
-        // (Each kind's families, as bits of their indices in `families`.)
-        let mut kind_families = [0u32; 4];
+        // (Each kind's families, as bits of their indices in `families`; a
+        // generated file's platform's directory is every family's kind.)
+        let mut kind_families = [0u32; 5];
         for (family, _, kind) in &sources {
             kind_families[*kind] |= family_bit(family);
         }
+        kind_families[GENERATED_PATH] = every;
         // (Each file's families, and the kinds of lists it was in, as bits.)
         let mut built: std::collections::HashMap<Ustr, (u32, u8)> =
             std::collections::HashMap::new();
@@ -1055,6 +1067,10 @@ impl RepoIngestion {
                         by_name
                     });
                     for line in text.lines() {
+                        // (The generated file, if its builds' copies were
+                        // the same.)
+                        let generated = line.strip_prefix("./").unwrap_or(line);
+                        note(&format!("__GENERATED__/{}", generated), bit, GENERATED);
                         let name = line.rsplit('/').next().unwrap_or(line);
                         let Some(stem) = name
                             .strip_suffix(".h")
@@ -1145,6 +1161,22 @@ impl RepoIngestion {
                     }
                 }
             }
+        }
+        // (The generated files in a platform's directory, its family's.)
+        let in_platform_dirs: Vec<(Ustr, u32)> = concise
+            .keys()
+            .filter_map(|path| {
+                let (platform, _) = path
+                    .as_str()
+                    .strip_prefix("__GENERATED__/__")?
+                    .split_once("__/")?;
+                let family = platform_family(platform);
+                let index = families.iter().position(|f| *f == family)?;
+                Some((*path, 1u32 << index))
+            })
+            .collect();
+        for (path, bit) in in_platform_dirs {
+            note(path.as_str(), bit, GENERATED_PATH);
         }
         let (mut specific, mut everywhere) = (0, 0);
         for (path, (bits, kinds_noted)) in built {
@@ -1805,6 +1837,12 @@ mod tests {
             "dom/webidl/Shared.webidl",
             "a/nsIDup.idl",
             "b/nsIDup.idl",
+            "__GENERATED__/dist/include/nsIShared.h",
+            "__GENERATED__/dist/include/nsIDesktop.h",
+            "__GENERATED__/dist/include/nsIAndroidOnly.h",
+            "__GENERATED__/__win64__/dist/include/mozilla-config.h",
+            "__GENERATED__/__linux64-opt__/dist/include/mozilla-config.h",
+            "__GENERATED__/__ios__/dist/include/mozilla-config.h",
         ];
         for path in paths {
             ingestion
@@ -1816,7 +1854,7 @@ mod tests {
             .with_file_info(&ustr("browser/base/test/resources"), true, |_, _| {});
         let (families, specific, everywhere) = ingestion.ingest_platforms(dir.to_str().unwrap());
         assert_eq!(families, vec!["android", "linux", "windows"]);
-        assert_eq!((specific, everywhere), (17, 5));
+        assert_eq!((specific, everywhere), (21, 6));
         let platforms = |path: &str| -> Vec<String> {
             ingestion.state.concise_per_file[&ustr(path)]
                 .platforms
@@ -1896,6 +1934,30 @@ mod tests {
         assert_eq!(platforms("ipc/glue/FooTypes.ipdlh"), vec!["windows"]);
         assert!(platforms("a/nsIDup.idl").is_empty());
         assert!(platforms("b/nsIDup.idl").is_empty());
+        // (Generated files: one file of the builds' identical copies, by the
+        // builds' lists, and a platform's copy, by its directory, but one of
+        // a platform with no analyzed files' list.)
+        assert_eq!(
+            platforms("__GENERATED__/dist/include/nsIShared.h"),
+            vec![ALL_PLATFORMS]
+        );
+        assert_eq!(
+            platforms("__GENERATED__/dist/include/nsIDesktop.h"),
+            vec!["linux", "windows"]
+        );
+        assert_eq!(
+            platforms("__GENERATED__/dist/include/nsIAndroidOnly.h"),
+            vec!["android"]
+        );
+        assert_eq!(
+            platforms("__GENERATED__/__win64__/dist/include/mozilla-config.h"),
+            vec!["windows"]
+        );
+        assert_eq!(
+            platforms("__GENERATED__/__linux64-opt__/dist/include/mozilla-config.h"),
+            vec!["linux"]
+        );
+        assert!(platforms("__GENERATED__/__ios__/dist/include/mozilla-config.h").is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

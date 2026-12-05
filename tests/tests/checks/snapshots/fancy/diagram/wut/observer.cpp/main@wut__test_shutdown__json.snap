@@ -6,12 +6,22 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown__json
 {
   "nodes": [
     "OBSTOPIC_test@2Dshutdown",
+    "_ZN13observer_test12ShutdownSoonEPNS_15ObserverServiceE",
     "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE",
+    "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_",
     "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"
   ],
   "edges": [
     {
+      "from": "_ZN13observer_test12ShutdownSoonEPNS_15ObserverServiceE",
+      "to": "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_"
+    },
+    {
       "from": "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE",
+      "to": "OBSTOPIC_test@2Dshutdown"
+    },
+    {
+      "from": "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_",
       "to": "OBSTOPIC_test@2Dshutdown"
     },
     {
@@ -33,16 +43,24 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown__json
       "observer/observer.cpp"
     ],
     "senders": [
-      "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE"
+      "_ZN13observer_test12ShutdownSoonEPNS_15ObserverServiceE",
+      "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE",
+      "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_"
     ],
     "receivers": [
       "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"
     ],
     "platforms": {
+      "_ZN13observer_test12ShutdownSoonEPNS_15ObserverServiceE": [
+        "all"
+      ],
       "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs": [
         "all"
       ],
       "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE": [
+        "all"
+      ],
+      "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_": [
         "all"
       ]
     }
