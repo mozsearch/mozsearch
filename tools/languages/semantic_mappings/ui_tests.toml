@@ -11,6 +11,15 @@
 #   (`synthesizeMouseAtCenter(X, ...)`, `synthesizeMouse(X, ...)`,
 #   `sendMouseEvent(event, X)`), or of an id's selector, `"#ID"` (ex:
 #   `BrowserTestUtils.synthesizeMouseAtCenter("#ID", {}, browser)`).
+#
+# A test's function, `add_task(async function NAME() {...})` (or
+# `add_setup`'s), which the JS analyses have no symbol for (a function
+# expression's name is its own), is `TESTFN_<path>/<name>` (a function, whose
+# definition is its name), the context of the clicks in it (and of the JS
+# analyses' records in it, a claim); a file's
+# anonymous ones, `add_task(async () => {...})`, are its `add_task`'s, so
+# that a diagram of what activates an element, with `include-tests`, goes to
+# the tests clicking it.
 grammar = "typescript"
 paths = [
   "**/test/**/*.js",
@@ -25,6 +34,83 @@ exclude_paths = [
   "**/node_modules/**",
   "**/vendor/**",
 ]
+
+## Tests' functions.
+
+[[scopes]]
+name = "test"
+query = '''
+(call_expression
+  function: (identifier) @f
+  arguments: (arguments . (function_expression name: (identifier) @name) @scope)
+  (#match? @f "^(add_task|add_setup)$"))
+'''
+sym = "TESTFN_{{ path | at_escape }}/{{ name }}"
+pretty = "{{ name }}"
+
+[[scopes]]
+name = "test"
+query = '''
+(call_expression
+  function: (identifier) @name
+  arguments: (arguments . (arrow_function) @scope)
+  (#match? @name "^(add_task|add_setup)$"))
+'''
+sym = "TESTFN_{{ path | at_escape }}/{{ name }}"
+pretty = "{{ name }}"
+
+[[rules]]
+role = "def"
+query = '''
+(call_expression
+  function: (identifier) @f
+  arguments: (arguments . (function_expression name: (identifier) @id))
+  (#match? @f "^(add_task|add_setup)$"))
+'''
+sym = "TESTFN_{{ path | at_escape }}/{{ id }}"
+pretty = "{{ id }}"
+syntax_kind = "test function"
+structured = { kind = "function", impl_kind = "impl" }
+
+[[rules]]
+role = "def"
+query = '''
+(call_expression
+  function: (identifier) @id
+  arguments: (arguments . (arrow_function))
+  (#match? @id "^(add_task|add_setup)$"))
+'''
+sym = "TESTFN_{{ path | at_escape }}/{{ id }}"
+pretty = "{{ id }}"
+syntax_kind = "test function"
+structured = { kind = "function", impl_kind = "impl" }
+
+# (And the JS analyses' records in them are theirs: ex: a task's calls of
+# the file's helper which clicks, browser_identityPopup_clearSiteData.js's
+# `testClearing`.)
+[[rules]]
+role = "claim"
+query = '''
+(call_expression
+  function: (identifier) @f
+  arguments: (arguments . (function_expression name: (identifier) @name) @scope)
+  (#match? @f "^(add_task|add_setup)$"))
+'''
+sym = "TESTFN_{{ path | at_escape }}/{{ name }}"
+pretty = "{{ name }}"
+
+[[rules]]
+role = "claim"
+query = '''
+(call_expression
+  function: (identifier) @name
+  arguments: (arguments . (arrow_function) @scope)
+  (#match? @name "^(add_task|add_setup)$"))
+'''
+sym = "TESTFN_{{ path | at_escape }}/{{ name }}"
+pretty = "{{ name }}"
+
+## Clicks.
 
 [[rules]]
 role = "use"

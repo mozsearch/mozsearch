@@ -1,0 +1,11 @@
+---
+source: src/bin/test-index.rs
+expression: "&fb.contents"
+input_file: inputs/fancy/diagram/ui/uses__open_settings_tests__dot
+---
+digraph g {
+  node[shape=box fontname="Courier New" fontsize=10]
+  "TESTFN_ui/dialog/test/browser_settings@2Ejs/test_clear_cookies"[label="test_clear_cookies"]
+  "UI_open-settings"[label="#open-settings"]
+  "TESTFN_ui/dialog/test/browser_settings@2Ejs/test_clear_cookies" -> "UI_open-settings"
+}

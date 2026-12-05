@@ -400,7 +400,9 @@ class UIView {
     item("Its definitions and uses", this.query(`symbol:${sym}`));
     item("The code it runs (calls from it)", this.query(`calls-from-sym:'${sym}' depth:4`));
     item("What activates it (calls to it)", this.query(`calls-to-sym:'${sym}' depth:6`));
-    item("Tests clicking it", this.query(`symbol:${sym} path:test`));
+    item("Tests clicking it", this.query(`symbol:${sym} path:test context:4`));
+    item("Tests clicking it, as a diagram",
+         this.query(`calls-to-sym:'${sym}' include-tests:true depth:2`));
     const rect = box.getBoundingClientRect();
     menu.style.left = `${Math.round(window.scrollX + rect.left)}px`;
     menu.style.top = `${Math.round(window.scrollY + rect.bottom + 2)}px`;

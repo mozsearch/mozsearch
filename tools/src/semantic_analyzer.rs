@@ -4374,22 +4374,38 @@ RUN_ON_PROJECT_ALIASES = {
     #[test]
     fn test_ui_tests() {
         // Tests' clicks of UI elements (by their ids, through variables, or
-        // by their selectors) send them; but not an element no id gets.
+        // by their selectors) send them, in the tests' functions (a named
+        // function expression's, or the file's anonymous tasks'), which are
+        // functions; but not an element no id gets.
         let source = concat!(
-            "let button = document.getElementById(\"open-settings\");\n",
-            "EventUtils.synthesizeMouseAtCenter(button, {});\n",
-            "document.getElementById(\"clear-cookies\").click();\n",
-            "await BrowserTestUtils.synthesizeMouseAtCenter(\"#open-settings\", {}, browser);\n",
-            "EventUtils.sendMouseEvent({ type: \"click\" }, button);\n",
-            "el.click();\n",
+            "add_task(async function test_open() {\n",
+            "  let button = document.getElementById(\"open-settings\");\n",
+            "  EventUtils.synthesizeMouseAtCenter(button, {});\n",
+            "  document.getElementById(\"clear-cookies\").click();\n",
+            "  await BrowserTestUtils.synthesizeMouseAtCenter(\"#open-settings\", {}, browser);\n",
+            "  EventUtils.sendMouseEvent({ type: \"click\" }, button);\n",
+            "  el.click();\n",
+            "});\n",
+            "add_task(async () => {\n",
+            "  document.getElementById(\"clear-cookies\").doCommand();\n",
+            "});\n",
         );
+        let named = "TESTFN_ui/dialog/test/browser_settings@2Ejs/test_open";
+        let anonymous = "TESTFN_ui/dialog/test/browser_settings@2Ejs/add_task";
         assert_eq!(
-            single_file_uses("ui_tests.toml", "ui/dialog/test/browser_settings.js", source),
+            mapping_targets(
+                "ui_tests.toml",
+                "ui/dialog/test/browser_settings.js",
+                source
+            ),
             [
-                "2 UI_open-settings Send",
-                "3 UI_clear-cookies Send",
-                "4 UI_open-settings Send",
-                "5 UI_open-settings Send",
+                format!("1 {} <>", named),
+                format!("3 UI_open-settings Send <{}>", named),
+                format!("4 UI_clear-cookies Send <{}>", named),
+                format!("5 UI_open-settings Send <{}>", named),
+                format!("6 UI_open-settings Send <{}>", named),
+                format!("9 {} <>", anonymous),
+                format!("10 UI_clear-cookies Send <{}>", anonymous),
             ]
         );
     }

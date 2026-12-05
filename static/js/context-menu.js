@@ -1904,6 +1904,17 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
           diagrammableSyms.push(symInfo);
         }
 
+        // A UI element's tests' clicks, with the test code around them (see
+        // ui_tests.toml).
+        if (sym.startsWith("UI_")) {
+          jumpMenuItems.push(new MenuItem({
+            html: this.fmt("Tests clicking <strong>_</strong>", `#${sym.slice(3)}`),
+            href: queryUrl(tree, `symbol:${sym} path:test context:4`),
+            icon: "search",
+            section: "jumps",
+          }));
+        }
+
         // A UI element's screenshots, the whole screenshot with it outlined
         // (see ui-screenshots.js).
         const uiShots = window.UIScreenshots?.entriesFor(sym);
