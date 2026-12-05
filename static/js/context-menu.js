@@ -1625,12 +1625,14 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
       const exposeSymbolsForDebugging = window.CLICKED_SYMBOLS = [];
 
       // ## A diagram node's own jumps, if its view has any (ex: a wut
-      // diagram's node's uses of its events, "Go to use of createObjectURL";
-      // see wut.js's `nodeJumps`).
+      // diagram's node's uses of its events, "Go to use of createObjectURL",
+      // or "Go to use: img.src ="; see wut.js's `nodeJumps`).
       if (symbolToken.id?.startsWith("Gidn") && typeof window.graphNodeJumps === "function") {
         for (const jump of window.graphNodeJumps(symbols)) {
+          // (Its verb is the view's own text, not data.)
           jumpMenuItems.push(new GotoMenuItem({
-            html: this.fmt("Go to use of <strong>_</strong>", jump.name) + this.fmt(" _", jump.where),
+            html: this.fmt(`${jump.verb || "Go to use of"} <strong>_</strong>`, jump.name) +
+              (jump.detail ? this.fmt(", _", jump.detail) : "") + this.fmt(" _", jump.where),
             href: `/${tree}/source/${jump.path}#${jump.lno}`,
             icon: "export-alt",
             section: "jumps",

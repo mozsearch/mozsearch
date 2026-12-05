@@ -56,8 +56,8 @@ input_file: inputs/crossref/observer/topics__json
                   18
                 ],
                 "line": "case \"test-literal\":",
-                "context": "",
-                "contextsym": ""
+                "context": "Observer.observe",
+                "contextsym": "Observer#observe"
               },
               {
                 "lno": 23,
@@ -106,6 +106,13 @@ input_file: inputs/crossref/observer/topics__json
               "implKind": null,
               "ownerLang": "event",
               "sym": "Observer#notify"
+            },
+            {
+              "slotKind": "recv",
+              "slotLang": "js",
+              "implKind": null,
+              "ownerLang": "event",
+              "sym": "Observer#observe"
             },
             {
               "slotKind": "send",

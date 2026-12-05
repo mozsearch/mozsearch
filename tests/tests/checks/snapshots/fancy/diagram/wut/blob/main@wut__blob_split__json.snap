@@ -7,6 +7,7 @@ input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
   "nodes": [
     "#leakedURL",
     "Thumbnail#show",
+    "Thumbnail#showIcon",
     "Thumbnail#hide",
     "BLOBURL_blob~blob/thumbnail.sys.mjs#Thumbnail",
     "BLOBURL_blob~blob/thumbnail.sys.mjs"
@@ -16,21 +17,48 @@ input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
       "from": "#leakedURL",
       "to": "BLOBURL_blob~blob/thumbnail.sys.mjs",
       "jumps": [
-        "blob/thumbnail.sys.mjs#16"
+        "blob/thumbnail.sys.mjs#24",
+        "blob/thumbnail.sys.mjs#24"
       ]
     },
     {
       "from": "Thumbnail#show",
       "to": "BLOBURL_blob~blob/thumbnail.sys.mjs#Thumbnail",
       "jumps": [
-        "blob/thumbnail.sys.mjs#7"
+        "blob/thumbnail.sys.mjs#9"
+      ]
+    },
+    {
+      "from": "Thumbnail#showIcon",
+      "to": "BLOBURL_blob~blob/thumbnail.sys.mjs#Thumbnail",
+      "jumps": [
+        "blob/thumbnail.sys.mjs#17",
+        "blob/thumbnail.sys.mjs#18",
+        "blob/thumbnail.sys.mjs#19"
+      ]
+    },
+    {
+      "from": "BLOBURL_blob~blob/thumbnail.sys.mjs",
+      "to": "#leakedURL",
+      "jumps": [
+        "blob/thumbnail.sys.mjs#24",
+        "blob/thumbnail.sys.mjs#24"
       ]
     },
     {
       "from": "BLOBURL_blob~blob/thumbnail.sys.mjs#Thumbnail",
       "to": "Thumbnail#hide",
       "jumps": [
-        "blob/thumbnail.sys.mjs#11"
+        "blob/thumbnail.sys.mjs#13"
+      ]
+    },
+    {
+      "from": "BLOBURL_blob~blob/thumbnail.sys.mjs#Thumbnail",
+      "to": "Thumbnail#showIcon",
+      "jumps": [
+        "blob/thumbnail.sys.mjs#17",
+        "blob/thumbnail.sys.mjs#18",
+        "blob/thumbnail.sys.mjs#19"
       ]
     }
   ],
@@ -45,8 +73,12 @@ input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
         "files": [
           "blob/thumbnail.sys.mjs"
         ],
-        "senders": 1,
-        "receivers": 1
+        "senders": 2,
+        "receivers": 2,
+        "users": 1,
+        "revoked_on": {
+          "load": 1
+        }
       },
       {
         "sym": "BLOBURL_blob~blob/thumbnail.sys.mjs",
@@ -58,17 +90,36 @@ input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
           "blob/thumbnail.sys.mjs"
         ],
         "senders": 1,
-        "receivers": 0
+        "receivers": 0,
+        "users": 1,
+        "revoked_on": {}
       }
     ],
     "uses": {
       "#leakedURL": [
         {
+          "follow": {
+            "sym": "#URL",
+            "direction": "backward"
+          },
+          "event": "blob URL",
+          "slot": "use",
+          "how": "return",
+          "path": "blob/thumbnail.sys.mjs",
+          "lno": 24,
+          "line": "return URL.createObjectURL(blob);",
+          "bounds": [
+            0,
+            6
+          ]
+        },
+        {
           "follow": null,
           "event": "blob URL",
           "slot": "send",
+          "how": "new",
           "path": "blob/thumbnail.sys.mjs",
-          "lno": 16,
+          "lno": 24,
           "line": "return URL.createObjectURL(blob);",
           "bounds": [
             11,
@@ -84,8 +135,9 @@ input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
           },
           "event": "blob URL",
           "slot": "recv",
+          "how": "revokes",
           "path": "blob/thumbnail.sys.mjs",
-          "lno": 11,
+          "lno": 13,
           "line": "URL.revokeObjectURL(this.url);",
           "bounds": [
             4,
@@ -101,12 +153,63 @@ input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
           },
           "event": "blob URL",
           "slot": "send",
+          "how": "new",
           "path": "blob/thumbnail.sys.mjs",
-          "lno": 7,
+          "lno": 9,
           "line": "this.url = URL.createObjectURL(blob);",
           "bounds": [
             15,
             30
+          ]
+        }
+      ],
+      "Thumbnail#showIcon": [
+        {
+          "follow": {
+            "sym": "3-4",
+            "direction": "forward"
+          },
+          "event": "blob URL",
+          "slot": "send",
+          "how": "new",
+          "path": "blob/thumbnail.sys.mjs",
+          "lno": 17,
+          "line": "const iconURL = URL.createObjectURL(blob);",
+          "bounds": [
+            20,
+            35
+          ]
+        },
+        {
+          "follow": {
+            "sym": "3-4",
+            "direction": "backward"
+          },
+          "event": "blob URL",
+          "slot": "use",
+          "how": "img.src =",
+          "path": "blob/thumbnail.sys.mjs",
+          "lno": 18,
+          "line": "img.src = iconURL;",
+          "bounds": [
+            4,
+            7
+          ]
+        },
+        {
+          "follow": {
+            "sym": "3-4",
+            "direction": "backward"
+          },
+          "event": "blob URL",
+          "slot": "recv",
+          "how": "img's load listener revokes",
+          "path": "blob/thumbnail.sys.mjs",
+          "lno": 19,
+          "line": "img.addEventListener(\"load\", () => URL.revokeObjectURL(iconURL), { once: true });",
+          "bounds": [
+            39,
+            54
           ]
         }
       ]
@@ -125,6 +228,9 @@ input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
         0
       ],
       "Thumbnail#show": [
+        0
+      ],
+      "Thumbnail#showIcon": [
         0
       ]
     },

@@ -8,6 +8,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
     "OBSTOPIC_test@2Dliteral",
     "Observer#notify",
     "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE",
+    "Observer#observe",
     "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"
   ],
   "edges": [
@@ -21,6 +22,10 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
     },
     {
       "from": "OBSTOPIC_test@2Dliteral",
+      "to": "Observer#observe"
+    },
+    {
+      "from": "OBSTOPIC_test@2Dliteral",
       "to": "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"
     }
   ],
@@ -30,6 +35,9 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
         0
       ],
       "Observer#notify": [
+        0
+      ],
+      "Observer#observe": [
         0
       ],
       "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE": [
@@ -58,8 +66,10 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
       "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE"
     ],
     "receivers": [
+      "Observer#observe",
       "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"
     ],
+    "users": [],
     "platforms": {
       "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE": [
         "all"
@@ -75,6 +85,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
           "follow": null,
           "event": "test-literal",
           "slot": "send",
+          "how": "observer topic",
           "path": "observer/observer.sys.mjs",
           "lno": 23,
           "line": "Services.obs.notifyObservers(null, \"test-literal\");",
@@ -84,11 +95,27 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
           ]
         }
       ],
+      "Observer#observe": [
+        {
+          "follow": null,
+          "event": "test-literal",
+          "slot": "recv",
+          "how": "observer topic",
+          "path": "observer/observer.sys.mjs",
+          "lno": 17,
+          "line": "case \"test-literal\":",
+          "bounds": [
+            6,
+            18
+          ]
+        }
+      ],
       "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE": [
         {
           "follow": null,
           "event": "test-literal",
           "slot": "send",
+          "how": "observer topic",
           "path": "observer/tests/observer_test.cpp",
           "lno": 17,
           "line": "aObs->NotifyObservers(nullptr, \"test-literal\", nullptr);",
@@ -103,6 +130,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
           "follow": null,
           "event": "test-literal",
           "slot": "recv",
+          "how": "observer topic",
           "path": "observer/observer.cpp",
           "lno": 29,
           "line": "if (!strcmp(aTopic, \"test-literal\")) {",

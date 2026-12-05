@@ -67,6 +67,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown__json
     "receivers": [
       "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"
     ],
+    "users": [],
     "platforms": {
       "_ZN13observer_test12ShutdownSoonEPNS_15ObserverServiceE": [
         "all"
@@ -88,6 +89,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown__json
           "follow": null,
           "event": "test-shutdown",
           "slot": "recv",
+          "how": "observer topic",
           "path": "observer/observer.cpp",
           "lno": 32,
           "line": "if (!strcmp(aTopic, NS_TEST_SHUTDOWN_TOPIC)) {",
@@ -102,6 +104,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown__json
           "follow": null,
           "event": "test-shutdown",
           "slot": "send",
+          "how": "observer topic",
           "path": "observer/observer.cpp",
           "lno": 40,
           "line": "aObs->NotifyObservers(nullptr, NS_TEST_SHUTDOWN_TOPIC, nullptr);",
@@ -116,6 +119,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown__json
           "follow": null,
           "event": "test-shutdown",
           "slot": "send",
+          "how": "observer topic",
           "path": "observer/observer.cpp",
           "lno": 52,
           "line": "aService->NotifyObservers(nullptr, NS_TEST_SHUTDOWN_TOPIC, nullptr);",

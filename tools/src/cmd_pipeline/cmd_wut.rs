@@ -194,6 +194,58 @@ impl SourceValue {
     }
 }
 
+/// A use of an event in a file's analysis: its line, symbol, the binding slot its context fills (its stage, for a blob URL:
+/// "send", its creation, "use", or "recv", its revocation), and its source
+/// record's pretty name (what it does, and the event's, ex: "img.src = blob
+/// URL"; see `use_how`).
+struct RecordedUse {
+    lno: u32,
+    sym: Ustr,
+    slot: Option<String>,
+    source_pretty: Option<String>,
+}
+
+/// What a use does, its source record's pretty name without its event's
+/// (ex: "img.src =", of "img.src = blob URL", or "img's load listener
+/// revokes"; see blob_urls_js.toml), if it says.
+fn use_how(source_pretty: &str, pretty: &str) -> Option<String> {
+    let how = source_pretty.strip_suffix(pretty)?.trim();
+    (!how.is_empty()).then(|| how.to_string())
+}
+
+/// The recorded uses of the events `syms` in a file's analysis records, in
+/// order.
+fn recorded_uses(records: &[Value], syms: &HashSet<Ustr>) -> Vec<RecordedUse> {
+    let mut by_loc: BTreeMap<(u32, u32, Ustr), RecordedUse> = BTreeMap::new();
+    for record in records {
+        let Some(sym) = record["sym"].as_str().map(ustr) else {
+            continue;
+        };
+        if !syms.contains(&sym) {
+            continue;
+        }
+        let Some((lno, start)) = record["loc"].as_str().and_then(|loc| {
+            let (lno, cols) = loc.split_once(':')?;
+            let start = cols.split_once('-').map_or(cols, |(start, _)| start);
+            Some((lno.parse().ok()?, start.parse().ok()?))
+        }) else {
+            continue;
+        };
+        let use_ = by_loc.entry((lno, start, sym)).or_insert(RecordedUse {
+            lno,
+            sym,
+            slot: None,
+            source_pretty: None,
+        });
+        if !record["target"].is_null() {
+            use_.slot = record["slot"].as_str().map(str::to_string);
+        } else if !record["source"].is_null() {
+            use_.source_pretty = record["pretty"].as_str().map(str::to_string);
+        }
+    }
+    by_loc.into_values().collect()
+}
+
 /// Where the value of a use of `event` on line `lno` (crossref's `line` and
 /// `bounds`, which are its trimmed text's) is, to follow (see wut.js's
 /// trace links): a sent (made) value's, forward from the variable or field
@@ -554,17 +606,67 @@ impl PipelineCommand for WutCommand {
             .into_iter()
             .filter(|sym| !event_syms.contains(sym))
             .collect();
-        let receiver_nodes: Vec<Ustr> = graph_nodes(&receivers)
+        // (The events' callees traversal's nodes are their receivers and
+        // their users, its use slots' symbols (ex: functions using blob URLs,
+        // as images' `src`), but those which are receivers too.)
+        let mut use_slots: HashSet<Ustr> = HashSet::new();
+        let mut recv_slots: HashSet<Ustr> = HashSet::new();
+        for slot in events
+            .iter()
+            .flat_map(|event| event.crossref_info.meta.iter())
+            .flat_map(|meta| &meta.binding_slots)
+            .filter(|slot| slot.props.owner_lang == BindingOwnerLang::Event)
+        {
+            match slot.props.slot_kind {
+                BindingSlotKind::Use => use_slots.insert(slot.sym),
+                BindingSlotKind::Recv => recv_slots.insert(slot.sym),
+                _ => false,
+            };
+        }
+        let (user_nodes, receiver_nodes): (Vec<Ustr>, Vec<Ustr>) = graph_nodes(&receivers)
             .into_iter()
             .filter(|sym| !event_syms.contains(sym))
-            .collect();
+            .partition(|sym| use_slots.contains(sym) && !recv_slots.contains(sym));
         merge_graph_inputs(&mut output, receivers);
+
+        // The files' analyses: their source records of values (see
+        // `value_place`), and their records of the events' uses (see
+        // `RecordedUse`).
+        let in_graph: HashSet<Ustr> = graph_nodes(&output).into_iter().collect();
+        let mut file_values: HashMap<Ustr, Vec<SourceValue>> = HashMap::new();
+        let mut file_uses: HashMap<Ustr, Vec<RecordedUse>> = HashMap::new();
+        for hits in events
+            .iter()
+            .flat_map(|event| event.crossref_info.uses.iter().flatten())
+        {
+            if skip(&hits.path_kind, &hits.path)
+                || file_values.contains_key(&hits.path)
+                || !hits
+                    .lines
+                    .iter()
+                    .any(|line| in_graph.contains(&line.contextsym))
+            {
+                continue;
+            }
+            let mut records = vec![];
+            if let Ok(mut stream) = server.fetch_raw_analysis(&hits.path).await {
+                while let Some(record) = stream.next().await {
+                    records.push(record);
+                }
+            }
+            file_values.insert(
+                hits.path,
+                records.iter().filter_map(SourceValue::of).collect(),
+            );
+            file_uses.insert(hits.path, recorded_uses(&records, &event_syms));
+        }
 
         // The nodes' uses of the events (for their context menus' "Go to use
         // of ..." items; see wut.js's `nodeJumps`), and whether their
-        // contexts fill the events' send slots, and recv slots (ex: both,
-        // `SelectableProfile#getAvatarURL`, which revokes its last blob URL
-        // and makes another).
+        // contexts fill the events' send slots, recv slots, and use slots
+        // (ex: both of the first, `SelectableProfile#getAvatarURL`, which
+        // revokes its last blob URL and makes another), and each use's own
+        // slot and what it does, by its records (see `RecordedUse`).
         struct EventUse {
             event: usize,
             sym: Ustr,
@@ -574,8 +676,21 @@ impl PipelineCommand for WutCommand {
             bounds: (u32, u32),
             sends: bool,
             receives: bool,
+            slot: Option<String>,
+            how: Option<String>,
         }
-        let in_graph: HashSet<Ustr> = graph_nodes(&output).into_iter().collect();
+        impl EventUse {
+            /// Its stage: its own slot, or else its context's.
+            fn stage(&self) -> &str {
+                match (&self.slot, self.sends, self.receives) {
+                    (Some(slot), _, _) => slot,
+                    (None, true, true) => "both",
+                    (None, true, false) => "send",
+                    (None, false, true) => "recv",
+                    (None, false, false) => "use",
+                }
+            }
+        }
         let mut uses: Vec<EventUse> = vec![];
         for (i, event) in events.iter().enumerate() {
             let mut slots: HashMap<Ustr, (bool, bool)> = HashMap::new();
@@ -593,14 +708,30 @@ impl PipelineCommand for WutCommand {
                     _ => {}
                 }
             }
+            let pretty = event.get_pretty();
             for hits in event.crossref_info.uses.iter().flatten() {
                 if skip(&hits.path_kind, &hits.path) {
                     continue;
                 }
-                for line in &hits.lines {
+                // (A line's uses are its records' in order, ex: `img.src =
+                // URL.createObjectURL(blob)`'s use and creation.)
+                let mut on_line: Vec<&_> = hits.lines.iter().collect();
+                on_line.sort_by_key(|line| (line.lineno, line.bounds.0));
+                let mut index = 0;
+                for (k, line) in on_line.iter().enumerate() {
+                    index = match k > 0 && on_line[k - 1].lineno == line.lineno {
+                        true => index + 1,
+                        false => 0,
+                    };
                     if line.contextsym.is_empty() || !in_graph.contains(&line.contextsym) {
                         continue;
                     }
+                    let recorded = file_uses.get(&hits.path).and_then(|recorded| {
+                        recorded
+                            .iter()
+                            .filter(|use_| use_.lno == line.lineno && use_.sym == event.symbol)
+                            .nth(index)
+                    });
                     let (sends, receives) =
                         slots.get(&line.contextsym).copied().unwrap_or_default();
                     uses.push(EventUse {
@@ -612,6 +743,10 @@ impl PipelineCommand for WutCommand {
                         bounds: line.bounds,
                         sends,
                         receives,
+                        slot: recorded.and_then(|use_| use_.slot.clone()),
+                        how: recorded
+                            .and_then(|use_| use_.source_pretty.as_deref())
+                            .and_then(|source_pretty| use_how(source_pretty, &pretty)),
                     });
                 }
             }
@@ -667,34 +802,55 @@ impl PipelineCommand for WutCommand {
                 });
             }
             // (Each split: its event, owner's key and name, file, and its
-            // senders and receivers.)
-            let mut splits: Vec<(usize, String, String, Ustr, BTreeSet<Ustr>, BTreeSet<Ustr>)> =
-                vec![];
+            // senders, receivers and users.)
+            struct Split {
+                event: usize,
+                key: String,
+                name: String,
+                path: Ustr,
+                senders: BTreeSet<Ustr>,
+                receivers: BTreeSet<Ustr>,
+                users: BTreeSet<Ustr>,
+            }
+            let mut splits: Vec<Split> = vec![];
             let mut split_of: HashMap<(usize, String), usize> = HashMap::new();
             for use_ in &uses {
                 let (key, name) = owners[&(use_.event, use_.sym)].clone();
                 let j = *split_of
                     .entry((use_.event, key.clone()))
                     .or_insert_with(|| {
-                        splits.push((
-                            use_.event,
+                        splits.push(Split {
+                            event: use_.event,
                             key,
                             name,
-                            use_.path,
-                            BTreeSet::new(),
-                            BTreeSet::new(),
-                        ));
+                            path: use_.path,
+                            senders: BTreeSet::new(),
+                            receivers: BTreeSet::new(),
+                            users: BTreeSet::new(),
+                        });
                         splits.len() - 1
                     });
-                if use_.sends || !use_.receives {
-                    splits[j].4.insert(use_.sym);
-                }
-                if use_.receives {
-                    splits[j].5.insert(use_.sym);
+                match use_.stage() {
+                    "both" => {
+                        splits[j].senders.insert(use_.sym);
+                        splits[j].receivers.insert(use_.sym);
+                    }
+                    "recv" => {
+                        splits[j].receivers.insert(use_.sym);
+                    }
+                    "use" => {
+                        splits[j].users.insert(use_.sym);
+                    }
+                    _ => {
+                        splits[j].senders.insert(use_.sym);
+                    }
                 }
             }
             let split_sym = |j: usize| -> Ustr {
-                ustr(&format!("{}~{}", events[splits[j].0].symbol, splits[j].1))
+                ustr(&format!(
+                    "{}~{}",
+                    events[splits[j].event].symbol, splits[j].key
+                ))
             };
             let event_index: HashMap<Ustr, usize> = events
                 .iter()
@@ -742,7 +898,42 @@ impl PipelineCommand for WutCommand {
                 })
                 .collect();
             let mut json_splits = vec![];
-            for (j, (event, key, name, path, senders, receivers)) in splits.iter().enumerate() {
+            // (How many of a split's receives are in event listeners, by
+            // their events, ex: `{"load": 1}`, for an image revoking its blob
+            // URL once it's loaded; see blob_urls_js.toml.)
+            let revoked_on = |event: usize, key: &str| -> BTreeMap<String, usize> {
+                let mut on: BTreeMap<String, usize> = BTreeMap::new();
+                for use_ in &uses {
+                    if use_.event != event
+                        || owners
+                            .get(&(use_.event, use_.sym))
+                            .map(|owner| owner.0.as_str())
+                            != Some(key)
+                        || use_.stage() != "recv"
+                    {
+                        continue;
+                    }
+                    if let Some(listener) = use_
+                        .how
+                        .as_deref()
+                        .and_then(|how| how.strip_suffix(" listener revokes"))
+                        .and_then(|rest| rest.rsplit(' ').next())
+                    {
+                        *on.entry(listener.to_string()).or_default() += 1;
+                    }
+                }
+                on
+            };
+            for (j, split) in splits.iter().enumerate() {
+                let Split {
+                    event,
+                    key,
+                    name,
+                    path,
+                    senders,
+                    receivers,
+                    users,
+                } = split;
                 let sym = split_sym(j);
                 nodes.push(json!(sym));
                 let first = uses
@@ -766,49 +957,38 @@ impl PipelineCommand for WutCommand {
                     "files": [path],
                     "senders": senders.len(),
                     "receivers": receivers.len(),
+                    "users": users.len(),
+                    "revoked_on": revoked_on(*event, key),
                 }));
             }
             output.graphs[0]["nodes"] = json!(nodes);
             split_json = Some(json_splits);
         }
-        // (And where each use's value is, for following it in its code (see
-        // `value_place`): from the files' analyses' source records.)
-        let mut file_values: HashMap<Ustr, Vec<SourceValue>> = HashMap::new();
-        for use_ in &uses {
-            if file_values.contains_key(&use_.path) {
-                continue;
-            }
-            let mut values = vec![];
-            if let Ok(mut records) = server.fetch_raw_analysis(&use_.path).await {
-                while let Some(record) = records.next().await {
-                    if let Some(value) = SourceValue::of(&record) {
-                        values.push(value);
-                    }
-                }
-            }
-            file_values.insert(use_.path, values);
-        }
+        // (And where each use's value is, for following it in its code; see
+        // `value_place`.)
         let mut uses_json: BTreeMap<Ustr, Vec<Value>> = BTreeMap::new();
         for use_ in &uses {
             let event_sym = events[use_.event].symbol;
-            let follow = value_place(
-                &file_values[&use_.path],
-                event_sym,
-                use_.lno,
-                &use_.line,
-                use_.bounds,
-                use_.receives && !use_.sends,
-            )
-            .map(|(sym, direction)| json!({ "sym": sym, "direction": direction }));
+            // (A used value's comes from what's used, ex: `img.src = url`'s
+            // `url`, as a revoked one's.)
+            let follow = file_values
+                .get(&use_.path)
+                .and_then(|values| {
+                    value_place(
+                        values,
+                        event_sym,
+                        use_.lno,
+                        &use_.line,
+                        use_.bounds,
+                        matches!(use_.stage(), "recv" | "use"),
+                    )
+                })
+                .map(|(sym, direction)| json!({ "sym": sym, "direction": direction }));
             uses_json.entry(use_.sym).or_default().push(json!({
                 "follow": follow,
                 "event": events[use_.event].get_pretty(),
-                "slot": match (use_.sends, use_.receives) {
-                    (true, true) => "both",
-                    (false, true) => "recv",
-                    (true, false) => "send",
-                    (false, false) => "use",
-                },
+                "slot": use_.stage(),
+                "how": use_.how,
                 "path": use_.path,
                 "lno": use_.lno,
                 "line": use_.line,
@@ -987,7 +1167,7 @@ impl PipelineCommand for WutCommand {
             &output.graphs[0]["edges"],
             &event_syms,
             &sender_nodes.iter().copied().collect(),
-            &receiver_nodes.iter().copied().collect(),
+            &receiver_nodes.iter().chain(&user_nodes).copied().collect(),
         );
         output.graphs[0]["wut"] = json!({
             "carries": carries,
@@ -995,6 +1175,7 @@ impl PipelineCommand for WutCommand {
             "files": all_files,
             "senders": sender_nodes,
             "receivers": receiver_nodes,
+            "users": user_nodes,
             "platforms": platforms,
             "subsystems": subsystems,
             "uses": uses_json,
@@ -1128,5 +1309,45 @@ mod tests {
         assert_eq!(of("other"), [1]);
         assert!(of("callee2").is_empty());
         assert_eq!(of("E"), [0]);
+    }
+
+    #[test]
+    fn test_recorded_uses() {
+        // A line's uses of an event, in order, with their slots (their
+        // target records') and what they do (their source records' pretty
+        // names, without the event's); but other symbols'.
+        let records: Vec<Value> = [
+            r#"{"loc":"00003:2-9","source":1,"syntax":"use","pretty":"img.src = blob URL","sym":"BLOBURL_blob"}"#,
+            r#"{"loc":"00003:2-9","target":1,"kind":"use","pretty":"blob URL","sym":"BLOBURL_blob","slot":"use"}"#,
+            r#"{"loc":"00003:16-31","source":1,"syntax":"use","pretty":"new blob URL","sym":"BLOBURL_blob"}"#,
+            r#"{"loc":"00003:16-31","target":1,"kind":"use","pretty":"blob URL","sym":"BLOBURL_blob","slot":"send"}"#,
+            r#"{"loc":"00003:2-5","source":1,"syntax":"use,arg","pretty":"arg img","sym":"local_img"}"#,
+            r#"{"loc":"00004:40-55","source":1,"syntax":"use","pretty":"img's load listener revokes blob URL","sym":"BLOBURL_blob"}"#,
+            r#"{"loc":"00004:40-55","target":1,"kind":"use","pretty":"blob URL","sym":"BLOBURL_blob","slot":"recv"}"#,
+        ]
+        .iter()
+        .map(|record| serde_json::from_str(record).unwrap())
+        .collect();
+        let syms: HashSet<Ustr> = [ustr("BLOBURL_blob")].into_iter().collect();
+        let uses: Vec<(u32, Option<String>, Option<String>)> = recorded_uses(&records, &syms)
+            .into_iter()
+            .map(|use_| {
+                let how = use_
+                    .source_pretty
+                    .as_deref()
+                    .and_then(|pretty| use_how(pretty, "blob URL"));
+                (use_.lno, use_.slot, how)
+            })
+            .collect();
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(
+            uses,
+            [
+                (3, some("use"), some("img.src =")),
+                (3, some("send"), some("new")),
+                (4, some("recv"), some("img's load listener revokes")),
+            ]
+        );
+        assert_eq!(use_how("blob URL", "blob URL"), None);
     }
 }

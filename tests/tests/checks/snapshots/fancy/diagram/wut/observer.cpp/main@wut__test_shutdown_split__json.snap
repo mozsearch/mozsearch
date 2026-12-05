@@ -53,7 +53,9 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown_split__json
           "observer/observer.cpp"
         ],
         "senders": 2,
-        "receivers": 1
+        "receivers": 1,
+        "users": 0,
+        "revoked_on": {}
       }
     ],
     "uses": {
@@ -62,6 +64,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown_split__json
           "follow": null,
           "event": "test-shutdown",
           "slot": "recv",
+          "how": "observer topic",
           "path": "observer/observer.cpp",
           "lno": 32,
           "line": "if (!strcmp(aTopic, NS_TEST_SHUTDOWN_TOPIC)) {",
@@ -76,6 +79,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown_split__json
           "follow": null,
           "event": "test-shutdown",
           "slot": "send",
+          "how": "observer topic",
           "path": "observer/observer.cpp",
           "lno": 40,
           "line": "aObs->NotifyObservers(nullptr, NS_TEST_SHUTDOWN_TOPIC, nullptr);",
@@ -90,6 +94,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown_split__json
           "follow": null,
           "event": "test-shutdown",
           "slot": "send",
+          "how": "observer topic",
           "path": "observer/observer.cpp",
           "lno": 52,
           "line": "aService->NotifyObservers(nullptr, NS_TEST_SHUTDOWN_TOPIC, nullptr);",

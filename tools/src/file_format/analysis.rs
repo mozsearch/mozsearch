@@ -398,7 +398,7 @@ where
 }
 
 #[derive(
-    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize, EnumString,
+    Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Serialize, Deserialize, EnumString,
 )]
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
@@ -424,6 +424,10 @@ pub enum BindingSlotKind {
     /// An RPC/IPC receive method which will have a corresponding Send
     /// counterpart.
     Recv,
+    /// A use of an event's value between its sends, which make it, and its
+    /// receives, which end it (ex: a blob URL's, as an image's `src`, between
+    /// `URL.createObjectURL` and `URL.revokeObjectURL`).
+    Use,
     /// A WebIDL interface.
     Interface,
     /// A WebIDL namespace.
@@ -474,8 +478,10 @@ pub enum BindingOwnerLang {
     /// Symbols whose slots are filled by their uses' contexts (see
     /// `AnalysisTarget::slot`), ex: an observer topic's `send` slots are the
     /// functions notifying observers of it, and its `recv` slots are the
-    /// observers' methods comparing their topics with it.  (Their structured
-    /// records are crossref's, of kind "event", if their analysis has none.)
+    /// observers' methods comparing their topics with it; and a blob URL's
+    /// `use` slots are the functions using one (ex: as an image's `src`).
+    /// (Their structured records are crossref's, of kind "event", if their
+    /// analysis has none.)
     Event,
     Cpp,
     JS,

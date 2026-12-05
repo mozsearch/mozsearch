@@ -1295,10 +1295,12 @@ impl PipelineCommand for TraverseCommand {
                             // An event's (ex: an observer topic's) callees are its receivers,
                             // and its uses are its senders, rather than its uses' contexts,
                             // so that a diagram goes from the functions sending it, through
-                            // it, to the methods receiving it.
-                            (BindingOwnerLang::Event, BindingSlotKind::Recv) => {
-                                (self.args.edge == "callees", true, true, EdgeKind::IPC)
-                            }
+                            // it, to the methods receiving it (and to those using its value,
+                            // ex: a blob URL's, as an image's `src`).
+                            (
+                                BindingOwnerLang::Event,
+                                BindingSlotKind::Recv | BindingSlotKind::Use,
+                            ) => (self.args.edge == "callees", true, true, EdgeKind::IPC),
                             (BindingOwnerLang::Event, BindingSlotKind::Send) => {
                                 (self.args.edge == "uses", true, false, EdgeKind::IPC)
                             }

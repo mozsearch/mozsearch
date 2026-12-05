@@ -382,12 +382,16 @@ fn process_analysis_target(
     // redundantly when it's the symbol we're attaching data to.
     //
     // (But a use whose context receives its symbol, ex: an observer's
-    // comparison of its topic with an observer topic, doesn't call it, and
-    // nor does a use of a C++ local or parameter; see `local_symbols`.)
+    // comparison of its topic with an observer topic, or uses its value, ex:
+    // a blob URL's, as an image's `src`, doesn't call it, and nor does a use
+    // of a C++ local or parameter; see `local_symbols`.)
     let is_local = piece.sym.starts_with("V_");
     if piece.kind == AnalysisKind::Use
         && !piece.contextsym.is_empty()
-        && piece.slot != Some(BindingSlotKind::Recv)
+        && !matches!(
+            piece.slot,
+            Some(BindingSlotKind::Recv | BindingSlotKind::Use)
+        )
         && !is_local
     {
         callees_items.push((piece.contextsym, piece.sym, *path, loc.lineno, false));

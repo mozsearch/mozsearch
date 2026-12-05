@@ -16,7 +16,11 @@
  *   from it, is drawn in: an edge carrying several events is their lines side
  *   by side, as a subway map's.
  * - The receivers are by their subsystems, collapsed too, with their
- *   platforms noted if they're platform-specific.
+ *   platforms noted if they're platform-specific; and so are the users of
+ *   the events' values (ex: a blob URL's, as an image's `src`), between their
+ *   senders (its creation) and receivers (its revocation).
+ * - Each node says what it does with the events: its uses' stages (ex:
+ *   "creates", "img.src =", "img's load listener revokes"; see `stageTags`).
  * - The legend's platforms dim what isn't on one, without moving anything,
  *   so that each platform's picture is the same picture: the same lines
  *   through the same stations, and only its boxes lit.
@@ -128,6 +132,7 @@ class WutView {
     this.eventIndex = new Map(wut.events.map((event, i) => [event.sym, i]));
     this.senders = new Set(wut.senders);
     this.receivers = new Set(wut.receivers);
+    this.users = new Set(wut.users || []);
     this.split = wut.split === "owner";
     // (Split events' colors are their events', in order, ex: every blob URL
     // owner's line is the first color.)
@@ -149,15 +154,97 @@ class WutView {
     const jumps = [];
     for (const sym of syms) {
       for (const use of this.wut.uses?.[sym] || []) {
-        jumps.push({
+        const jump = {
           name: wutUseName(use),
           where: `(${use.path.split("/").pop()}:${use.lno})`,
           path: use.path,
           lno: use.lno,
-        });
+        };
+        // (A use of an event's value, by what it does, ex: "Go to use:
+        // img.src ="; and a receive in an event listener, ex: "Go to use of
+        // revokeObjectURL, img's load listener".)
+        if (use.slot === "use" && use.how) {
+          jump.verb = "Go to use:";
+          jump.name = use.how;
+        } else if (use.slot === "recv" && /listener/.test(use.how || "")) {
+          jump.detail = use.how.replace(/ revokes$/, "");
+        }
+        jumps.push(jump);
       }
     }
     return jumps;
+  }
+
+  /**
+   * A node's tags saying what it does with the events, by its uses' stages
+   * (their slots, and what they do; see cmd_wut.rs's `RecordedUse`): ex:
+   * "creates", for a blob URL's `URL.createObjectURL`; "img.src =", a use of
+   * one; and "img's load listener revokes", revoking one once its image is
+   * loaded.  (None for observer topics' senders and receivers, whose roles
+   * are their boxes'.)
+   */
+  stageTags(block) {
+    if (!this.isBlob()) {
+      return [];
+    }
+    const tags = new Map();
+    for (const use of block.syms.flatMap(sym => this.wut.uses?.[sym] || [])) {
+      const where = `${use.path.split("/").pop()}:${use.lno}`;
+      let text;
+      let title;
+      switch (use.slot) {
+        case "send":
+          [text, title] = ["creates", `Creates a blob URL (${where})`];
+          break;
+        case "use":
+          [text, title] = [use.how || "uses", `Uses a blob URL: ${use.how || "?"} (${where})`];
+          break;
+        case "recv":
+          [text, title] = [use.how || "revokes", `Revokes a blob URL${/listener/.test(use.how || "") ? ` in ${use.how.replace(/ revokes$/, "")}` : ""} (${where})`];
+          break;
+        default:
+          [text, title] = ["creates and revokes", `Creates and revokes blob URLs (${where})`];
+      }
+      const key = `${use.slot}:${text}`;
+      if (tags.has(key)) {
+        tags.get(key).title += `\n${title}`;
+      } else {
+        tags.set(key, { stage: use.slot, text, title });
+      }
+    }
+    const order = { send: 0, both: 1, use: 2, recv: 3 };
+    return [...tags.values()].sort((a, b) => (order[a.stage] ?? 9) - (order[b.stage] ?? 9));
+  }
+
+  // Whether its events are blob URLs (whose senders create them, and whose
+  // receivers revoke them).
+  isBlob() {
+    return this.wut.events.some(event => (event.parent || event.sym).startsWith("BLOBURL_"));
+  }
+
+  // Add a block's stage tags (see `stageTags`) to its node.
+  decorateStages(block, node) {
+    const tags = this.stageTags(block);
+    if (!tags.length) {
+      return;
+    }
+    const box = document.createElement("div");
+    box.classList.add("wut-stages");
+    for (const tag of tags.slice(0, 4)) {
+      const span = document.createElement("span");
+      span.classList.add("wut-stage", `wut-stage-${tag.stage}`);
+      span.textContent = tag.text;
+      span.title = tag.title;
+      box.append(span);
+    }
+    if (tags.length > 4) {
+      const more = document.createElement("span");
+      more.classList.add("wut-stage");
+      more.textContent = `+${tags.length - 4}`;
+      more.title = tags.slice(4).map(tag => tag.title).join("\n");
+      box.append(more);
+    }
+    node.append(box);
   }
 
   // A sender's lane by its subsystem (with `wut-lanes:subsystem`, ex: blob
@@ -319,14 +406,24 @@ class WutView {
   }
 
   // A split event's diagram's box's name (see `WutSplit::Owner`): its owner
-  // and how many of its uses make and revoke (send and receive) it.
+  // and how many of its functions make, use and revoke (send, use and
+  // receive) it, in that order, its lifetime's.
   flowLabel(i) {
     const event = this.wut.events[i];
-    const [made, unmade] = event.parent?.startsWith("BLOBURL_")
-      ? ["create", "revoke"] : ["send", "receive"];
-    // (Ex: "1 creates", "2 create", "nothing revokes".)
+    const [made, used, unmade] = event.parent?.startsWith("BLOBURL_")
+      ? ["create", "use", "revoke"] : ["send", "use", "receive"];
+    // (Ex: "1 creates", "2 create", "nothing revokes"; and uses only if
+    // there are some, as they're only those in the file making it.)
     const count = (n, verb) => (n === 0 ? `nothing ${verb}s` : `${n} ${verb}${n === 1 ? "s" : ""}`);
-    return `${event.owner} — ${count(event.senders, made)}, ${count(event.receivers, unmade)}`;
+    const counts = [count(event.senders, made)];
+    if (event.users) {
+      counts.push(count(event.users, used));
+    }
+    // (And how many of its revocations are in event listeners, ex: "(1 on
+    // load)", an image revoking its blob URL once it's loaded.)
+    const on = Object.entries(event.revoked_on || {}).map(([name, n]) => `${n} on ${name}`);
+    counts.push(count(event.receivers, unmade) + (on.length ? ` (${on.join(", ")})` : ""));
+    return `${event.owner} — ${counts.join(", ")}`;
   }
 
   // The split event a node is of: its own, a station's, or the first its
@@ -365,9 +462,11 @@ class WutView {
       set.add(i);
       return !had;
     };
+    // (Downstream of an event are its receivers and its users.)
+    const downstream = new Set([...this.receivers, ...this.users]);
     for (const [sym, i] of this.eventIndex) {
       mark(sym, i);
-      for (const [next, side] of [[callers, this.senders], [callees, this.receivers]]) {
+      for (const [next, side] of [[callers, this.senders], [callees, downstream]]) {
         const queue = [sym];
         while (queue.length) {
           const current = queue.shift();
@@ -400,7 +499,10 @@ class WutView {
     if (this.senders.has(sym)) {
       return "sender";
     }
-    return this.receivers.has(sym) ? "receiver" : null;
+    if (this.receivers.has(sym)) {
+      return "receiver";
+    }
+    return this.users.has(sym) ? "user" : null;
   }
 
   // The platform families a block is on: null for every one's (its files are
@@ -424,7 +526,8 @@ class WutView {
     if (fromRole === "sender" && toRole === "sender") {
       return this.blockCarries(to);
     }
-    if (fromRole === "receiver" && toRole === "receiver") {
+    const downstream = role => role === "receiver" || role === "user";
+    if (downstream(fromRole) && downstream(toRole)) {
       return this.blockCarries(from);
     }
     return new Set();
@@ -468,7 +571,10 @@ class WutView {
         };
         return flow;
       }
-      block.decorate = node => { node.dataset.wutOn = this.onFamilies([block]).join(" "); };
+      block.decorate = node => {
+        node.dataset.wutOn = this.onFamilies([block]).join(" ");
+        this.decorateStages(block, node);
+      };
       return [...flow, ...classStep.map(step => ({ ...step, key: `${step.key}@${i}` }))];
     }
     if (role === "event") {
@@ -484,7 +590,10 @@ class WutView {
       const lane = this.wut.lanes === "subsystem"
         ? this.subsystemLane(sym)
         : wutLane(this.wut.platforms[sym]);
-      block.decorate = node => { node.dataset.wutOn = this.onFamilies([block]).join(" "); };
+      block.decorate = node => {
+        node.dataset.wutOn = this.onFamilies([block]).join(" ");
+        this.decorateStages(block, node);
+      };
       // (A class's cluster is its lane's, as two platforms' implementations
       // of a class are of one class symbol, ex: nsNetworkLinkService's.)
       return [
@@ -503,14 +612,24 @@ class WutView {
         tag.textContent = wutFamiliesLabel(families);
         node.prepend(tag);
       }
+      this.decorateStages(block, node);
     };
     // (A receiver's subsystem's box, under the events, whose lines go to
-    // it, by the subsystem's whole name.)
+    // it, by the subsystem's whole name; and a user's, apart from them.)
     const subsystem = this.subsystemOf(sym);
+    if (role === "user") {
+      return [
+        { key: `users:${subsystem}`, label: `Uses in ${subsystem}`, kind: "area",
+          full: `Where their values are used, in ${subsystem}`, keep: true, view: { receiver: true } },
+        ...classStep,
+      ];
+    }
+    // (A blob URL's receivers revoke it, apart from its users.)
+    const label = this.isBlob() ? `Revokes in ${subsystem}` : subsystem;
     return [
       // (Not a "subsystem" cluster, which graph-clusters.js splits when its
       // blocks don't call one another, as receivers mostly don't.)
-      { key: `receivers:${subsystem}`, label: subsystem, kind: "area",
+      { key: `receivers:${subsystem}`, label, kind: "area",
         full: `Receivers in ${subsystem}`, keep: true, view: { receiver: true } },
       ...classStep,
     ];
@@ -672,7 +791,9 @@ class WutView {
     legend.addEventListener("pointerdown", event => event.stopPropagation());
     const title = document.createElement("div");
     title.classList.add("wut-legend-title");
-    title.textContent = "What sends these events, on which platforms, and what receives them:";
+    title.textContent = this.isBlob()
+      ? "What creates blob URLs, where they're used, and what revokes them:"
+      : "What sends these events, on which platforms, and what receives them:";
     legend.append(title);
     const events = document.createElement("ul");
     // (Split, each event once, with its owners' count, and how many make it
@@ -711,7 +832,7 @@ class WutView {
           `${unpaired} ${made} but don't ${unmade} (dashed)`;
         files.title = owners.map(other => `${other.owner}: ${other.path}`).join("\n");
       } else {
-        files.textContent = ` sent from ${event.files.length} file${event.files.length == 1 ? "" : "s"}`;
+        files.textContent = ` ${this.isBlob() ? "created in" : "sent from"} ${event.files.length} file${event.files.length == 1 ? "" : "s"}`;
         files.title = event.files.join("\n");
       }
       item.append(svg, name, files);

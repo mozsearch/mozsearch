@@ -97,6 +97,8 @@ use crate::templating::liquid_exts::{
     RegexExpansionsFilterParser, SnakeCaseFilterParser,
 };
 
+mod js_values;
+
 static MAPPINGS_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/languages/semantic_mappings");
 
 #[derive(Debug, Deserialize)]
@@ -207,6 +209,15 @@ pub struct QueryRule {
     /// other files, which would take the function's symbol, aren't.)
     #[serde(default)]
     pub forward_parameters: bool,
+    /// For a use (of JS, the `typescript` grammar), the slot of the uses
+    /// (of the mapping's rules) whose values its `@value` capture must carry,
+    /// in the file (see `js_values`): the innermost call around one's `@id`,
+    /// or what holds its value, ex: "send", for a blob URL's use as an
+    /// image's `src` (`img.src = url`), of a URL `const url =
+    /// URL.createObjectURL(blob)` made.  (Matches whose `@value` doesn't
+    /// carry one have no records.)
+    #[serde(default)]
+    pub flows_from: Option<BindingSlotKind>,
 }
 
 /// How a use names something in any file, which `Resolvables` finds once all
@@ -338,6 +349,8 @@ struct CompiledRule {
     sym: std::sync::Arc<liquid::Template>,
     pretty: std::sync::Arc<liquid::Template>,
     syntax_kind: String,
+    /// Its syntax kind's template, if it's one (ex: "{{ id }} =").
+    syntax_kind_template: Option<liquid::Template>,
     nesting: Option<String>,
     kind: Option<AnalysisKind>,
     regex: Option<regex::Regex>,
@@ -348,6 +361,21 @@ struct CompiledRule {
     structured: Option<(String, String)>,
     /// See `QueryRule::forward_parameters`.
     forward_parameters: bool,
+    /// See `QueryRule::flows_from`.
+    flows_from: Option<BindingSlotKind>,
+    /// Whether its templates use the event listener its hits are in (JS's;
+    /// see `js_values::listener_of`).
+    listener: bool,
+}
+
+impl CompiledRule {
+    /// Its syntax kind, for a hit with the template variables `globals`.
+    fn syntax_kind(&self, globals: &liquid::Object) -> Result<String, String> {
+        match &self.syntax_kind_template {
+            Some(template) => template.render(globals).map_err(|e| e.to_string()),
+            None => Ok(self.syntax_kind.clone()),
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -514,12 +542,27 @@ impl CompiledMapping {
                         Some(_) => return Err(format!("{}: only uses resolve", name)),
                         None => None,
                     };
+                    if rule.flows_from.is_some()
+                        && (rule.role != Role::Use || mapping.grammar != "typescript")
+                    {
+                        return Err(format!("{}: only JS uses flow from others", name));
+                    }
+                    let is_template = |source: &str| source.contains("{{") || source.contains("{%");
                     Ok(CompiledRule {
                         role: rule.role,
                         query: query(&rule.query)?,
                         sym: std::sync::Arc::new(sym),
                         pretty: std::sync::Arc::new(template(&rule.pretty)?),
                         syntax_kind: rule.syntax_kind.clone(),
+                        syntax_kind_template: match is_template(&rule.syntax_kind) {
+                            true => Some(template(&rule.syntax_kind)?),
+                            false => None,
+                        },
+                        flows_from: rule.flows_from,
+                        listener: mapping.grammar == "typescript"
+                            && [&rule.sym, &rule.pretty, &rule.syntax_kind]
+                                .iter()
+                                .any(|source| source.contains("listener")),
                         nesting: rule.nesting.clone(),
                         kind: rule.kind,
                         regex: rule
@@ -1556,12 +1599,36 @@ fn query_records(
     // the parameter's index, the function's number of parameters, and the
     // rule's index; see `QueryRule::forward_parameters`.)
     let mut forwarders: HashMap<String, Vec<(usize, usize, usize)>> = HashMap::new();
-    for (rule_index, rule) in mapping.rules.iter().enumerate() {
+    // (The values of uses filling each slot, for the rules whose uses' values
+    // must be theirs, which come after the others; see
+    // `QueryRule::flows_from`.)
+    let mut origins: HashMap<BindingSlotKind, Vec<tree_sitter::Node>> = HashMap::new();
+    let mut flows: HashMap<BindingSlotKind, js_values::ValueFlow> = HashMap::new();
+    let mut order: Vec<usize> = (0..mapping.rules.len()).collect();
+    order.sort_by_key(|&i| mapping.rules[i].flows_from.is_some());
+    for rule_index in order {
+        let rule = &mapping.rules[rule_index];
         let Some(id_capture) = capture_index(&rule.query, "id") else {
             return Err(format!(
                 "{}: a rule needs @id: {:?}",
                 mapping.name, rule.syntax_kind
             ));
+        };
+        let value_capture = match rule.flows_from {
+            Some(slot) => {
+                let Some(index) = capture_index(&rule.query, "value") else {
+                    return Err(format!(
+                        "{}: a rule flowing from others needs @value: {:?}",
+                        mapping.name, rule.syntax_kind
+                    ));
+                };
+                if !flows.contains_key(&slot) {
+                    let of_slot = origins.get(&slot).map(Vec::as_slice).unwrap_or_default();
+                    flows.insert(slot, js_values::ValueFlow::new(root, source, of_slot));
+                }
+                Some((index, &flows[&slot]))
+            }
+            None => None,
         };
         let nesting_capture = rule
             .nesting
@@ -1574,6 +1641,31 @@ fn query_records(
                 continue;
             };
             let id = id.node;
+            if let Some((index, flow)) = value_capture
+                && !m
+                    .captures()
+                    .iter()
+                    .find(|c| c.index == index)
+                    .is_some_and(|value| flow.carries(value.node))
+            {
+                continue;
+            }
+            if let Some(slot) = rule.slot
+                && mapping.grammar == "typescript"
+            {
+                // (The innermost call around it, ex: `URL.createObjectURL(blob)`,
+                // around `createObjectURL`.)
+                let mut value = id;
+                let mut current = Some(id);
+                while let Some(node) = current {
+                    if matches!(node.kind(), "call_expression" | "new_expression") {
+                        value = node;
+                        break;
+                    }
+                    current = node.parent();
+                }
+                origins.entry(slot).or_default().push(value);
+            }
             if rule.forward_parameters
                 && let Some((function, index, count)) = forwarded_parameter(id, source)
             {
@@ -1591,7 +1683,7 @@ fn query_records(
                         && s.name_node != id.id()
                 })
                 .collect();
-            let captures: Vec<(String, String)> = m
+            let mut captures: Vec<(String, String)> = m
                 .captures()
                 .iter()
                 .map(|c| {
@@ -1601,6 +1693,13 @@ fn query_records(
                     )
                 })
                 .collect();
+            // (The event listener it's in, if any: its event's name and its
+            // target, as `listener` and `listener_target`, or empty.)
+            if rule.listener {
+                let (event, target) = js_values::listener_of(id, source).unwrap_or_default();
+                captures.push(("listener".to_string(), event.to_string()));
+                captures.push(("listener_target".to_string(), target.to_string()));
+            }
             let context = enclosing
                 .last()
                 .map(|s| (s.pretty.clone(), s.sym.clone()))
@@ -1642,13 +1741,14 @@ fn query_records(
             }
             for (loc, text, captures) in hits {
                 let globals = template_globals(&enclosing, &captures);
+                let syntax_kind = rule.syntax_kind(&globals)?;
                 if let Some((resolve, prefix)) = &rule.resolve {
                     analysis.unresolved.push(UnresolvedUse {
                         resolve: *resolve,
                         prefix: prefix.clone(),
                         text,
                         loc,
-                        syntax_kind: rule.syntax_kind.clone(),
+                        syntax_kind,
                         kind: rule.kind,
                         slot: rule.slot,
                         context: context.clone(),
@@ -1703,7 +1803,7 @@ fn query_records(
                     &mut analysis.records,
                     rule.role,
                     loc,
-                    &rule.syntax_kind,
+                    &syntax_kind,
                     rule.kind,
                     pretty,
                     sym,
@@ -1839,7 +1939,7 @@ fn query_records(
                     &mut analysis.records,
                     rule.role,
                     location(&content),
-                    &rule.syntax_kind,
+                    &rule.syntax_kind(&globals)?,
                     rule.kind,
                     pretty,
                     sym,
@@ -1856,7 +1956,7 @@ fn query_records(
                     prefix: prefix.clone(),
                     text: node_text(arg, source).to_string(),
                     loc: location(arg),
-                    syntax_kind: rule.syntax_kind.clone(),
+                    syntax_kind: rule.syntax_kind(&globals)?,
                     kind: rule.kind,
                     slot: rule.slot,
                     context,
@@ -2347,14 +2447,55 @@ pub fn merge_records(existing: &str, mut records: Vec<Record>) -> Vec<String> {
     // "ProfileAvatarSelector.handleFileUpload.blobURL", in an assignment's
     // value, `this.blobURL = ...`; none for a name two definitions have.)
     let mut defs: std::collections::HashMap<String, Option<String>> = Default::default();
+    // (And for records with no contexts on their lines, the definitions with
+    // nesting ranges, by their lines: the innermost one around a record's
+    // line is its context, ex: a method's, for a line in it whose records
+    // have no contexts, as `previewImg.src = blobURL`'s, of an object of a
+    // DOM type, or a lit template's attribute's.)
+    let mut nests: Vec<(u32, u32, (u32, u32))> = vec![];
+    let mut def_targets: std::collections::HashMap<(u32, u32), Vec<(String, String)>> =
+        Default::default();
     for line in &lines {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
+        // (Functions' and members', not namespaces', types' or macros'.)
+        let not_function = |kind: &str| {
+            matches!(
+                kind,
+                "namespace" | "type" | "class" | "struct" | "union" | "enum" | "module" | "macro"
+            )
+        };
+        if value.get("source").is_some()
+            && let (Some(loc), Some(range)) =
+                (value["loc"].as_str(), value["nestingRange"].as_str())
+            && value["syntax"].as_str().is_some_and(|syntax| {
+                syntax.split(',').any(|kind| kind == "def") && !syntax.split(',').any(not_function)
+            })
+        {
+            let loc = parse_location(loc);
+            let lines_of = range.split_once('-').and_then(|(start, end)| {
+                let start = start.split_once(':')?.0.parse::<u32>().ok()?;
+                let end = end.split_once(':')?.0.parse::<u32>().ok()?;
+                Some((start, end))
+            });
+            if let Some((start, end)) = lines_of {
+                nests.push((start, end, (loc.lineno, loc.col_start)));
+            }
+        }
         let (Some(_), Some(loc)) = (value.get("target"), value["loc"].as_str()) else {
             continue;
         };
         let loc = parse_location(loc);
+        if value["kind"] == "def"
+            && let (Some(pretty), Some(sym)) = (value["pretty"].as_str(), value["sym"].as_str())
+            && !sym.is_empty()
+        {
+            def_targets
+                .entry((loc.lineno, loc.col_start))
+                .or_default()
+                .push((pretty.to_string(), sym.to_string()));
+        }
         if loc.is_file_target()
             && value["sym"]
                 .as_str()
@@ -2417,6 +2558,25 @@ pub fn merge_records(existing: &str, mut records: Vec<Record>) -> Vec<String> {
                         false => contextsym.clone(),
                     };
                 }
+            }
+            if target.data.context.is_empty()
+                && !target.loc.is_file_target()
+                && let Some((_, _, at)) = nests
+                    .iter()
+                    .filter(|(start, end, _)| *start <= target.loc.lineno && target.loc.lineno <= *end)
+                    .min_by_key(|(start, end, _)| end - start)
+                // (Its definition's, or, of several at its place, a class's
+                // member's, ex: js-analyze's `DeleteProfileCard#render`
+                // rather than its `#render`.)
+                && let Some((pretty, sym)) = def_targets.get(at).and_then(|targets| {
+                    targets
+                        .iter()
+                        .find(|(_, sym)| sym.split_once('#').is_some_and(|(class, _)| !class.is_empty()))
+                        .or_else(|| targets.first())
+                })
+            {
+                target.data.context = pretty.clone();
+                target.data.contextsym = sym.clone();
             }
         }
         let json = record.to_json();
@@ -3506,7 +3666,105 @@ RUN_ON_PROJECT_ALIASES = {
                 "1 BLOBURL_blob Send",
                 "2 BLOBURL_blob Recv",
                 "3 BLOBURL_blob Send",
+                "3 BLOBURL_blob Use",
                 "4 BLOBURL_blob Recv",
+            ]
+        );
+    }
+
+    /// The source records' pretty names of a file's blob URL uses (see
+    /// blob_urls_js.toml), by their lines.
+    fn blob_url_hows(source: &str) -> Vec<String> {
+        let mappings = builtin_mappings().unwrap();
+        let mapping = mappings
+            .iter()
+            .find(|m| m.name == "blob_urls_js.toml")
+            .unwrap();
+        let analysis = analyze_resolving(&[mapping], "a.mjs", source).unwrap();
+        analysis
+            .records
+            .iter()
+            .filter_map(|record| match record {
+                Record::Source(s) if s.data.sym == ["BLOBURL_blob"] => {
+                    Some(format!("{} {}", s.loc.lineno, s.data.pretty))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_blob_url_uses() {
+        // A blob URL's uses, of what holds one the file makes: a variable, in
+        // its function (but not another function's of the same name); a
+        // member of `this`, in its class's other methods; a parameter of the
+        // file's function it's passed to; a call of the file's function
+        // returning one; a container's `get`; and expressions made of one.
+        let source = concat!(
+            "function show(img, blob) {\n",
+            "  const url = URL.createObjectURL(blob);\n",
+            "  img.src = url;\n",
+            "  img.addEventListener(\"load\", () => URL.revokeObjectURL(url), { once: true });\n",
+            "}\n",
+            "function other(img, url) {\n",
+            "  img.src = url;\n",
+            "}\n",
+            "class Card {\n",
+            "  update(file) {\n",
+            "    this.#avatarURL = URL.createObjectURL(file);\n",
+            "  }\n",
+            "  render() {\n",
+            "    this.avatar.setAttribute(\"src\", this.#avatarURL);\n",
+            "    return html`<img class=\"avatar\" src=${this.#avatarURL}>`;\n",
+            "  }\n",
+            "  teardown() {\n",
+            "    URL.revokeObjectURL(this.#avatarURL);\n",
+            "  }\n",
+            "}\n",
+            "function makeIcon(bytes) {\n",
+            "  return URL.createObjectURL(new Blob([bytes]));\n",
+            "}\n",
+            "async function useIcon(el, bytes, cache) {\n",
+            "  el.style.setProperty(\"--icon\", `url(${makeIcon(bytes)})`);\n",
+            "  cache.set(\"icon\", makeIcon(bytes));\n",
+            "  const response = await fetch(cache.get(\"icon\"));\n",
+            "  setIcon(el, makeIcon(bytes));\n",
+            "  el.src = \"chrome://global/skin/icons/info.svg\";\n",
+            "}\n",
+            "function setIcon(el, iconURL) {\n",
+            "  el.style.backgroundImage = `url(\"${iconURL}\")`;\n",
+            "  el.onerror = function () {\n",
+            "    URL.revokeObjectURL(iconURL);\n",
+            "  };\n",
+            "}\n",
+            "async function save(blob) {\n",
+            "  let url = URL.createObjectURL(blob);\n",
+            "  await Downloads.createDownload({ source: { url }, target: \"/tmp/x\" });\n",
+            "  openLinkIn(url + \"#filename=x.pdf\", \"tab\", {});\n",
+            "  this.sendAsyncMessage(\"Saved\", { url, size: 1 });\n",
+            "  return { url };\n",
+            "}\n",
+        );
+        assert_eq!(
+            blob_url_hows(source),
+            [
+                "2 new blob URL",
+                "3 img.src = blob URL",
+                "4 img's load listener revokes blob URL",
+                "11 new blob URL",
+                "14 this.avatar.src attribute = blob URL",
+                "15 html src= blob URL",
+                "18 revokes blob URL",
+                "22 return blob URL",
+                "22 new blob URL",
+                "25 style --icon = blob URL",
+                "27 fetch blob URL",
+                "32 style.backgroundImage = blob URL",
+                "34 el's error listener revokes blob URL",
+                "38 new blob URL",
+                "39 createDownload blob URL",
+                "40 openLinkIn blob URL",
+                "41 sendAsyncMessage blob URL",
             ]
         );
     }

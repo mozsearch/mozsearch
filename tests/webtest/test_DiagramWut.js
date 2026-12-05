@@ -75,8 +75,8 @@ add_task(async function test_DiagramWut_blob_split() {
   const title = box => box.querySelector(".interactive-graph-cluster-title").textContent;
   const flows = [...doc.querySelectorAll(".interactive-graph-cluster-flow")];
   is(flows.map(title).sort().join(" | "),
-     "Thumbnail — 1 creates, 1 revokes | thumbnail.sys.mjs — 1 creates, nothing revokes",
-     "Each owner's blob URLs are a diagram of their own");
+     "Thumbnail — 2 create, 1 uses, 2 revoke (1 on load) | thumbnail.sys.mjs — 1 creates, 1 uses, nothing revokes",
+     "Each owner's blob URLs are a diagram of their own, with their lifetimes' stages");
   const thumbnail = flows.find(box => title(box).startsWith("Thumbnail"));
   const leaked = flows.find(box => title(box).startsWith("thumbnail.sys.mjs"));
   ok(leaked.classList.contains("wut-flow-unpaired") && !thumbnail.classList.contains("wut-flow-unpaired"),
@@ -91,4 +91,34 @@ add_task(async function test_DiagramWut_blob_split() {
   doc.dispatchEvent(new frame.contentWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   ok(!doc.querySelector(".wut-lightbox"), "which Escape closes");
   ok(doc.querySelector(".interactive-graph-cluster-flow"), "back to the diagram");
+});
+
+// A blob URL's lifetime: what creates it, where it's used (ex: as an image's
+// `src`), and what revokes it (ex: the image's load listener), as each
+// node's stage tags, and its context menu's "Go to use: ..." items.
+add_task(async function test_DiagramWut_blob_stages() {
+  await TestUtils.resetFeatureGate("diagramming");
+  await TestUtils.loadQuery("tests", "wut-sym:BLOBURL_blob wut-split:owner");
+  const doc = frame.contentDocument;
+  const block = name => [...doc.querySelectorAll(".interactive-graph-block")]
+    .find(node => node.querySelector(".interactive-graph-block-text")?.textContent.endsWith(name));
+  const stages = node => [...node.querySelectorAll(".wut-stage")].map(tag => tag.textContent);
+  const showIcon = block("showIcon");
+  ok(showIcon, "Thumbnail#showIcon is a node");
+  is(stages(showIcon).join(" | "), "creates | img.src = | img's load listener revokes",
+     "which creates a blob URL, uses it as its image's src, and revokes it once the image loads");
+  ok(showIcon.querySelector(".wut-stage-recv").title.includes("in img's load listener"),
+     "(in its image's load listener)");
+  is(stages(block("leakedURL")).join(" | "), "creates | return",
+     "leakedURL creates one, and returns it to its callers");
+  is(stages(block("hide")).join(" | "), "revokes", "Thumbnail#hide revokes one");
+
+  TestUtils.click(showIcon);
+  const menu = doc.querySelector("#context-menu");
+  await TestUtils.waitForShown(menu, "showIcon's context menu is shown");
+  const items = [...menu.querySelectorAll("a")].map(a => a.textContent).filter(text => text.startsWith("Go to use"));
+  ok(items.some(text => /^Go to use: img\.src = \(thumbnail\.sys\.mjs:\d+\)$/.test(text)),
+     `Its context menu goes to its use (${items.join("; ")})`);
+  ok(items.some(text => /^Go to use of revokeObjectURL, img's load listener \(thumbnail\.sys\.mjs:\d+\)$/.test(text)),
+     "and to its revocation, in its image's load listener");
 });

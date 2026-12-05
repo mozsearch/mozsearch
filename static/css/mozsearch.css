@@ -5867,6 +5867,37 @@ g.edge.hovered-in-edge path.interactive-graph-edge-colored {
 .wut-platform-tag {
   font-weight: bold;
 }
+/* A wut node's uses' stages (see wut.js's `stageTags`): what it does with a
+   blob URL, by a glyph and its text, in the lifetime's order. */
+.wut-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  padding: 0 0.4rem 0.2rem;
+  max-width: 22em;
+}
+.wut-stage {
+  font: 0.7rem sans-serif;
+  padding: 0 0.3em;
+  border: 1px solid var(--page-border-color, #ccc);
+  border-radius: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 21em;
+}
+.wut-stage-send::before {
+  content: "+ ";
+}
+.wut-stage-use::before {
+  content: "→ ";
+}
+.wut-stage-recv::before {
+  content: "× ";
+}
+.wut-stage-both::before {
+  content: "± ";
+}
 .wut-dim {
   opacity: 0.15;
 }

@@ -6,8 +6,21 @@
 # them fill and whose `recv` slots those revoking them do (see
 # `AnalysisTarget::slot`), in the contexts of the JS analysis's records on
 # their lines: so that a wut diagram (`wut-sym:BLOBURL_blob`) shows what makes
-# blob URLs, and how it's called, and what revokes them.  (Which URLs a
-# revocation revokes, and what a blob URL is passed to, are dataflow's.)
+# blob URLs, and how it's called, and what revokes them.
+#
+# Between those, its `use` slots are the functions using a blob URL the file
+# makes (see `QueryRule::flows_from`, and semantic_analyzer/js_values.rs for
+# what holds one: ex: `const url = URL.createObjectURL(blob)`, and then
+# `img.src = url`), as an element's `src` (or `href`, ...), by its property
+# or `setAttribute`, in a style, or a lit `html` template, or passed to
+# `fetch`, a download, or a new tab, or sent in a message, or returned: a blob
+# URL's lifetime is its creation, its uses, and its revocation.  A revocation in an event listener says so
+# (ex: "img's load listener revokes", for an image revoking its blob URL once
+# it's loaded, `img.onload = () => URL.revokeObjectURL(url)`).
+#
+# (The source records' pretty names, their syntax kinds and "blob URL", say
+# what each use does, ex: "new blob URL", "img.src = blob URL", "revokes blob
+# URL"; see cmd_wut.rs's `use_how`.)
 grammar = "typescript"
 paths = ["**/*.js", "**/*.mjs", "**/*.jsm"]
 contains = ["createObjectURL", "revokeObjectURL"]
@@ -23,7 +36,7 @@ query = '''
 slot = "send"
 sym = "BLOBURL_blob"
 pretty = "blob URL"
-syntax_kind = "blob URL"
+syntax_kind = "new"
 
 [[rules]]
 role = "use"
@@ -36,4 +49,193 @@ query = '''
 slot = "recv"
 sym = "BLOBURL_blob"
 pretty = "blob URL"
-syntax_kind = "blob URL"
+syntax_kind = '''{% if listener != "" %}{% assign n = listener_target | size %}{% if n <= 24 %}{{ listener_target }}'s {% endif %}{{ listener }} listener revokes{% else %}revokes{% endif %}'''
+
+# An element's property, ex: `img.src = url`.
+[[rules]]
+role = "use"
+query = '''
+(assignment_expression
+  left: (member_expression object: (_) @object property: (property_identifier) @id)
+  right: (_) @value
+  (#match? @id "^(src|srcset|href|poster|data|action|formAction|background)$"))
+'''
+slot = "use"
+flows_from = "send"
+sym = "BLOBURL_blob"
+pretty = "blob URL"
+syntax_kind = '''{% assign n = object | size %}{% if n <= 24 %}{{ object }}.{% endif %}{{ id }} ='''
+
+# An element's attribute, ex: `img.setAttribute("src", url)`.
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression object: (_) @object property: (property_identifier) @id)
+  arguments: (arguments . (string (string_fragment) @attr) . (_) @value)
+  (#eq? @id "setAttribute")
+  (#match? @attr "^(src|srcset|href|poster|data|action|formaction|background|style|image|icon)$"))
+'''
+slot = "use"
+flows_from = "send"
+sym = "BLOBURL_blob"
+pretty = "blob URL"
+syntax_kind = '''{% assign n = object | size %}{% if n <= 24 %}{{ object }}.{% endif %}{{ attr }} attribute ='''
+
+# A style's property, ex: `` el.style.backgroundImage = `url(${url})` ``, or
+# `el.style.setProperty("--icon", ...)`.
+[[rules]]
+role = "use"
+query = '''
+(assignment_expression
+  left: (member_expression
+    object: (member_expression property: (property_identifier) @style)
+    property: (property_identifier) @id)
+  right: (_) @value
+  (#eq? @style "style"))
+'''
+slot = "use"
+flows_from = "send"
+sym = "BLOBURL_blob"
+pretty = "blob URL"
+syntax_kind = "style.{{ id }} ="
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression property: (property_identifier) @id)
+  arguments: (arguments . (string (string_fragment) @property) . (_) @value)
+  (#eq? @id "setProperty"))
+'''
+slot = "use"
+flows_from = "send"
+sym = "BLOBURL_blob"
+pretty = "blob URL"
+syntax_kind = "style {{ property }} ="
+
+# A lit `html` template's attribute, ex: `` html`<img src=${url}>` ``.
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (identifier) @tag
+  arguments: (template_string
+    (string_fragment) @before
+    .
+    (template_substitution (_) @id @value))
+  (#eq? @tag "html"))
+'''
+slot = "use"
+flows_from = "send"
+sym = "BLOBURL_blob"
+pretty = "blob URL"
+syntax_kind = '''html {{ before | split: " " | last | remove: '"' }}'''
+
+# Passed to what loads, opens, saves or downloads it, ex: `fetch(url)`,
+# `openLinkIn(url, ...)`, `ChromeUtils.compileScript(url)`, or a promise's
+# `resolve`.
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: [(identifier) @id (member_expression property: (property_identifier) @id)]
+  arguments: (arguments . (_) @value)
+  (#match? @id "^(fetch|open|openLinkIn|openTrustedLinkIn|openWebLinkIn|openURL|loadURI|fixupAndLoadURIString|internalSave|saveURL|saveURI|compileScript|loadSubScript|importScripts|preloadSheetAsync|loadSheet|resolve)$"))
+'''
+slot = "use"
+flows_from = "send"
+sym = "BLOBURL_blob"
+pretty = "blob URL"
+syntax_kind = "{{ id }}"
+
+[[rules]]
+role = "use"
+query = '''
+(new_expression
+  constructor: (identifier) @id
+  arguments: (arguments . (_) @value)
+  (#match? @id "^(Worker|ChromeWorker|SharedWorker|Audio|EventSource|WebSocket)$"))
+'''
+slot = "use"
+flows_from = "send"
+sym = "BLOBURL_blob"
+pretty = "blob URL"
+syntax_kind = "new {{ id }}"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (import) @id
+  arguments: (arguments . (_) @value))
+'''
+slot = "use"
+flows_from = "send"
+sym = "BLOBURL_blob"
+pretty = "blob URL"
+syntax_kind = "import"
+
+# A download's source, ex: `Downloads.createDownload({ source: url })`, or
+# `{ source: { url } }`.
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression property: (property_identifier) @id)
+  arguments: (arguments (object (pair key: (property_identifier) @key value: (_) @value)))
+  (#eq? @id "createDownload")
+  (#eq? @key "source"))
+'''
+slot = "use"
+flows_from = "send"
+sym = "BLOBURL_blob"
+pretty = "blob URL"
+syntax_kind = "{{ id }}"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression property: (property_identifier) @id)
+  arguments: (arguments (object (pair
+    key: (property_identifier) @key
+    value: (object [(pair value: (_) @value) (shorthand_property_identifier) @value]))))
+  (#eq? @id "createDownload")
+  (#eq? @key "source"))
+'''
+slot = "use"
+flows_from = "send"
+sym = "BLOBURL_blob"
+pretty = "blob URL"
+syntax_kind = "{{ id }}"
+
+# Sent in a message, ex: `this.sendAsyncMessage("Save", { url })`.
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression property: (property_identifier) @id)
+  arguments: (arguments [
+    (_) @value
+    (object [(pair value: (_) @value) (shorthand_property_identifier) @value])])
+  (#match? @id "^(sendAsyncMessage|sendQuery|sendMessage|postMessage|broadcastAsyncMessage)$"))
+'''
+slot = "use"
+flows_from = "send"
+sym = "BLOBURL_blob"
+pretty = "blob URL"
+syntax_kind = "{{ id }}"
+
+# Returned, to the function's callers (ex: `return URL.createObjectURL(blob)`;
+# see the wut diagram's senders' callers).
+[[rules]]
+role = "use"
+query = '''
+(return_statement "return" @id . (_) @value)
+'''
+slot = "use"
+flows_from = "send"
+sym = "BLOBURL_blob"
+pretty = "blob URL"
+syntax_kind = "return"
