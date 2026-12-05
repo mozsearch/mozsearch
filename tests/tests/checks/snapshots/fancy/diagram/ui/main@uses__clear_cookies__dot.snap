@@ -1,0 +1,15 @@
+---
+source: src/bin/test-index.rs
+expression: "&fb.contents"
+input_file: inputs/fancy/diagram/ui/uses__clear_cookies__dot
+---
+digraph g {
+  node[shape=box fontname="Courier New" fontsize=10]
+  "FILE_ui/dialog/settings@2Ddialog@2Exhtml"[label="ui/dialog/settings-dialog.xhtml"]
+  "UI_clear-cookies"[label="#clear-cookies"]
+  "FILE_ui/dialog/settings@2Ddialog@2Exhtml" -> "UI_clear-cookies"
+  "S_js_typescript_test-ts/ui/dialog/settings.js/openSettingsDialog()."[label="openSettingsDialog"]
+  "S_js_typescript_test-ts/ui/dialog/settings.js/openSettingsDialog()." -> "FILE_ui/dialog/settings@2Ddialog@2Exhtml"
+  "UI_open-settings"[label="#open-settings"]
+  "UI_open-settings" -> "S_js_typescript_test-ts/ui/dialog/settings.js/openSettingsDialog()."
+}

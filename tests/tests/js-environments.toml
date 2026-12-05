@@ -78,3 +78,9 @@ exclude = ["**/*.inc.xhtml"]
 global = "browser-window"
 prelude = ["jsenv/window/window-elements.js"]
 
+# A dialog's document (files/ui/dialog/): its script, which listens for its
+# dialog's buttons (see ui_documents.toml).
+[[documents]]
+name = "chrome"
+include = ["ui/dialog/*.xhtml"]
+global = "window"

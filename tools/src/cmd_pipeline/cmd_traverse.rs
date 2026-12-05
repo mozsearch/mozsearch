@@ -1297,8 +1297,12 @@ impl PipelineCommand for TraverseCommand {
                 // its uses' contexts, ex: where its handler is registered;
                 // and its callees are its handlers' calls, which their code's
                 // claims make its own, rather than its slots; see
-                // ui_js.toml.)
-                let is_ui_element = sym_info.symbol.starts_with("UI_");
+                // ui_js.toml.  And so are a UI document's, its file's symbol's,
+                // its openers and its listeners' calls; see ui_documents.toml.)
+                let is_ui_element = sym_info.symbol.starts_with("UI_")
+                    || sym_info
+                        .get_structured()
+                        .is_some_and(|meta| meta.kind == "ui");
                 let ui_symbol = sym_info.symbol;
                 let mut skip_after_slots = is_ui_element && self.args.edge == "uses";
                 for slot in &slots {
@@ -2460,25 +2464,48 @@ fn test_split_ignore_nodes() {
 /// or that one's, and so on), whose tag is a panel's, a menu popup's, a
 /// panel view's, a popup's, a dialog's or a tooltip's (ex: `#identity-popup`,
 /// the panel `#identity-popup-clear-sitedata-button` is in), if any: what
-/// opens it makes the element reachable (see ui_js.toml's popups' openers).
+/// opens it makes the element reachable (see ui_js.toml's popups' openers);
+/// or else its document, if it's a UI element which something opens (its
+/// file's symbol, whose `send` slots are its openers, ex: a dialog's,
+/// `gSubDialog.open(URL)`'s; see ui_markup.toml's `document_kind` and
+/// ui_documents.toml).
 async fn ui_container(server: &(dyn AbstractServer + Send + Sync), sym: Ustr) -> Option<Ustr> {
     let def_line = |info: &crate::file_format::crossref::CrossrefData| {
-        info.definitions
-            .iter()
-            .flatten()
-            .flat_map(|hits| hits.lines.iter())
-            .next()
-            .map(|line| (line.contextsym, line.line.clone()))
+        info.definitions.iter().flatten().find_map(|hits| {
+            hits.lines
+                .first()
+                .map(|line| (line.contextsym, line.line.clone(), hits.path))
+        })
     };
     let mut current = sym;
     for _ in 0..8 {
         let info = server.crossref_lookup(&current).await.ok()??;
-        let (parent, _) = def_line(&info)?;
+        let (parent, _, path) = def_line(&info)?;
         if !parent.starts_with("UI_") {
-            return None;
+            let document = ustr(&format!(
+                "FILE_{}",
+                crate::file_format::analysis_manglings::mangle_file(&path)
+            ));
+            if document == sym {
+                return None;
+            }
+            let opened = server
+                .crossref_lookup(&document)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|info| info.meta)
+                .is_some_and(|meta| {
+                    meta.kind == "ui"
+                        && meta
+                            .binding_slots
+                            .iter()
+                            .any(|slot| slot.props.slot_kind == BindingSlotKind::Send)
+                });
+            return opened.then_some(document);
         }
         let parent_info = server.crossref_lookup(&parent).await.ok()??;
-        let (_, line) = def_line(&parent_info)?;
+        let (_, line, _) = def_line(&parent_info)?;
         let tag: String = line
             .split_once('<')
             .map(|(_, rest)| rest)

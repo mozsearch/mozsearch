@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<!-- A dialog's document (see tests/js-environments.toml's [[documents]]),
+     which ui/dialog/settings.js opens by its URL (the test chrome map's
+     chrome://global/content/test/dialog/settings-dialog.xhtml), and whose
+     accept button clears the site's data (settings-dialog.js). -->
+<window id="SettingsDialog" xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul">
+  <dialog buttons="accept,cancel">
+    <checkbox id="clear-cookies" data-l10n-id="clear-cookies-label"/>
+  </dialog>
+  <script src="settings-dialog.js"/>
+</window>

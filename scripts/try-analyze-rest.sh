@@ -192,6 +192,11 @@ RESOLVABLES=()
 if [ -f "$INDEX_ROOT/semantic-resolvables.jsonl" ]; then
     RESOLVABLES=(--resolvables "$INDEX_ROOT/semantic-resolvables.jsonl")
 fi
+# (And the documents the tree's scripts are in, which documents' scripts'
+# rules see; see semantic-analyze.sh.)
+if [ -f "$INDEX_ROOT/js-environments-documents.json" ]; then
+    RESOLVABLES+=(--js-documents "$INDEX_ROOT/js-environments-documents.json")
+fi
 semantic-analyze --write-only "$WORK/semantic-files" "${RESOLVABLES[@]}" "$FILES_ROOT" "$OUT_DIR" \
     "$INDEX_ROOT/doc-trees.json" < "$WORK/repo-files" ||
     echo "WARNING: The push's semantic analysis failed."

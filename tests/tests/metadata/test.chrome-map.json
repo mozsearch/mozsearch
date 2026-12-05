@@ -67,6 +67,10 @@
     "dist/bin/localization/en-US/fluent": [
       "fluent/**/*.ftl",
       null
+    ],
+    "dist/bin/chrome/test/dialog/settings-dialog.xhtml": [
+      "ui/dialog/settings-dialog.xhtml",
+      null
     ]
   },
   {

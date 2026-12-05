@@ -5,7 +5,9 @@
 // scripts make; written to INDEX_ROOT/js-environments.json (and each file's,
 // for its navigation panel, to js-environments-files.json, the files in any,
 // to js-environments-paths, and web-platform-tests' files' links to the
-// tree's files, for document-links, to js-environments-links.json), with an
+// tree's files, for document-links, to js-environments-links.json, and the
+// documents each script is in, for semantic-analyze, to
+// js-environments-documents.json), with an
 // inventory: how many environments of each flavor and global, how many of
 // the tree's JS files are in one (and, given COVERED, a list of the files
 // TypeScript projects already cover, how many neither covers, by directory),
@@ -212,11 +214,37 @@ fn main() {
         serde_json::to_string(&discovery.links).unwrap(),
     )
     .expect("Couldn't write js-environments-links.json");
+    // (The documents each script is in, for semantic-analyze, whose rules'
+    // templates see a script's document; see `semantic_analyzer::FileVars`.)
+    fs::write(
+        index_root.join("js-environments-documents.json"),
+        serde_json::to_string(&documents_json(&discovery, &rules)).unwrap(),
+    )
+    .expect("Couldn't write js-environments-documents.json");
     // (And with --facts, nothing else: the rest is the tree's.)
     if prior.is_none() {
         write_tree_outputs(index_root, &discovery, &manifests);
     }
     inventory(&discovery, &repo_files, args.get(4));
+}
+
+/// The documents' (see `rules::DocumentRule`) scripts (but their pages'
+/// inline scripts, at their pages' paths), each with the documents it's in.
+fn documents_json(discovery: &Discovery, rules: &Rules) -> BTreeMap<String, BTreeSet<String>> {
+    let names: HashSet<&str> = rules.documents.iter().map(|d| d.name.as_str()).collect();
+    let mut documents: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for env in &discovery.environments {
+        if !names.contains(env.flavor.as_str()) || env.manifest.is_some() || env.parent.is_some() {
+            continue;
+        }
+        for script in env.scripts.iter().filter(|s| s.role != Role::Inline) {
+            documents
+                .entry(script.path.clone())
+                .or_default()
+                .insert(env.root.clone());
+        }
+    }
+    documents
 }
 
 /// The outputs for the tree's own environments, but js-environments.json and

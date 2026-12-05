@@ -16,6 +16,13 @@ fi
 # references (with the documentation's staged layout, if the tree has one).
 # What they define, which uses in any file can name, is saved by file, for the
 # tree's try pushes' semantic analyses, which then analyze only their files
-# (see try-analyze-rest.sh).
-semantic-analyze --save-resolvables $INDEX_ROOT/semantic-resolvables.jsonl \
+# (see try-analyze-rest.sh).  A document's scripts' rules see the document
+# (ex: a dialog's script's, its listeners' for its dialog's buttons; see
+# ui_js.toml), by the JS environments (see js-environments.sh), if the tree
+# has them.
+DOCUMENTS=()
+if [ -f "$INDEX_ROOT/js-environments-documents.json" ]; then
+    DOCUMENTS=(--js-documents "$INDEX_ROOT/js-environments-documents.json")
+fi
+semantic-analyze --save-resolvables $INDEX_ROOT/semantic-resolvables.jsonl "${DOCUMENTS[@]}" \
     $FILES_ROOT $INDEX_ROOT/analysis $INDEX_ROOT/doc-trees.json < $INDEX_ROOT/repo-files

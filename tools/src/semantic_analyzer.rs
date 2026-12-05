@@ -129,6 +129,14 @@ pub struct Mapping {
     pub elements: Vec<ElementRule>,
     #[serde(default)]
     pub markup_query: Option<String>,
+    /// For the `markup` grammar, its documents' kind, if they're UI (ex:
+    /// "ui"): each document's file's symbol (`FILE_<path>`) has a structured
+    /// record of it (whose pretty name is its path), so that what opens it,
+    /// its `send` slots (ex: ui_js.toml's `gSubDialog.open(URL)`'s use of its
+    /// URL, which replace-aliases.py makes its file's, by the URL map), makes
+    /// the UI elements in it reachable (see cmd_traverse's `ui_container`).
+    #[serde(default)]
+    pub document_kind: Option<String>,
 }
 
 /// A rule for markup elements' attributes named `attr` (of the elements
@@ -531,6 +539,7 @@ pub struct CompiledMapping {
     data: Vec<CompiledDataRule>,
     elements: Vec<CompiledElementRule>,
     markup_query: Option<tree_sitter::Query>,
+    document_kind: Option<String>,
     /// The file scope's symbol and pretty name, and whether the file defines
     /// it.
     file_scope: Option<(liquid::Template, liquid::Template, bool)>,
@@ -768,6 +777,7 @@ impl CompiledMapping {
                 })
                 .collect::<Result<_, String>>()?,
             markup_query: mapping.markup_query.as_deref().map(query).transpose()?,
+            document_kind: mapping.document_kind.clone(),
             language,
         })
     }
@@ -1101,6 +1111,23 @@ fn node_text<'s>(node: &tree_sitter::Node, source: &'s str) -> &'s str {
     &source[node.start_byte()..node.end_byte()]
 }
 
+thread_local! {
+    /// The file being analyzed's template variables (see `FileVars`), which
+    /// all of its rules' templates see.
+    static FILE_VARS: std::cell::RefCell<Vec<(String, String)>> =
+        const { std::cell::RefCell::new(vec![]) };
+}
+
+/// What the templates of a file's rules know of it, besides its source: its
+/// `path`, and for a script of a document (see `js_environments::rules::
+/// DocumentRule`), the `document` (its page's path), if it's of one
+/// document (else it's empty), ex: browser/base/content/sanitizeDialog.js's,
+/// browser/base/content/sanitize_v2.xhtml.
+#[derive(Clone, Debug, Default)]
+pub struct FileVars {
+    pub document: Option<String>,
+}
+
 /// The template variables for the scopes in `enclosing` (outermost first),
 /// plus `captures`.
 fn template_globals(enclosing: &[&ScopeInstance], captures: &[(String, String)]) -> liquid::Object {
@@ -1124,6 +1151,14 @@ fn template_globals(enclosing: &[&ScopeInstance], captures: &[(String, String)])
         "scope": scope,
         "context": context,
         "outer": outer.unwrap_or_default(),
+    });
+    FILE_VARS.with(|vars| {
+        for (name, text) in vars.borrow().iter() {
+            globals.insert(
+                name.clone().into(),
+                liquid::model::Value::scalar(text.clone()),
+            );
+        }
     });
     for (name, text) in captures {
         globals.insert(
@@ -2930,6 +2965,36 @@ pub fn analyze_resolving(
     path: &str,
     source: &str,
 ) -> Result<Analysis, String> {
+    analyze_resolving_with(mappings, path, source, &FileVars::default())
+}
+
+/// `analyze_resolving`, with what the rules' templates know of the file (see
+/// `FileVars`).
+pub fn analyze_resolving_with(
+    mappings: &[&CompiledMapping],
+    path: &str,
+    source: &str,
+    vars: &FileVars,
+) -> Result<Analysis, String> {
+    // (`document` is empty for a file in no one document.)
+    let list = vec![
+        ("path".to_string(), path.to_string()),
+        (
+            "document".to_string(),
+            vars.document.clone().unwrap_or_default(),
+        ),
+    ];
+    FILE_VARS.with(|v| *v.borrow_mut() = list);
+    let result = analyze_file(mappings, path, source);
+    FILE_VARS.with(|v| v.borrow_mut().clear());
+    result
+}
+
+fn analyze_file(
+    mappings: &[&CompiledMapping],
+    path: &str,
+    source: &str,
+) -> Result<Analysis, String> {
     let mut analysis = Analysis {
         records: vec![file_def_record(path)],
         constants: vec![],
@@ -2949,6 +3014,25 @@ pub fn analyze_resolving(
         if grammar == "markup" {
             for mapping in grammar_mappings {
                 markup::markup_records(mapping, source, &mut analysis)?;
+                if let Some(kind) = &mapping.document_kind {
+                    let loc = Location {
+                        lineno: 1,
+                        col_start: 0,
+                        col_end: 0,
+                    };
+                    analysis.records.push(Record::Structured(
+                        loc,
+                        json!({
+                            "loc": loc,
+                            "structured": 1,
+                            "pretty": path,
+                            "sym": format!("FILE_{}", mangle_file(path)),
+                            "kind": kind,
+                            "implKind": kind,
+                            "bindingSlots": [],
+                        }),
+                    ));
+                }
             }
             continue;
         }
@@ -4192,6 +4276,97 @@ RUN_ON_PROJECT_ALIASES = {
                 "13 ACTORMSG_Test:DownloadSnapshot Recv",
                 "22 DOMEVENT_Test:Download Send",
                 "23 DOMEVENT_Test:Download Recv",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_ui_documents() {
+        // A call of an `open...` function with a chrome document's URL sends
+        // its URL (which replace-aliases makes its file's), but not another
+        // URL's, nor another function's; a document's script's dialog button
+        // and load listeners are the document's code (claims), and not a
+        // script's in no document, nor an element's load listener.
+        let source = concat!(
+            "function openSettings() {\n",
+            "  gSubDialog.open(\"chrome://browser/content/settings.xhtml\", { features: \"resizable=no\" });\n",
+            "  window.openDialog(\"chrome://global/content/a.xul\", \"_blank\");\n",
+            "  gSubDialog.open(\"chrome://global/content/icon.png\");\n",
+            "  fetch(\"chrome://browser/content/settings.xhtml\");\n",
+            "}\n",
+            "document.addEventListener(\"dialogaccept\", () => {\n",
+            "  clearAll();\n",
+            "});\n",
+            "window.addEventListener(\"load\", () => init());\n",
+            "img.addEventListener(\"load\", () => URL.revokeObjectURL(url));\n",
+        );
+        assert_eq!(
+            single_file_uses("ui_documents.toml", "ui/settings.js", source),
+            [
+                "2 URL_chrome@3A//browser/content/settings@2Exhtml Send",
+                "3 URL_chrome@3A//global/content/a@2Exul Send",
+            ]
+        );
+        let mappings = builtin_mappings().unwrap();
+        let mapping = mappings
+            .iter()
+            .find(|m| m.name == "ui_documents.toml")
+            .unwrap();
+        let claims = |vars: &FileVars| -> Vec<String> {
+            analyze_resolving_with(&[mapping], "ui/settings-dialog.js", source, vars)
+                .unwrap()
+                .records
+                .iter()
+                .filter_map(|record| match record {
+                    Record::Claim(claim) => Some(format!(
+                        "{}:{}-{}:{} {} {}",
+                        claim.start.0,
+                        claim.start.1,
+                        claim.end.0,
+                        claim.end.1,
+                        claim.contextsym,
+                        claim.context
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            claims(&FileVars {
+                document: Some("ui/settings-dialog.xhtml".to_string()),
+            }),
+            [
+                "7:42-9:1 FILE_ui/settings@2Ddialog@2Exhtml ui/settings-dialog.xhtml",
+                "10:32-10:44 FILE_ui/settings@2Ddialog@2Exhtml ui/settings-dialog.xhtml",
+            ]
+        );
+        assert!(claims(&FileVars::default()).is_empty());
+        // And a markup document is a UI element, its file's symbol.
+        let markup = mappings
+            .iter()
+            .find(|m| m.name == "ui_markup.toml")
+            .unwrap();
+        let analysis = analyze_resolving(
+            &[markup],
+            "ui/settings-dialog.xhtml",
+            "<window id=\"w\"/>\n",
+        )
+        .unwrap();
+        let documents: Vec<String> = analysis
+            .records
+            .iter()
+            .filter_map(|record| match record {
+                Record::Structured(loc, value) => {
+                    Some(format!("{} {} {}", loc.lineno, value["sym"], value["kind"]))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            documents,
+            [
+                "1 \"FILE_ui/settings@2Ddialog@2Exhtml\" \"ui\"",
+                "1 \"UI_w\" \"ui\"",
             ]
         );
     }

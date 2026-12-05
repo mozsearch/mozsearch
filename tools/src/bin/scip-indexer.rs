@@ -1759,6 +1759,17 @@ fn analyze_using_scip(
             }
         }
 
+        // (Its string literals of URLs, written in order among its
+        // occurrences' records, in their contexts; see `url_literals`.)
+        let mut urls = match grammar {
+            Grammar::Typescript | Grammar::Tsx => {
+                url_literals(parse_tree.root_node(), &source_contents[..])
+            }
+            _ => vec![],
+        }
+        .into_iter()
+        .peekable();
+
         // Be chatty about the files we're outputting so that it's easier to follow
         // the path of rust analysis generation.
         info!(
@@ -1808,6 +1819,21 @@ fn analyze_using_scip(
             // structured rust data that we can consult without any hacks.
             // (NB: As documented on the SitterNesting type, we probably should
             // be using a different approach based on `.scm` files.)
+
+            // (The URLs before it, in the nested symbols around them.)
+            while let Some((url_loc, _)) = urls.peek() {
+                if *url_loc >= loc {
+                    break;
+                }
+                let (url_loc, url) = urls.next().unwrap();
+                while nesting_stack
+                    .last()
+                    .is_some_and(|nested| url_loc.lineno > nested.nesting_range.end_lineno)
+                {
+                    nesting_stack.pop();
+                }
+                write_url_records(&mut file, url_loc, &url, nesting_stack.last());
+            }
 
             // Pop off any nested symbols which don't include the current line.
             while let Some(nested) = nesting_stack.last() {
@@ -1957,6 +1983,15 @@ fn analyze_using_scip(
                 nesting_stack.push(nested);
             }
         }
+        for (url_loc, url) in urls {
+            while nesting_stack
+                .last()
+                .is_some_and(|nested| url_loc.lineno > nested.nesting_range.end_lineno)
+            {
+                nesting_stack.pop();
+            }
+            write_url_records(&mut file, url_loc, &url, nesting_stack.last());
+        }
         std::io::Write::flush(&mut file).unwrap();
     }
 
@@ -2045,6 +2080,104 @@ fn analyze_using_scip(
     }
 
     assert_eq!(file.pos(), byte_count, "Should've processed the whole file");
+}
+
+/// A JS/TS document's string literals (and templates without substitutions)
+/// of `chrome://`, `resource://` and `moz-src:///` URLs, with their places
+/// (their quotes'), in order: js-analyze's links to the files they load, by
+/// `URL_` symbols (which replace-aliases.py turns into the files' `FILE_`
+/// symbols, by the tree's URL map) and `moz-src:///`'s paths' `FILE_`s (ex:
+/// a dialog's URL, `gSubDialog.open("chrome://browser/content/sanitize_v2.xhtml")`,
+/// a use of its document's file, in its function).
+fn url_literals(root: tree_sitter::Node, source: &[u8]) -> Vec<(Location, String)> {
+    let mut urls = vec![];
+    let mut cursor = root.walk();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if matches!(node.kind(), "string" | "template_string") {
+            let text = node.utf8_text(source).unwrap_or("");
+            let value = text.get(1..text.len().saturating_sub(1)).unwrap_or("");
+            let plain = node
+                .named_children(&mut cursor)
+                .all(|child| matches!(child.kind(), "string_fragment" | "comment"))
+                && !value.contains(['\\', '\n']);
+            if plain
+                && (value.starts_with("chrome://")
+                    || value.starts_with("resource://")
+                    || value.starts_with("moz-src:///"))
+            {
+                urls.push((
+                    node_range_to_searchfox_location(node.range()),
+                    value.to_string(),
+                ));
+            }
+            continue;
+        }
+        for i in (0..node.child_count()).rev() {
+            if let Some(child) = node.child(i as u32) {
+                stack.push(child);
+            }
+        }
+    }
+    urls.sort_by(|a, b| a.0.cmp(&b.0));
+    urls
+}
+
+/// A URL literal's source and target records (see `url_literals`), as
+/// js-analyze's `maybeLinkifyLiteral`'s, in the innermost nested symbol's
+/// context.
+fn write_url_records(
+    file: &mut BufWriter<File>,
+    loc: Location,
+    url: &str,
+    context: Option<&NestedSymbol>,
+) {
+    let sym = match url.strip_prefix("moz-src:///") {
+        Some(path) => ustr(&format!("FILE_{}", mangle_file(path))),
+        None => ustr(&format!("URL_{}", mangle_file(url))),
+    };
+    write_line(
+        file,
+        &WithLocation {
+            data: AnalysisSource {
+                source: SourceTag::Source,
+                syntax: vec![ustr("file"), ustr("use")],
+                pretty: ustr(&format!("file {}", url)),
+                sym: vec![sym],
+                no_crossref: false,
+                nesting_range: SourceRange::default(),
+                type_pretty: None,
+                type_sym: None,
+                arg_ranges: vec![],
+                expansion_info: None,
+                confidence: None,
+            },
+            loc,
+        },
+    );
+    let (contextsym, context) = context.map_or((ustr(""), ustr("")), |c| (c.sym, c.pretty));
+    write_line(
+        file,
+        &WithLocation {
+            data: AnalysisTarget {
+                target: TargetTag::Target,
+                kind: AnalysisKind::Use,
+                pretty: ustr(url),
+                sym,
+                context,
+                contextsym,
+                peek_range: LineRange {
+                    start_lineno: 0,
+                    end_lineno: 0,
+                },
+                arg_ranges: vec![],
+                slot: None,
+                ctxtra: vec![],
+                nameless: false,
+            },
+            loc,
+        },
+    );
 }
 
 /// Returns the binding slot data for scip_sym_info.

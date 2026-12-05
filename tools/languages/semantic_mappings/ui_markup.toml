@@ -11,8 +11,12 @@
 #   and so does its `popup` or `context`, opening the popup it names;
 # - its `key` (its shortcut's), `observes`, and `for` (a label's control) use
 #   the elements they name, without sending anything (as a `use` slot).
-# The code handling a UI element's commands and clicks is ui_js.toml's.
+# The code handling a UI element's commands and clicks is ui_js.toml's.  And
+# the document is a UI element too, its file's symbol (`FILE_<path>`, a
+# structured record of the kind "ui"), which what opens it sends (see
+# ui_documents.toml), and which its top-level elements are in.
 grammar = "markup"
+document_kind = "ui"
 paths = [
   "browser/**/*.xhtml",
   "browser/**/*.html",

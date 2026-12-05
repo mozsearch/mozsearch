@@ -5,7 +5,7 @@
 //
 // Usage:
 //   semantic-analyze [--write-only LIST] [--save-resolvables FILE | --resolvables FILE]
-//     FILES_ROOT ANALYSIS_ROOT [DOC_TREES_JSON] < paths
+//     [--js-documents FILE] FILES_ROOT ANALYSIS_ROOT [DOC_TREES_JSON] < paths
 //
 // Paths (relative to FILES_ROOT, one per line, ex: the repo-files list) which
 // mappings apply to, and documents, get their analysis (all of those mappings'
@@ -24,9 +24,12 @@
 // only the paths LIST lists are analyzed, and what they add replaces the
 // tree's (as do the paths' which aren't there, ex: a try push's removed
 // files): on firefox at config8's 2026-11-09 revision, a try push's analysis
-// read 13,131 files in 25 s.
+// read 13,131 files in 25 s.  --js-documents names js-environments'
+// js-environments-documents.json, the documents each script is in, whose
+// rules' templates see a script's `document` (see
+// `semantic_analyzer::FileVars`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 use std::path::Path;
 use std::process::exit;
@@ -37,8 +40,8 @@ use tools::file_format::doc_trees::read_doc_trees;
 use tools::rendered_docs::analysis::{TreeFiles, doc_records};
 use tools::rendered_docs::is_doc_path;
 use tools::semantic_analyzer::{
-    Analysis, CompiledMapping, Record, ResolvableParts, Resolvables, UnresolvedUse,
-    analyze_resolving, builtin_mappings, file_def_record, sort_records, write_records,
+    Analysis, CompiledMapping, FileVars, Record, ResolvableParts, Resolvables, UnresolvedUse,
+    analyze_resolving_with, builtin_mappings, file_def_record, sort_records, write_records,
 };
 
 /// What a file adds to `Resolvables`, as --save-resolvables saves it, one per
@@ -75,6 +78,7 @@ fn analyze_file(
     files_root: &Path,
     path: &str,
     files: &TreeFiles,
+    documents: &HashMap<String, Vec<String>>,
 ) -> Option<Result<Analysis, String>> {
     let is_doc = is_doc_path(path);
     if !is_doc && !mappings.iter().any(|m| m.applies_to(path)) {
@@ -95,7 +99,14 @@ fn analyze_file(
             unresolved: vec![],
         })
     } else {
-        analyze_resolving(&applying, path, &source)
+        // (A document's script's document, if it's in one document's.)
+        let vars = FileVars {
+            document: documents
+                .get(path)
+                .filter(|pages| pages.len() == 1)
+                .map(|pages| pages[0].clone()),
+        };
+        analyze_resolving_with(&applying, path, &source, &vars)
     };
     Some(analysis.and_then(|mut analysis| {
         if is_doc {
@@ -126,6 +137,12 @@ fn main() {
             .collect()
     });
     let save_resolvables = take_option(&mut args, "--save-resolvables");
+    // (The documents each script is in, if given: js-environments'
+    // js-environments-documents.json; see `FileVars::document`.)
+    let documents: HashMap<String, Vec<String>> = take_option(&mut args, "--js-documents")
+        .filter(|file| Path::new(file).exists())
+        .map(|file| serde_json::from_str(&read_file(&file)).unwrap_or_default())
+        .unwrap_or_default();
     // (The tree's files' parts, by path, if they're given.)
     let tree_parts: Option<std::collections::HashMap<String, ResolvableParts>> =
         take_option(&mut args, "--resolvables").map(|file| {
@@ -137,7 +154,7 @@ fn main() {
         });
     if (args.len() != 3 && args.len() != 4) || (tree_parts.is_some() && write_only.is_none()) {
         eprintln!(
-            "Usage: {} [--write-only LIST] [--save-resolvables FILE | --resolvables FILE] FILES_ROOT ANALYSIS_ROOT [DOC_TREES_JSON] < paths\n(--resolvables needs --write-only)",
+            "Usage: {} [--write-only LIST] [--save-resolvables FILE | --resolvables FILE] [--js-documents FILE] FILES_ROOT ANALYSIS_ROOT [DOC_TREES_JSON] < paths\n(--resolvables needs --write-only)",
             args[0]
         );
         exit(1);
@@ -189,7 +206,7 @@ fn main() {
     for batch in analyzing.chunks(ANALYSIS_BATCH) {
         let analyses: Vec<Option<Result<Analysis, String>>> = batch
             .par_iter()
-            .map(|path| analyze_file(&mappings, files_root, path, &files))
+            .map(|path| analyze_file(&mappings, files_root, path, &files, &documents))
             .collect();
         let mut writing: Vec<(&str, Vec<Record>)> = vec![];
         for (path, analysis) in batch.iter().zip(analyses) {

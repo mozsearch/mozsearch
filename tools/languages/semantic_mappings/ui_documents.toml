@@ -1,0 +1,94 @@
+# Firefox's documents which its code opens by their URLs (dialogs, windows),
+# as UI elements (see ui_markup.toml's `document_kind`: a page's file's
+# symbol, `FILE_<path>`, is a UI element), so that a diagram's callers go
+# from what a dialog does, through the dialog, to what opens it, and on to
+# the UI element whose handler does (ex: from `Sanitizer`'s clearing, through
+# sanitizeDialog.js's accept listener, to sanitize_v2.xhtml, opened by
+# preferences' "Clear Data…" button's setting's `onUserClick`):
+# - a call of an `open...` function (ex: `gSubDialog.open`, `gDialogBox.open`,
+#   `openDialog`, `Services.ww.openWindow`, `openTrustedLinkIn`) with a
+#   chrome document's URL sends it (a `send` slot of its URL's `URL_` symbol,
+#   which replace-aliases.py makes its file's, by the tree's URL map);
+# - a document's script's (see js_environments' documents, whose templates
+#   see its `document`, if it's in one document's environment) listeners of
+#   its dialog's buttons (`dialogaccept`, `dialogcancel`, ...) and of its
+#   loading (a `window`'s or `document`'s `load` and `DOMContentLoaded`, and
+#   `window.onload`) are the document's code (claims of its file's symbol).
+# (Not yet: URLs in variables, ex: `const URL = "chrome://..."`, or built,
+# ex: Sanitizer.sys.mjs's `"chrome://browser/content/" + dialogFile`.)
+grammar = "typescript"
+paths = [
+  "browser/**/*.js",
+  "browser/**/*.mjs",
+  "toolkit/**/*.js",
+  "toolkit/**/*.mjs",
+  "devtools/**/*.js",
+  "devtools/**/*.mjs",
+  "security/manager/**/*.js",
+  "security/manager/**/*.mjs",
+  "ui/**/*.js",
+  "ui/**/*.mjs",
+]
+exclude_paths = [
+  "**/test/**",
+  "**/tests/**",
+  "**/mochitest/**",
+  "**/browser_*",
+  "**/vendor/**",
+  "**/node_modules/**",
+]
+
+## Openers.
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: [(identifier) @f (member_expression property: (property_identifier) @f)]
+  arguments: (arguments (string (string_fragment) @id))
+  (#match? @f "^_?open")
+  (#match? @id "^chrome://[^?#]+[.](xhtml|html|xul)$"))
+'''
+slot = "send"
+sym = "URL_{{ id | at_escape }}"
+pretty = "{{ id }}"
+syntax_kind = "opens"
+
+## The document's code.
+
+[[rules]]
+role = "claim"
+query = '''
+(call_expression
+  function: (member_expression property: (property_identifier) @m)
+  arguments: (arguments . (string (string_fragment) @event) . [(arrow_function) (function_expression)] @scope)
+  (#eq? @m "addEventListener")
+  (#match? @event "^dialog(accept|cancel|extra1|extra2|help|disclosure|closing)$"))
+'''
+sym = "{% if document != \"\" %}FILE_{{ document | at_escape }}{% endif %}"
+pretty = "{{ document }}"
+
+[[rules]]
+role = "claim"
+query = '''
+(call_expression
+  function: (member_expression object: (identifier) @o property: (property_identifier) @m)
+  arguments: (arguments . (string (string_fragment) @event) . [(arrow_function) (function_expression)] @scope)
+  (#eq? @m "addEventListener")
+  (#match? @o "^(window|document)$")
+  (#match? @event "^(load|DOMContentLoaded)$"))
+'''
+sym = "{% if document != \"\" %}FILE_{{ document | at_escape }}{% endif %}"
+pretty = "{{ document }}"
+
+[[rules]]
+role = "claim"
+query = '''
+(assignment_expression
+  left: (member_expression object: (identifier) @o property: (property_identifier) @p)
+  right: [(arrow_function) (function_expression)] @scope
+  (#eq? @o "window")
+  (#eq? @p "onload"))
+'''
+sym = "{% if document != \"\" %}FILE_{{ document | at_escape }}{% endif %}"
+pretty = "{{ document }}"

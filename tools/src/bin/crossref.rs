@@ -580,10 +580,13 @@ fn fallback_subsystems(ingestion: &RepoIngestion, paths: &[Ustr]) -> HashMap<Ust
 }
 
 /// A file's subsystem: its per-file info's, else its directory's (see
-/// `fallback_subsystems`); and its file symbols' structured records.
+/// `fallback_subsystems`); and its file symbols' structured records (of the
+/// kind "file", or the kind its analysis's own structured record of it says,
+/// ex: a markup document's, "ui"; see ui_markup.toml's `document_kind`).
 fn make_subsystem(
     path: &Ustr,
     file_syms: &Vec<String>,
+    own_kinds: &UstrMap<Ustr>,
     ingestion: &RepoIngestion,
     dir_subsystems: &HashMap<Ustr, Ustr>,
     structured_items: &mut StructuredItems,
@@ -604,7 +607,7 @@ fn make_subsystem(
             sym: file_sym,
             js_sym: None,
             type_pretty: None,
-            kind: ustr("file"),
+            kind: own_kinds.get(&file_sym).copied().unwrap_or_else(|| ustr("file")),
             subsystem,
             // For most analytical purposes, we want to think of files as atomic,
             // so I don't think there is any upside to modeling the containing
@@ -996,10 +999,18 @@ fn read_analysis_files_thread(
             read_targets_and_structured(&analysis_fname);
 
         let file_syms = collect_file_syms_from_target(path, &analysis);
+        // (The kinds of the file's symbols' own structured records, if any.)
+        let own_kinds: UstrMap<Ustr> = structured_analysis
+            .iter()
+            .flat_map(|datum| datum.data.iter())
+            .filter(|piece| piece.sym.starts_with("FILE_") && !piece.supplement)
+            .map(|piece| (piece.sym, piece.kind))
+            .collect();
 
         let subsystem = make_subsystem(
             path,
             &file_syms,
+            &own_kinds,
             ingestion,
             dir_subsystems,
             &mut structured_items,
