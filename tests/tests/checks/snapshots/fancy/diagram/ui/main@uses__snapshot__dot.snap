@@ -10,6 +10,8 @@ digraph g {
   "UI_context-test-snapshot" -> "TestSnapshots#snapshot"
   "UI_Test:Snapshot"[label="#Test:Snapshot"]
   "UI_Test:Snapshot" -> "TestSnapshots#snapshot"
+  "UI_testContextMenu"[label="#testContextMenu"]
+  "UI_testContextMenu" -> "UI_context-test-snapshot"
   "UI_key_test_snapshot"[label="#key_test_snapshot"]
   "UI_key_test_snapshot" -> "UI_Test:Snapshot"
 }

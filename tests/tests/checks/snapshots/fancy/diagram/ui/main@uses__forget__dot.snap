@@ -1,0 +1,23 @@
+---
+source: src/bin/test-index.rs
+expression: "&fb.contents"
+input_file: inputs/fancy/diagram/ui/uses__forget__dot
+---
+digraph g {
+  node[shape=box fontname="Courier New" fontsize=10]
+  "gTestSiteHandler#forget"[label="gTestSiteHandler#forget"]
+  "TestForgetter#forget"[label="TestForgetter#forget"]
+  "gTestSiteHandler#forget" -> "TestForgetter#forget"
+  "UI_test-site-panel-forget"[label="#test-site-panel-forget"]
+  "UI_test-site-panel-forget" -> "gTestSiteHandler#forget"
+  "UI_test-site-panel-mainView"[label="#test-site-panel-mainView"]
+  "UI_test-site-panel-mainView" -> "UI_test-site-panel-forget"
+  "UI_test-site-panel"[label="#test-site-panel"]
+  "UI_test-site-panel" -> "UI_test-site-panel-mainView"
+  "gTestSiteHandler#_openPanel"[label="gTestSiteHandler#_openPanel"]
+  "gTestSiteHandler#_openPanel" -> "UI_test-site-panel"
+  "gTestSiteHandler#handleIconEvent"[label="gTestSiteHandler#handleIconEvent"]
+  "gTestSiteHandler#handleIconEvent" -> "gTestSiteHandler#_openPanel"
+  "UI_test-icon-box"[label="#test-icon-box"]
+  "UI_test-icon-box" -> "gTestSiteHandler#handleIconEvent"
+}

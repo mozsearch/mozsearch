@@ -19,7 +19,11 @@
 #   one; see `js_values::element_id_of`), or `setEventListener("ID", ...)`'s.
 # - a `case` of an element (ex: `case this.visibleButton:`, in a `switch` on
 #   a clicked button, whose getter gets it by its id).
-# A UI element's handlers fill its `recv` slots, and getting it by its id
+# Opening a popup, a panel's subview or a dialog (`openPopup`,
+# `PanelMultiView.openPopup(element, ...)`, `showSubView("ID")`,
+# `showModal`) sends it (a `send` slot), so that what's in it is reachable
+# from what opens it.  A UI element's handlers fill its `recv` slots, and
+# getting it by its id
 # (ex: `getElementById("ID")`, `showItem("ID", ...)`) fills a `use` slot,
 # without calling it.  An object with an `id` and a label (`l10nId`,
 # `label`, `description`, ...) defines it (ex: a preferences setting
@@ -85,7 +89,7 @@ query = '''
 (call_expression
   function: [(identifier) @f (member_expression property: (property_identifier) @f)]
   arguments: (arguments . (string (string_fragment) @id))
-  (#match? @f "^(getElementById|showItem|setItemAttr|getWidget|destroyWidget|addWidgetToArea|removeWidgetFromArea|ensureWidgetPlacedInWindow|showSubView|openPopup)$"))
+  (#match? @f "^(getElementById|showItem|setItemAttr|getWidget|destroyWidget|addWidgetToArea|removeWidgetFromArea|ensureWidgetPlacedInWindow)$"))
 '''
 slot = "use"
 sym = "UI_{{ id }}"
@@ -102,6 +106,49 @@ query = '''
 '''
 regex = '^#(?P<id>[A-Za-z][\w:-]*)$'
 slot = "use"
+sym = "UI_{{ id }}"
+pretty = "#{{ id }}"
+syntax_kind = "{{ f }}"
+
+## Opening a popup (or a panel's subview, or a dialog) sends it: so that
+## what's in it is reachable from what opens it (see `traverse`'s UI
+## elements' containers).
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression object: (_) @element property: (property_identifier) @id)
+  (#match? @id "^(openPopup|openPopupAtScreen|showPopup|showModal)$"))
+'''
+slot = "send"
+sym = "UI_{{ element_id }}"
+pretty = "#{{ element_id }}"
+syntax_kind = "{{ id }}"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression object: (identifier) @owner property: (property_identifier) @id)
+  arguments: (arguments . (_) @element)
+  (#eq? @owner "PanelMultiView")
+  (#eq? @id "openPopup"))
+'''
+slot = "send"
+sym = "UI_{{ element_id }}"
+pretty = "#{{ element_id }}"
+syntax_kind = "{{ id }}"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression property: (property_identifier) @f)
+  arguments: (arguments . (string (string_fragment) @id))
+  (#eq? @f "showSubView"))
+'''
+slot = "send"
 sym = "UI_{{ id }}"
 pretty = "#{{ id }}"
 syntax_kind = "{{ f }}"

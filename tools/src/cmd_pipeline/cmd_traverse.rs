@@ -1299,6 +1299,7 @@ impl PipelineCommand for TraverseCommand {
                 // claims make its own, rather than its slots; see
                 // ui_js.toml.)
                 let is_ui_element = sym_info.symbol.starts_with("UI_");
+                let ui_symbol = sym_info.symbol;
                 let mut skip_after_slots = is_ui_element && self.args.edge == "uses";
                 for slot in &slots {
                     if is_ui_element
@@ -1406,6 +1407,35 @@ impl PipelineCommand for TraverseCommand {
                     }
                     trace!(sym = slot.sym.as_str(), "scheduling bind slot sym");
                     to_traverse.push_back((slot.sym, rel_pretty, next_depth, all_traversals_valid));
+                }
+                // (A UI element is reachable from the popup-like element it's
+                // in, ex: a panel, whose openers send it; see `ui_container`.)
+                if is_ui_element
+                    && self.args.edge == "uses"
+                    && let Some(container) = ui_container(server, ui_symbol).await
+                {
+                    let (rel_id, rel_info) = sym_node_set
+                        .ensure_symbol(&container, server, next_depth)
+                        .await?;
+                    let rel_pretty = rel_info
+                        .get_structured()
+                        .map(|meta| meta.pretty)
+                        .unwrap_or_else(|| ustr(""));
+                    sym_edge_set.ensure_edge_in_graph(
+                        rel_id,
+                        sym_id.clone(),
+                        EdgeKind::Aggregation,
+                        vec![],
+                        &mut graph,
+                    );
+                    if considered.insert(container) && next_depth < max_depth {
+                        to_traverse.push_back((
+                            container,
+                            rel_pretty,
+                            next_depth,
+                            all_traversals_valid,
+                        ));
+                    }
                 }
                 if skip_after_slots {
                     // XXX we should potentially be using reduce_memory_usage_by_dropping_non_jumpref_info
@@ -2426,6 +2456,48 @@ fn test_split_ignore_nodes() {
     );
 }
 
+/// The popup-like UI element a UI element is in (its definition's context's,
+/// or that one's, and so on), whose tag is a panel's, a menu popup's, a
+/// panel view's, a popup's, a dialog's or a tooltip's (ex: `#identity-popup`,
+/// the panel `#identity-popup-clear-sitedata-button` is in), if any: what
+/// opens it makes the element reachable (see ui_js.toml's popups' openers).
+async fn ui_container(server: &(dyn AbstractServer + Send + Sync), sym: Ustr) -> Option<Ustr> {
+    let def_line = |info: &crate::file_format::crossref::CrossrefData| {
+        info.definitions
+            .iter()
+            .flatten()
+            .flat_map(|hits| hits.lines.iter())
+            .next()
+            .map(|line| (line.contextsym, line.line.clone()))
+    };
+    let mut current = sym;
+    for _ in 0..8 {
+        let info = server.crossref_lookup(&current).await.ok()??;
+        let (parent, _) = def_line(&info)?;
+        if !parent.starts_with("UI_") {
+            return None;
+        }
+        let parent_info = server.crossref_lookup(&parent).await.ok()??;
+        let (_, line) = def_line(&parent_info)?;
+        let tag: String = line
+            .split_once('<')
+            .map(|(_, rest)| rest)
+            .unwrap_or_default()
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '-' || *c == ':')
+            .collect();
+        let tag = tag.strip_prefix("html:").unwrap_or(&tag);
+        if matches!(
+            tag,
+            "panel" | "menupopup" | "panelview" | "popup" | "dialog" | "tooltip"
+        ) {
+            return Some(parent);
+        }
+        current = parent;
+    }
+    None
+}
+
 /// Whether a symbol is js-analyze's method's (`Owner#name`, ex:
 /// `gIdentityHandler#clearSiteData`), which has no structured record.
 fn is_js_analyze_method(sym: &str) -> bool {
@@ -2452,7 +2524,9 @@ fn js_receiver(line: &str, start: usize) -> Option<&str> {
 
 /// Whether a JS receiver's name names an owner (a class or object), as
 /// Gecko's code names instances: ignoring case and the prefixes `g`, `ns`,
-/// `m`, `_` and `#` (ex: "gContextMenu" names `nsContextMenu`).
+/// `m`, `_` and `#` (ex: "gContextMenu" names `nsContextMenu`), or starting
+/// with its name, if it's 6 characters or more (ex: "gTrustPanelHandler"
+/// names `TrustPanel`).
 fn js_receiver_names(receiver: &str, owner: &str) -> bool {
     let normal = |name: &str| -> String {
         let mut name = name.trim_start_matches(['_', '#']).to_string();
@@ -2468,14 +2542,17 @@ fn js_receiver_names(receiver: &str, owner: &str) -> bool {
         name.to_ascii_lowercase()
     };
     let (receiver, owner) = (normal(receiver), normal(owner));
-    receiver.len() >= 4 && receiver == owner
+    // (Or an owner's instance's name starting with it, ex:
+    // "gTrustPanelHandler", a `TrustPanel`.)
+    (receiver.len() >= 4 && receiver == owner) || (owner.len() >= 6 && receiver.starts_with(&owner))
 }
 
 /// A JS symbol's callers by name (see `Traverse::js_names`): the contexts of
 /// the uses of its name's js-analyze symbol (`#name`) whose receivers name its
-/// owner (see `js_receiver_names`), or, in the files defining it, are `this`
-/// (ex: `this.clearSiteData(event)`, for js-analyze's
-/// `gIdentityHandler#clearSiteData`), with where they use it.  For a
+/// owner (see `js_receiver_names`), or, in the files defining it (and no
+/// other definition of its name), are `this` (ex: `this.clearSiteData(event)`,
+/// for js-analyze's `gIdentityHandler#clearSiteData`), with where they use
+/// it.  For a
 /// scip-typescript symbol, its name is its structured record's `js_sym` and
 /// its owner is its symbol's last component's (ex: "ScreenshotsUtils", of
 /// `.../ScreenshotsUtils.takeScreenshot().`); for a js-analyze symbol
@@ -2513,6 +2590,16 @@ async fn js_name_callers(
     let Ok(Some(info)) = server.crossref_lookup(&name_sym).await else {
         return vec![];
     };
+    // (A `this.name(...)` is its own only in a file defining one `name`.)
+    let defines_once = |path: Ustr| {
+        info.definitions
+            .iter()
+            .flatten()
+            .filter(|hits| hits.path == path)
+            .map(|hits| hits.lines.len())
+            .sum::<usize>()
+            == 1
+    };
     let mut callers: Vec<(Ustr, Vec<String>)> = vec![];
     for hits in info.uses.iter().flatten() {
         for line in &hits.lines {
@@ -2523,7 +2610,9 @@ async fn js_name_callers(
                 continue;
             };
             let named = js_receiver_names(receiver, &owner)
-                || (receiver == "this" && def_paths.contains(&hits.path));
+                || (receiver == "this"
+                    && def_paths.contains(&hits.path)
+                    && defines_once(hits.path));
             if !named {
                 continue;
             }
@@ -2566,6 +2655,8 @@ mod tests {
         ));
         assert!(!super::js_receiver_names("gBrowser", "nsContextMenu"));
         assert!(!super::js_receiver_names("map", "Map"));
+        assert!(super::js_receiver_names("gTrustPanelHandler", "TrustPanel"));
+        assert!(!super::js_receiver_names("gPanelHandler", "TrustPanel"));
         assert!(super::is_js_analyze_method(
             "gIdentityHandler#clearSiteData"
         ));
