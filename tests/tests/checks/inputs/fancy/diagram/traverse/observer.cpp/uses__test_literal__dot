@@ -1,0 +1,1 @@
+crossref-lookup OBSTOPIC_test@2Dliteral | traverse --edge=uses | graph --format=raw-dot --hier=flat

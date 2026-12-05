@@ -1256,6 +1256,32 @@ impl PipelineCommand for TraverseCommand {
                 .map(|meta| &meta.binding_slots)
                 .cloned()
             {
+                // (Test code's slots, ex: a test's functions notifying an
+                // observer topic, unless the symbol is test code itself, as
+                // for its uses' callers; see `Traverse::include_tests`.  A
+                // slot's symbol is test code if its definitions are, or if
+                // it uses the symbol only in test files, ex: a test's
+                // anonymous function, which has no definition records.)
+                let skip_tests = !self.args.include_tests
+                    && !sym_info
+                        .crossref_info
+                        .as_ref()
+                        .is_some_and(|ci| is_test_code(ci));
+                let mut test_contexts: HashSet<Ustr> = HashSet::new();
+                let mut other_contexts: HashSet<Ustr> = HashSet::new();
+                if skip_tests {
+                    let uses = sym_info
+                        .crossref_info
+                        .as_ref()
+                        .and_then(|ci| ci.uses.as_ref());
+                    for hits in uses.into_iter().flatten() {
+                        let contexts = match is_test_path(&hits.path_kind, &hits.path) {
+                            true => &mut test_contexts,
+                            false => &mut other_contexts,
+                        };
+                        contexts.extend(hits.lines.iter().map(|line| line.contextsym));
+                    }
+                }
                 let mut skip_after_slots = false;
                 for slot in &slots {
                     let (should_traverse, skip_other_edges, outbound_edge, edge_kind) =
@@ -1308,6 +1334,16 @@ impl PipelineCommand for TraverseCommand {
                         _ => ustr(""),
                     };
                     if ignore_node_set.contains(&*rel_pretty) {
+                        continue;
+                    }
+                    if skip_tests
+                        && (rel_info
+                            .crossref_info
+                            .as_ref()
+                            .is_some_and(|ci| is_test_code(ci))
+                            || (test_contexts.contains(&slot.sym)
+                                && !other_contexts.contains(&slot.sym)))
+                    {
                         continue;
                     }
 

@@ -1,0 +1,8 @@
+---
+source: src/bin/test-index.rs
+expression: "&fb.contents"
+input_file: inputs/fancy/diagram/traverse/observer.cpp/uses__test_literal__dot
+---
+digraph g {
+  node[shape=box fontname="Courier New" fontsize=10]
+}

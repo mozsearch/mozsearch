@@ -70,6 +70,22 @@ input_file: inputs/crossref/observer/topics__json
                 "contextsym": ""
               }
             ]
+          },
+          {
+            "path": "observer/tests/observer_test.cpp",
+            "path_kind": "test",
+            "lines": [
+              {
+                "lno": 17,
+                "bounds": [
+                  32,
+                  44
+                ],
+                "line": "aObs->NotifyObservers(nullptr, \"test-literal\", nullptr);",
+                "context": "observer_test::NotifyTestLiteralFromTest",
+                "contextsym": "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE"
+              }
+            ]
           }
         ],
         "meta": {
@@ -84,6 +100,13 @@ input_file: inputs/crossref/observer/topics__json
           "alignmentBytes": null,
           "ownVFPtrBytes": null,
           "bindingSlots": [
+            {
+              "slotKind": "send",
+              "slotLang": "cpp",
+              "implKind": null,
+              "ownerLang": "event",
+              "sym": "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE"
+            },
             {
               "slotKind": "recv",
               "slotLang": "cpp",
