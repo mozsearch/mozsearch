@@ -4154,6 +4154,49 @@ RUN_ON_PROJECT_ALIASES = {
     }
 
     #[test]
+    fn test_js_messages() {
+        // Actor messages and custom DOM events: sends, receiving cases (whose
+        // statements the events claim), but not the browser's own events, ex:
+        // "click", nor switches on other things.
+        let source = concat!(
+            "class Child {\n",
+            "  handleEvent(event) {\n",
+            "    switch (event.type) {\n",
+            "      case \"Test:Download\":\n",
+            "        this.sendAsyncMessage(\"Test:DownloadSnapshot\", {});\n",
+            "        break;\n",
+            "      case \"click\":\n",
+            "        break;\n",
+            "    }\n",
+            "  }\n",
+            "  receiveMessage(message) {\n",
+            "    switch (message.name) {\n",
+            "      case \"Test:DownloadSnapshot\":\n",
+            "        return download();\n",
+            "    }\n",
+            "    switch (message.kind) {\n",
+            "      case \"Test:NotAMessage\":\n",
+            "        break;\n",
+            "    }\n",
+            "  }\n",
+            "}\n",
+            "window.dispatchEvent(new window.CustomEvent(\"Test:Download\", {}));\n",
+            "el.addEventListener(\"Test:Download\", () => go());\n",
+            "el.dispatchEvent(new Event(\"click\"));\n",
+        );
+        assert_eq!(
+            single_file_uses("js_messages.toml", "ui/actors.mjs", source),
+            [
+                "4 DOMEVENT_Test:Download Recv",
+                "5 ACTORMSG_Test:DownloadSnapshot Send",
+                "13 ACTORMSG_Test:DownloadSnapshot Recv",
+                "22 DOMEVENT_Test:Download Send",
+                "23 DOMEVENT_Test:Download Recv",
+            ]
+        );
+    }
+
+    #[test]
     fn test_blob_url_uses() {
         // A blob URL's uses, of what holds one the file makes: a variable, in
         // its function (but not another function's of the same name); a

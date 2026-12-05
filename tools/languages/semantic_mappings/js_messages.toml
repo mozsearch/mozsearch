@@ -1,0 +1,158 @@
+# Named messages and events in Firefox's chrome JS, as events (see
+# `BindingOwnerLang::Event`), whose handlers' code is theirs (see
+# `Role::Claim`), so that a diagram's callers go from what handles one,
+# through it, to what sends it (ex: from `ScreenshotsUtils.downloadScreenshotFromRegion`,
+# which ScreenshotsComponentParent's `receiveMessage`'s `case
+# "Screenshots:DownloadScreenshot":` calls, to the child's
+# `requestDownloadScreenshot`, which sends it, and on to the custom DOM event
+# its `handleEvent`'s `case "Screenshots:Download":` handles, which the
+# Screenshots overlay dispatches):
+# - an actor's (JSWindowActor's, or a message manager's) message,
+#   `ACTORMSG_<name>`: `sendAsyncMessage("Name", ...)` and `sendQuery(...)`
+#   send it, and a `case "Name":` in a `switch` on a message's name
+#   (`switch (message.name)`) receives it;
+# - a custom DOM event, `DOMEVENT_<type>` (whose type has a ":" or a capital,
+#   ex: "Screenshots:Download", unlike the browser's own, ex: "click"):
+#   `new CustomEvent("Type", ...)` (and `new Event(...)`, and a
+#   `dispatchEvent`-named helper's) sends it, and a `case "Type":` in a
+#   `switch` on an event's type receives it, as does its listener.
+grammar = "typescript"
+paths = [
+  "browser/**/*.js",
+  "browser/**/*.mjs",
+  "toolkit/**/*.js",
+  "toolkit/**/*.mjs",
+  "devtools/**/*.js",
+  "devtools/**/*.mjs",
+  "ui/**/*.js",
+  "ui/**/*.mjs",
+]
+exclude_paths = [
+  "**/test/**",
+  "**/tests/**",
+  "**/mochitest/**",
+  "**/browser_*",
+  "**/vendor/**",
+  "**/node_modules/**",
+]
+
+## Actor messages.
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: [(identifier) @f (member_expression property: (property_identifier) @f)]
+  arguments: (arguments . (string (string_fragment) @id))
+  (#match? @f "^(sendAsyncMessage|sendQuery|broadcastAsyncMessage|sendSyncMessage)$"))
+'''
+slot = "send"
+sym = "ACTORMSG_{{ id }}"
+pretty = "{{ id }}"
+syntax_kind = "message"
+
+[[rules]]
+role = "use"
+query = '''
+(switch_statement
+  value: (parenthesized_expression (_) @on)
+  body: (switch_body (switch_case value: (string (string_fragment) @id)))
+  (#match? @on "(^|[.])name$"))
+'''
+slot = "recv"
+sym = "ACTORMSG_{{ id }}"
+pretty = "{{ id }}"
+syntax_kind = "message"
+
+[[rules]]
+role = "claim"
+query = '''
+(switch_statement
+  value: (parenthesized_expression (_) @on)
+  body: (switch_body (switch_case value: (string (string_fragment) @name)) @scope)
+  (#match? @on "(^|[.])name$"))
+'''
+sym = "ACTORMSG_{{ name }}"
+pretty = "{{ name }}"
+
+## Custom DOM events.
+
+[[rules]]
+role = "use"
+query = '''
+(new_expression
+  constructor: [(identifier) @c (member_expression property: (property_identifier) @c)]
+  arguments: (arguments . (string (string_fragment) @id))
+  (#match? @c "^(CustomEvent|Event)$")
+  (#match? @id "[:A-Z]"))
+'''
+slot = "send"
+sym = "DOMEVENT_{{ id }}"
+pretty = "{{ id }}"
+syntax_kind = "event"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: [(identifier) @f (member_expression property: [(property_identifier) (private_property_identifier)] @f)]
+  arguments: (arguments . (string (string_fragment) @id))
+  (#match? @f "^#?_?dispatch[A-Za-z]*Event$")
+  (#match? @id "[:A-Z]"))
+'''
+slot = "send"
+sym = "DOMEVENT_{{ id }}"
+pretty = "{{ id }}"
+syntax_kind = "event"
+
+[[rules]]
+role = "use"
+query = '''
+(switch_statement
+  value: (parenthesized_expression (_) @on)
+  body: (switch_body (switch_case value: (string (string_fragment) @id)))
+  (#match? @on "(^|[.])type$")
+  (#match? @id "[:A-Z]"))
+'''
+slot = "recv"
+sym = "DOMEVENT_{{ id }}"
+pretty = "{{ id }}"
+syntax_kind = "event"
+
+[[rules]]
+role = "claim"
+query = '''
+(switch_statement
+  value: (parenthesized_expression (_) @on)
+  body: (switch_body (switch_case value: (string (string_fragment) @name)) @scope)
+  (#match? @on "(^|[.])type$")
+  (#match? @name "[:A-Z]"))
+'''
+sym = "DOMEVENT_{{ name }}"
+pretty = "{{ name }}"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression property: (property_identifier) @m)
+  arguments: (arguments . (string (string_fragment) @id) . (_))
+  (#eq? @m "addEventListener")
+  (#match? @id "[:A-Z]"))
+'''
+slot = "recv"
+sym = "DOMEVENT_{{ id }}"
+pretty = "{{ id }}"
+syntax_kind = "listener"
+
+[[rules]]
+role = "claim"
+query = '''
+(call_expression
+  function: (member_expression property: (property_identifier) @m)
+  arguments: (arguments . (string (string_fragment) @name) . [(arrow_function) (function_expression)] @scope)
+  (#eq? @m "addEventListener")
+  (#match? @name "[:A-Z]"))
+'''
+sym = "DOMEVENT_{{ name }}"
+pretty = "{{ name }}"

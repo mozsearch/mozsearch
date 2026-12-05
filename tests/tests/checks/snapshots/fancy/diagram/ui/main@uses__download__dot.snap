@@ -1,0 +1,17 @@
+---
+source: src/bin/test-index.rs
+expression: "&fb.contents"
+input_file: inputs/fancy/diagram/ui/uses__download__dot
+---
+digraph g {
+  node[shape=box fontname="Courier New" fontsize=10]
+  "ACTORMSG_Test:DownloadSnapshot"[label="Test:DownloadSnapshot"]
+  "TestSnapshotUtils#download"[label="TestSnapshotUtils#download"]
+  "ACTORMSG_Test:DownloadSnapshot" -> "TestSnapshotUtils#download"
+  "TestSnapshotChild#requestDownload"[label="TestSnapshotChild#requestDownload"]
+  "TestSnapshotChild#requestDownload" -> "ACTORMSG_Test:DownloadSnapshot"
+  "DOMEVENT_Test:Download"[label="Test:Download"]
+  "DOMEVENT_Test:Download" -> "TestSnapshotChild#requestDownload"
+  "TestOverlay#downloadRegion"[label="TestOverlay#downloadRegion"]
+  "TestOverlay#downloadRegion" -> "DOMEVENT_Test:Download"
+}

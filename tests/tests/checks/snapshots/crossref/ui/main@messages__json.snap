@@ -1,0 +1,154 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(scil).unwrap()"
+input_file: inputs/crossref/ui/messages__json
+---
+{
+  "symbol_crossref_infos": [
+    {
+      "symbol": "ACTORMSG_Test:DownloadSnapshot",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "ui/actors.mjs",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 28,
+                "bounds": [
+                  23,
+                  44
+                ],
+                "line": "this.sendAsyncMessage(\"Test:DownloadSnapshot\", { region });",
+                "context": "TestSnapshotChild.requestDownload",
+                "contextsym": "TestSnapshotChild#requestDownload"
+              },
+              {
+                "lno": 35,
+                "bounds": [
+                  6,
+                  27
+                ],
+                "line": "case \"Test:DownloadSnapshot\":",
+                "context": "TestSnapshotParent.receiveMessage",
+                "contextsym": "TestSnapshotParent#receiveMessage"
+              }
+            ]
+          }
+        ],
+        "callees": [],
+        "meta": {
+          "structured": 1,
+          "pretty": "Test:DownloadSnapshot",
+          "sym": "ACTORMSG_Test:DownloadSnapshot",
+          "type_pretty": null,
+          "kind": "event",
+          "subsystem": null,
+          "implKind": "event",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [
+            {
+              "slotKind": "send",
+              "slotLang": "js",
+              "implKind": null,
+              "ownerLang": "event",
+              "sym": "TestSnapshotChild#requestDownload"
+            },
+            {
+              "slotKind": "recv",
+              "slotLang": "js",
+              "implKind": null,
+              "ownerLang": "event",
+              "sym": "TestSnapshotParent#receiveMessage"
+            }
+          ],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": []
+        }
+      },
+      "relation": "Queried",
+      "quality": "ExplicitSymbol",
+      "overloads_hit": []
+    },
+    {
+      "symbol": "DOMEVENT_Test:Download",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "ui/actors.mjs",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 14,
+                "bounds": [
+                  45,
+                  58
+                ],
+                "line": "window.dispatchEvent(new window.CustomEvent(\"Test:Download\", { bubbles: true, detail: {} }));",
+                "context": "TestOverlay.downloadRegion",
+                "contextsym": "TestOverlay#downloadRegion"
+              },
+              {
+                "lno": 21,
+                "bounds": [
+                  6,
+                  19
+                ],
+                "line": "case \"Test:Download\":",
+                "context": "TestSnapshotChild.handleEvent",
+                "contextsym": "TestSnapshotChild#handleEvent"
+              }
+            ]
+          }
+        ],
+        "callees": [],
+        "meta": {
+          "structured": 1,
+          "pretty": "Test:Download",
+          "sym": "DOMEVENT_Test:Download",
+          "type_pretty": null,
+          "kind": "event",
+          "subsystem": null,
+          "implKind": "event",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [
+            {
+              "slotKind": "send",
+              "slotLang": "js",
+              "implKind": null,
+              "ownerLang": "event",
+              "sym": "TestOverlay#downloadRegion"
+            },
+            {
+              "slotKind": "recv",
+              "slotLang": "js",
+              "implKind": null,
+              "ownerLang": "event",
+              "sym": "TestSnapshotChild#handleEvent"
+            }
+          ],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": []
+        }
+      },
+      "relation": "Queried",
+      "quality": "ExplicitSymbol",
+      "overloads_hit": []
+    }
+  ],
+  "unknown_symbols": []
+}
