@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::rules::{Rules, WptRules, glob_set};
 use super::scan::{
-    LinkKind, Load, LoadKind, PageLink, PageScan, line_and_column, scan_page, scan_script,
+    LinkKind, Load, LoadKind, PageLink, PageScan, line_and_column, scan_page_of, scan_script,
     scan_stylesheet,
 };
 use crate::file_metadata::test_manifests::{TestEntry, join_normalized};
@@ -284,7 +284,7 @@ impl<'a> Discoverer<'a> {
                         .unwrap_or_default()
                 });
                 let page = is_page(path).then(|| {
-                    let scan = source.as_deref().map(scan_page);
+                    let scan = source.as_deref().map(|source| scan_page_of(path, source));
                     let mut inline = vec![];
                     if let (Some(source), Some(scan)) = (&source, &scan) {
                         for script in &scan.scripts {
@@ -312,7 +312,7 @@ impl<'a> Discoverer<'a> {
 
     fn page_scan(&mut self, path: &str) -> Option<&PageScan> {
         if !self.pages.contains_key(path) {
-            let scan = self.read(path).map(|source| scan_page(&source));
+            let scan = self.read(path).map(|source| scan_page_of(path, &source));
             self.pages.insert(path.to_string(), scan);
         }
         self.pages.get(path).and_then(Option::as_ref)
@@ -1172,7 +1172,7 @@ impl<'a> Discoverer<'a> {
                 let (links, base) = if path.ends_with(".css") {
                     (scan_stylesheet(&source), None)
                 } else {
-                    let scan = scan_page(&source);
+                    let scan = scan_page_of(path, &source);
                     (scan.links, scan.base)
                 };
                 let links = links
@@ -1470,8 +1470,8 @@ fn places(source: &str, ranges: impl Iterator<Item = std::ops::Range<usize>>) ->
 
 /// What discovery takes from a version of a page: its scan, its inline
 /// scripts' loads, and their places.
-fn page_facts(source: &str) -> (PageScan, Vec<Load>, Vec<(u32, u32)>) {
-    let scan = scan_page(source);
+fn page_facts(path: &str, source: &str) -> (PageScan, Vec<Load>, Vec<(u32, u32)>) {
+    let scan = scan_page_of(path, source);
     let mut loads = vec![];
     for script in &scan.scripts {
         if let Some(range) = &script.inline {
@@ -1531,7 +1531,7 @@ pub fn same_discovery_facts(
         return false;
     }
     if is_page(path) {
-        return page_facts(old) == page_facts(new);
+        return page_facts(path, old) == page_facts(path, new);
     }
     if is_script(path) {
         return scan_script(old, 1) == scan_script(new, 1) && meta_lines(old).eq(meta_lines(new));

@@ -32,7 +32,7 @@ use tree_sitter::{Node, Parser};
 
 use super::discover::{Discovery, Role};
 use super::rules::{Flavor, Rules, Scope, glob_set};
-use super::scan::{PageSyntax, inline_file, scan_page};
+use super::scan::{PageSyntax, inline_file, scan_page_of};
 
 /// The directory of the scope shims, which scip-indexer's `--shims` doesn't
 /// write analysis files for (see `scope_shim`).
@@ -372,7 +372,7 @@ pub fn write_projects(
     let inline_dir = opts.out_dir.join(INLINE_DIR);
     let inline_text = |page: &str| -> Option<String> {
         let source = fs::read_to_string(opts.files_root.join(page)).ok()?;
-        inline_file(&source, &scan_page(&source), PageSyntax::of(page))
+        inline_file(&source, &scan_page_of(page, &source), PageSyntax::of(page))
     };
     let inline_files: HashMap<&str, PathBuf> = pages
         .par_iter()

@@ -235,11 +235,13 @@ fn element_link(el: &lol_html::html_content::Element) -> Option<(LinkKind, &'sta
             };
             Some((kind, attribute_of(&["href"])?))
         }
-        "script" => Some((
+        "script" | SELF_CLOSING_SCRIPT => Some((
             LinkKind::Script,
             attribute_of(&["src", "href", "xlink:href"])?,
         )),
-        "iframe" | "frame" => Some((LinkKind::Frame, attribute_of(&["src"])?)),
+        "iframe" | "frame" | SELF_CLOSING_IFRAME => {
+            Some((LinkKind::Frame, attribute_of(&["src"])?))
+        }
         "img" => Some((LinkKind::Image, attribute_of(&["src"])?)),
         "image" => Some((LinkKind::Image, attribute_of(&["href", "xlink:href"])?)),
         _ => None,
@@ -337,6 +339,87 @@ fn script_src(el: &lol_html::html_content::Element) -> Option<String> {
         .or_else(|| el.get_attribute("xlink:href"))
 }
 
+/// The names an XML document's self-closing elements whose contents the HTML
+/// tokenizer takes as text (raw text, ex: a script's, or escapable, ex: a
+/// title's) have for it (see `scan_page_of`), of the same lengths: a
+/// script's, which is still a script, an iframe's, still a frame, and the
+/// others', which are nothing.
+const SELF_CLOSING_SCRIPT: &str = "scr1pt";
+const SELF_CLOSING_IFRAME: &str = "ifr4me";
+const SELF_CLOSING_TEXT_ELEMENTS: &[(&str, &str)] = &[
+    ("script", SELF_CLOSING_SCRIPT),
+    ("iframe", SELF_CLOSING_IFRAME),
+    ("style", "sty1e"),
+    ("title", "tit1e"),
+    ("textarea", "textare4"),
+    ("xmp", "xm9"),
+    ("noembed", "noembe9"),
+    ("noframes", "noframe5"),
+    ("noscript", "noscrip7"),
+    ("plaintext", "plaintex7"),
+];
+
+/// An XML document's source with its self-closing text elements' (ex:
+/// `<script src="..."/>`'s, `<iframe src="..."/>`'s) names those of
+/// `SELF_CLOSING_TEXT_ELEMENTS`, if it has any.
+fn rename_self_closing_text_elements(source: &str) -> Option<String> {
+    let bytes = source.as_bytes();
+    let mut renamed: Option<Vec<u8>> = None;
+    for (name, marker) in SELF_CLOSING_TEXT_ELEMENTS {
+        let open = format!("<{}", name);
+        let mut i = 0;
+        while let Some(at) = source[i..].find(&open) {
+            let start = i + at;
+            let name_end = start + open.len();
+            // (Not ex: `<scripts>`, whose name goes on.)
+            if bytes
+                .get(name_end)
+                .is_some_and(|b| !(b.is_ascii_whitespace() || *b == b'/' || *b == b'>'))
+            {
+                i = name_end;
+                continue;
+            }
+            // (The start tag's end, past its quoted values.)
+            let mut j = name_end;
+            let mut quote = None;
+            while j < bytes.len() {
+                match (quote, bytes[j]) {
+                    (Some(q), b) if b == q => quote = None,
+                    (Some(_), _) => {}
+                    (None, b'"' | b'\'') => quote = Some(bytes[j]),
+                    (None, b'>') => break,
+                    _ => {}
+                }
+                j += 1;
+            }
+            if j < bytes.len() && bytes[name_end..j].trim_ascii_end().ends_with(b"/") {
+                renamed.get_or_insert_with(|| bytes.to_vec())[start + 1..name_end]
+                    .copy_from_slice(marker.as_bytes());
+            }
+            i = j.max(name_end);
+        }
+    }
+    renamed.map(|bytes| String::from_utf8(bytes).unwrap_or_default())
+}
+
+/// A page's scan (see `scan_page`) by its syntax (see `PageSyntax::of`): an
+/// XML document's (XHTML's, XUL's, SVG's) self-closing `<script
+/// src="..."/>`s (and `<iframe/>`s, ...), which the HTML tokenizer
+/// (lol_html's) takes as starts of elements whose text runs to the next
+/// `</script>` (ex: sanitize_v2.xhtml's `preferencesBindings.js`'s, so that
+/// its `sanitizeDialog.js`, and the markup between them, were left out: of
+/// firefox-disco's 100 shipped XHTML and XUL documents, 68 lost markup so),
+/// are elements of their own (see `rename_self_closing_text_elements`).
+pub fn scan_page_of(path: &str, source: &str) -> PageScan {
+    match PageSyntax::of(path) {
+        PageSyntax::Html => scan_page(source),
+        _ => match rename_self_closing_text_elements(source) {
+            Some(renamed) => scan_page(&renamed),
+            None => scan_page(source),
+        },
+    }
+}
+
 /// A page's scripts, frames and base: an HTML page's, or an SVG document's
 /// (whose `<script>`s are SVG's, with `href`s, and HTML's, as prefixed
 /// elements of its namespace, ex: `<h:script src="..."/>`; lol_html's
@@ -352,8 +435,9 @@ pub fn scan_page(source: &str) -> PageScan {
     let links = scan.clone();
     let settings = Settings::new()
         .append_element_content_handler(element!("*", move |el| {
-            // (An XML document's prefixed HTML `<script>`, with a `src`.)
-            if el.tag_name().ends_with(":script")
+            // (An XML document's prefixed HTML `<script>`, with a `src`, or
+            // its self-closing one; see `scan_page_of`.)
+            if (el.tag_name().ends_with(":script") || el.tag_name() == SELF_CLOSING_SCRIPT)
                 && let Some(src) = el.get_attribute("src")
             {
                 let (js, module) = is_js_type(el.get_attribute("type").as_deref());
@@ -427,13 +511,16 @@ pub fn scan_page(source: &str) -> PageScan {
             }
             Ok(())
         }))
-        .append_element_content_handler(element!("iframe[src], frame[src]", move |el| {
-            if let Some(src) = el.get_attribute("src") {
-                let line = line_of(source, el.source_location().bytes().start);
-                frames.borrow_mut().frames.push((src, line));
+        .append_element_content_handler(element!(
+            "iframe[src], frame[src], ifr4me[src]",
+            move |el| {
+                if let Some(src) = el.get_attribute("src") {
+                    let line = line_of(source, el.source_location().bytes().start);
+                    frames.borrow_mut().frames.push((src, line));
+                }
+                Ok(())
             }
-            Ok(())
-        }))
+        ))
         .append_element_content_handler(element!("base[href]", move |el| {
             let mut scan = bases.borrow_mut();
             if scan.base.is_none() {
@@ -1001,6 +1088,50 @@ mod tests {
         );
         let inline = scan.scripts[2].inline.clone().unwrap();
         assert_eq!(page[inline].trim(), "var x = 1;");
+    }
+
+    /// An XML document's self-closing scripts are scripts of their own (but
+    /// an HTML page's, which the HTML parser takes as unclosed), with the
+    /// markup after them, and their places and links.
+    #[test]
+    fn test_scan_xml_self_closing_scripts() {
+        let page = concat!(
+            "<?xml version=\"1.0\"?>\n",
+            "<window xmlns=\"http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul\">\n",
+            "  <script src=\"chrome://global/content/preferencesBindings.js\" />\n",
+            "  <script src=\"chrome://browser/content/sanitizeDialog.js\"/>\n",
+            "  <iframe src=\"frame.xhtml\"/>\n",
+            "  <script>var x = 1 &lt; 2;</script>\n",
+            "</window>\n",
+        );
+        let scan = scan_page_of("browser/base/content/sanitize_v2.xhtml", page);
+        let scripts: Vec<(Option<&str>, u32)> = scan
+            .scripts
+            .iter()
+            .map(|s| (s.src.as_deref(), s.line))
+            .collect();
+        assert_eq!(
+            scripts,
+            vec![
+                (Some("chrome://global/content/preferencesBindings.js"), 3),
+                (Some("chrome://browser/content/sanitizeDialog.js"), 4),
+                (None, 6),
+            ]
+        );
+        assert_eq!(scan.frames, vec![("frame.xhtml".to_string(), 5)]);
+        let links: Vec<&str> = scan.links.iter().map(|l| &page[l.value.clone()]).collect();
+        assert_eq!(
+            links,
+            vec![
+                "chrome://global/content/preferencesBindings.js",
+                "chrome://browser/content/sanitizeDialog.js",
+                "frame.xhtml",
+            ]
+        );
+        let inline = scan.scripts[2].inline.clone().unwrap();
+        assert_eq!(&page[inline], "var x = 1 &lt; 2;");
+        // (As HTML, the first script runs to the last's end.)
+        assert_eq!(scan_page_of("page.html", page).scripts.len(), 1);
     }
 
     #[test]
