@@ -648,3 +648,149 @@ pub fn listener_of<'s>(node: Node, source: &'s str) -> Option<(&'s str, &'s str)
     }
     None
 }
+
+/// The id an element-getting call gets: `getElementById("ID")`'s, or
+/// `querySelector("#ID")`'s (an id selector's, alone).
+fn got_element_id(node: Node, source: &str) -> Option<String> {
+    if node.kind() != "call_expression" {
+        return None;
+    }
+    let name = called_name(node, source)?;
+    let first = *arguments(node).first()?;
+    let text = string_contents(first, source)?;
+    match name {
+        "getElementById" => Some(text.to_string()),
+        "querySelector" => {
+            let id = text.strip_prefix('#')?;
+            id.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b':')
+                .then(|| id.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// The id of the element an expression is (ex: the `target` of
+/// `target.addEventListener("click", ...)`): an element-getting call's (see
+/// `got_element_id`), or what holds one, in the file: a variable declared
+/// with or assigned one (in the innermost function around it which assigns
+/// it, or else anywhere in the file), or a member of `this` assigned one
+/// (ex: a lazy getter's `return (this._button =
+/// document.getElementById("ID"))`), or a getter of that name returning one
+/// (ex: `get _identityPopup() { return document.getElementById(...) }`).
+pub fn element_id_of(node: Node, root: Node, source: &str) -> Option<String> {
+    element_id_within(node, root, source, 0)
+}
+
+fn element_id_within(node: Node, root: Node, source: &str, depth: u32) -> Option<String> {
+    if depth > 4 {
+        return None;
+    }
+    if let Some(id) = got_element_id(node, source) {
+        return Some(id);
+    }
+    let unwrapped = match node.kind() {
+        "parenthesized_expression" | "non_null_expression" | "await_expression" => {
+            return element_id_within(first_named(node)?, root, source, depth + 1);
+        }
+        "identifier" | "member_expression" => node,
+        _ => return None,
+    };
+    let wanted: String = text(&unwrapped, source)
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '?')
+        .collect();
+    // (The file's assignments to it, and getters of its name, nearest the
+    // expression's function first.)
+    let getter_name = match unwrapped.kind() {
+        "member_expression" if wanted.starts_with("this.") => unwrapped
+            .child_by_field_name("property")
+            .map(|property| text(&property, source).to_string()),
+        _ => None,
+    };
+    let scopes: Vec<Node> = match unwrapped.kind() {
+        "identifier" => {
+            let mut scopes = vec![];
+            let mut current = enclosing_function(unwrapped);
+            while let Some(function) = current {
+                scopes.push(function);
+                current = enclosing_function(function);
+            }
+            scopes.push(root);
+            scopes
+        }
+        _ => vec![root],
+    };
+    for scope in scopes {
+        let mut found = None;
+        let mut cursor = scope.walk();
+        'walk: loop {
+            let current = cursor.node();
+            let assigned = match current.kind() {
+                "variable_declarator" => current
+                    .child_by_field_name("name")
+                    .zip(current.child_by_field_name("value")),
+                "assignment_expression" => current
+                    .child_by_field_name("left")
+                    .zip(current.child_by_field_name("right")),
+                _ => None,
+            };
+            if let Some((target, value)) = assigned {
+                let target_text: String = text(&target, source)
+                    .chars()
+                    .filter(|c| !c.is_whitespace() && *c != '?')
+                    .collect();
+                if target_text == wanted
+                    && value.id() != node.id()
+                    && let Some(id) = element_id_within(value, root, source, depth + 1)
+                {
+                    found = Some(id);
+                    break 'walk;
+                }
+            }
+            if let Some(name) = &getter_name
+                && current.kind() == "method_definition"
+                && current
+                    .child_by_field_name("name")
+                    .is_some_and(|method| text(&method, source) == name)
+                && text(&current, source).trim_start().starts_with("get ")
+                && let Some(body) = current.child_by_field_name("body")
+            {
+                let mut body_cursor = body.walk();
+                let returns: Vec<Node> = body
+                    .named_children(&mut body_cursor)
+                    .filter(|statement| statement.kind() == "return_statement")
+                    .filter_map(first_named)
+                    .collect();
+                for value in returns {
+                    let value = match value.kind() {
+                        "parenthesized_expression" => first_named(value).unwrap_or(value),
+                        _ => value,
+                    };
+                    let value = match value.kind() {
+                        "assignment_expression" => {
+                            value.child_by_field_name("right").unwrap_or(value)
+                        }
+                        _ => value,
+                    };
+                    if let Some(id) = element_id_within(value, root, source, depth + 1) {
+                        found = Some(id);
+                        break 'walk;
+                    }
+                }
+            }
+            if cursor.goto_first_child() {
+                continue;
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() || cursor.node().id() == scope.id() {
+                    break 'walk;
+                }
+            }
+        }
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}

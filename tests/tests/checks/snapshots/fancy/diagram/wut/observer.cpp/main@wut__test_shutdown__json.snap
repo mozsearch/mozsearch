@@ -130,6 +130,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown__json
         }
       ]
     },
+    "ui": {},
     "split": "none",
     "lanes": "platform"
   }

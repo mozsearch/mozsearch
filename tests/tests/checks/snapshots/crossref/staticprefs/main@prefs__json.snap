@@ -47,7 +47,7 @@ input_file: inputs/crossref/staticprefs/prefs__json
                 ],
                 "line": "Services.prefs.setIntPref(\"test.int\", 3);",
                 "context": "readPrefs",
-                "contextsym": ""
+                "contextsym": "#readPrefs"
               },
               {
                 "lno": 23,
@@ -57,7 +57,7 @@ input_file: inputs/crossref/staticprefs/prefs__json
                 ],
                 "line": "[\"test.int\", 5],",
                 "context": "setUp",
-                "contextsym": ""
+                "contextsym": "#setUp"
               }
             ]
           },
@@ -177,7 +177,7 @@ input_file: inputs/crossref/staticprefs/prefs__json
                 ],
                 "line": "return enabled && Preferences.get(\"test2.uint\");",
                 "context": "readPrefs",
-                "contextsym": ""
+                "contextsym": "#readPrefs"
               }
             ]
           }
@@ -249,7 +249,7 @@ input_file: inputs/crossref/staticprefs/prefs__json
                 ],
                 "line": "Services.prefs.addObserver(\"test.str\", () => {});",
                 "context": "readPrefs",
-                "contextsym": ""
+                "contextsym": "#readPrefs"
               }
             ]
           },

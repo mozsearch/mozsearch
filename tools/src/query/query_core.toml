@@ -330,6 +330,15 @@ command = "wut"
 amend = true
 args.include-tests = true
 
+# Uses traversals follow JS callers by their names too, across the JS
+# analyses, up to the UI elements whose handlers call them (see `traverse
+# --js-names` and ui_js.toml); wut diagrams always do.
+[term.js-names]
+[[term.js-names.group.graph-traverse]]
+command = "traverse"
+amend = true
+args.js-names = true
+
 [term.path-limit]
 alias = "caller-limit"
 

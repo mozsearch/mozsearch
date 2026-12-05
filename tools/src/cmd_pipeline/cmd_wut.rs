@@ -290,6 +290,81 @@ fn value_place(
         .map(|value| (value.sym, "forward"))
 }
 
+/// A UI element's (`UI_<id>`'s; see ui_markup.toml) tag, label, container and
+/// definition, from its crossref data: its definition's line's tag (ex:
+/// "menuitem", of `<menuitem id="context-take-screenshot"`; "ui element", for
+/// a JS object's), the first of its Fluent messages' (its callees') texts
+/// (its `.label`'s, value's, `.title`'s, ...; ex: "Take Screenshot"), and the
+/// element it's in (its definition's context's id).
+async fn ui_element(
+    server: &(dyn AbstractServer + Send + Sync),
+    info: &CrossrefData,
+) -> Result<Value> {
+    let def = info
+        .definitions
+        .iter()
+        .flatten()
+        .find_map(|hits| hits.lines.first().map(|line| (hits.path, line)));
+    let tag = def
+        .and_then(|(_, line)| {
+            let at = line.line.find('<')?;
+            let name: String = line.line[at + 1..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '-' || *c == ':')
+                .collect();
+            let name = name.strip_prefix("html:").unwrap_or(&name).to_string();
+            (!name.is_empty()).then_some(name)
+        })
+        .unwrap_or_else(|| "ui element".to_string());
+    let container = def
+        .and_then(|(_, line)| line.contextsym.strip_prefix("UI_"))
+        .map(str::to_string);
+    let mut label: Option<String> = None;
+    'messages: for callee in info.callees.iter().flatten() {
+        let Some(message) = callee.sym.strip_prefix("FTL_") else {
+            continue;
+        };
+        for suffix in [
+            ".label",
+            "",
+            ".title",
+            ".tooltiptext",
+            ".value",
+            ".aria-label",
+        ] {
+            let Some(text) = server
+                .crossref_lookup(&format!("FTL_{}{}", message, suffix))
+                .await?
+                .and_then(|ftl| {
+                    let line = ftl
+                        .definitions?
+                        .into_iter()
+                        .next()?
+                        .lines
+                        .into_iter()
+                        .next()?;
+                    let (_, text) = line.line.split_once('=')?;
+                    let text = text.trim();
+                    (!text.is_empty()).then(|| text.to_string())
+                })
+            else {
+                continue;
+            };
+            label = Some(text);
+            break 'messages;
+        }
+        if label.is_none() {
+            label = Some(message.to_string());
+        }
+    }
+    Ok(json!({
+        "tag": tag,
+        "label": label,
+        "container": container,
+        "def": def.map(|(path, line)| format!("{}#{}", path, line.lineno)),
+    }))
+}
+
 /// A diagram of a family of events' senders and receivers (see the
 /// module's comment), from the events' crossref data (ex: an observer topic's,
 /// by its name, as `calls-to:`'s).
@@ -558,6 +633,11 @@ impl PipelineCommand for WutCommand {
             let mut args = vec!["traverse", "--edge", edge, "--max-depth", &depth];
             if include_tests {
                 args.push("--include-tests");
+            }
+            // (Senders' callers by their names too, up to the UI elements
+            // whose handlers call them; see `Traverse::js_names`.)
+            if edge == "uses" {
+                args.push("--js-names");
             }
             let parsed = TraverseArgs::try_parse_from(args)
                 .map_err(|err| problem(format!("wut's traversal: {}", err)))?;
@@ -1079,6 +1159,20 @@ impl PipelineCommand for WutCommand {
                 platforms.insert(sym, families.into_iter().collect());
             }
         }
+        // The UI elements' (see ui_markup.toml): their tags (or "ui element",
+        // for JS's), labels (their Fluent messages', ex: "Take Screenshot",
+        // `main-context-menu-take-screenshot`'s `.label`), and the elements
+        // they're in (ex: "contentAreaContextMenu").
+        let mut ui_json: BTreeMap<Ustr, Value> = BTreeMap::new();
+        for sym in graph_nodes(&output) {
+            if !sym.starts_with("UI_") {
+                continue;
+            }
+            let Some(info) = server.crossref_lookup(&sym).await? else {
+                continue;
+            };
+            ui_json.insert(sym, ui_element(server, &info).await?);
+        }
         let events_json: Vec<Value> = match split_json {
             Some(splits) => splits,
             None => events
@@ -1179,6 +1273,7 @@ impl PipelineCommand for WutCommand {
             "platforms": platforms,
             "subsystems": subsystems,
             "uses": uses_json,
+            "ui": ui_json,
             "split": match self.args.split {
                 WutSplit::None => "none",
                 WutSplit::Owner => "owner",

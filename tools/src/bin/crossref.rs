@@ -250,7 +250,10 @@ fn path_slot_lang(path: &str) -> Option<BindingSlotLang> {
         "c" | "cc" | "cpp" | "cxx" | "h" | "hh" | "hpp" | "hxx" | "mm" | "m" => {
             Some(BindingSlotLang::Cpp)
         }
-        "js" | "jsm" | "mjs" | "cjs" | "sjs" | "ts" | "mts" => Some(BindingSlotLang::JS),
+        // (Markup's UI elements are JS's; see ui_markup.toml.)
+        "js" | "jsm" | "mjs" | "cjs" | "sjs" | "ts" | "mts" | "html" | "xhtml" | "xul" => {
+            Some(BindingSlotLang::JS)
+        }
         "rs" => Some(BindingSlotLang::Rust),
         "java" | "kt" => Some(BindingSlotLang::Jvm),
         _ => None,

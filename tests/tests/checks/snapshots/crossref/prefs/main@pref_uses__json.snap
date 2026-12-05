@@ -37,7 +37,7 @@ input_file: inputs/crossref/prefs/pref_uses__json
                 ],
                 "line": "const enabled = Services.prefs.getBoolPref(\"test.js.pref\", false);",
                 "context": "readPrefs",
-                "contextsym": ""
+                "contextsym": "#readPrefs"
               },
               {
                 "lno": 22,
@@ -47,7 +47,7 @@ input_file: inputs/crossref/prefs/pref_uses__json
                 ],
                 "line": "[\"test.js.pref\", true],",
                 "context": "setUp",
-                "contextsym": ""
+                "contextsym": "#setUp"
               }
             ]
           },
@@ -165,7 +165,7 @@ input_file: inputs/crossref/prefs/pref_uses__json
                 ],
                 "line": "Services.prefs.setIntPref(\"test.int\", 3);",
                 "context": "readPrefs",
-                "contextsym": ""
+                "contextsym": "#readPrefs"
               },
               {
                 "lno": 23,
@@ -175,7 +175,7 @@ input_file: inputs/crossref/prefs/pref_uses__json
                 ],
                 "line": "[\"test.int\", 5],",
                 "context": "setUp",
-                "contextsym": ""
+                "contextsym": "#setUp"
               }
             ]
           },

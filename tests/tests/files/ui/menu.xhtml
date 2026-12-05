@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<!-- UI elements (see tools/languages/semantic_mappings/ui_markup.toml): a
+     context menu's item, and a key sending a command, whose handlers are
+     menu.js's (see ui_js.toml). -->
+<window id="test-window" xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul">
+  <commandset id="testCommandSet">
+    <command id="Test:Snapshot"/>
+  </commandset>
+  <keyset id="testKeyset">
+    <key id="key_test_snapshot" data-l10n-id="test-snapshot-shortcut" command="Test:Snapshot" modifiers="accel,shift"/>
+  </keyset>
+  <menupopup id="testContextMenu">
+    <menuitem id="context-test-snapshot" data-l10n-id="test-context-snapshot"/>
+  </menupopup>
+  <toolbarbutton id="test-clear-button" data-l10n-id="test-clear"/>
+</window>

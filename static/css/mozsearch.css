@@ -5886,6 +5886,14 @@ g.edge.hovered-in-edge path.interactive-graph-edge-colored {
   text-overflow: ellipsis;
   max-width: 21em;
 }
+/* A UI element's node (see wut.js's `decorateUI`): its label, in quotes. */
+.wut-ui {
+  border-style: double;
+}
+.wut-ui-label {
+  font: italic 0.8rem sans-serif;
+  padding: 0 0.5rem 0.2rem;
+}
 .wut-stage-send::before {
   content: "+ ";
 }

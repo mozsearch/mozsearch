@@ -184,6 +184,12 @@ fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 /// `analysis/PATH`'s files' analyses (processed records, one per line).
 struct Overlay {
     crossref: HashMap<String, Value>,
+    /// Changes to the tree's crossref data of symbols the overlay has none of
+    /// its own for (`patches.json`): by symbol, `set`, its uses' lines' new
+    /// contexts (`{path, lno, start, context, contextsym}`, ex: claimed by a
+    /// UI element; see semantic_analyzer.rs's `Role::Claim`), and `add`, more
+    /// uses (`{path, path_kind, line}`).
+    patches: HashMap<String, Value>,
     analysis_dir: PathBuf,
 }
 
@@ -205,8 +211,13 @@ fn overlay() -> Option<&'static Overlay> {
                 .ok()
                 .and_then(|text| from_str(&text).ok())
                 .unwrap_or_default();
+            let patches = fs::read_to_string(dir.join("patches.json"))
+                .ok()
+                .and_then(|text| from_str(&text).ok())
+                .unwrap_or_default();
             Some(Overlay {
                 crossref,
+                patches,
                 analysis_dir: dir.join("analysis"),
             })
         })
@@ -760,7 +771,47 @@ impl AbstractServer for RemoteServer {
         if let Some(value) = overlay().and_then(|overlay| overlay.crossref.get(symbol)) {
             return Ok(Some(serde_json::from_value(value.clone())?));
         }
-        parse(&self.api("crossref", None, &[("sym", symbol)]).await?)
+        let body = self.api("crossref", None, &[("sym", symbol)]).await?;
+        let Some(patch) = overlay().and_then(|overlay| overlay.patches.get(symbol)) else {
+            return parse(&body);
+        };
+        // (The overlay's changes to the tree's data; see `Overlay::patches`.)
+        let mut value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        if !value.is_object() {
+            value = serde_json::json!({});
+        }
+        for set in patch["set"].as_array().into_iter().flatten() {
+            for hits in value["uses"].as_array_mut().into_iter().flatten() {
+                if hits["path"] != set["path"] {
+                    continue;
+                }
+                for line in hits["lines"].as_array_mut().into_iter().flatten() {
+                    if line["lno"] == set["lno"] && line["bounds"][0] == set["start"] {
+                        line["context"] = set["context"].clone();
+                        line["contextsym"] = set["contextsym"].clone();
+                    }
+                }
+            }
+        }
+        for add in patch["add"].as_array().into_iter().flatten() {
+            if !value["uses"].is_array() {
+                value["uses"] = serde_json::json!([]);
+            }
+            let uses = value["uses"].as_array_mut().unwrap();
+            match uses.iter_mut().find(|hits| hits["path"] == add["path"]) {
+                Some(hits) => {
+                    if let Some(lines) = hits["lines"].as_array_mut() {
+                        lines.push(add["line"].clone());
+                    }
+                }
+                None => uses.push(serde_json::json!({
+                    "path": add["path"],
+                    "path_kind": add["path_kind"],
+                    "lines": [add["line"]],
+                })),
+            }
+        }
+        Ok(Some(serde_json::from_value(value)?))
     }
 
     async fn jumpref_lookup(&self, symbol: &str) -> Result<Option<JumprefData>> {

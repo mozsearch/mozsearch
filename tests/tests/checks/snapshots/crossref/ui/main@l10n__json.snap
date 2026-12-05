@@ -1,0 +1,64 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(scil).unwrap()"
+input_file: inputs/crossref/ui/l10n__json
+---
+{
+  "symbol_crossref_infos": [
+    {
+      "symbol": "FTL_test-context-snapshot",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "ui/menu.xhtml",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 13,
+                "bounds": [
+                  51,
+                  72
+                ],
+                "line": "<menuitem id=\"context-test-snapshot\" data-l10n-id=\"test-context-snapshot\"/>",
+                "context": "",
+                "contextsym": ""
+              },
+              {
+                "lno": 13,
+                "bounds": [
+                  51,
+                  72
+                ],
+                "line": "<menuitem id=\"context-test-snapshot\" data-l10n-id=\"test-context-snapshot\"/>",
+                "context": "#context-test-snapshot",
+                "contextsym": "UI_context-test-snapshot"
+              }
+            ]
+          }
+        ],
+        "defs": [
+          {
+            "path": "ui/ui.ftl",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 6,
+                "bounds": [
+                  0,
+                  21
+                ],
+                "line": "test-context-snapshot =",
+                "context": "",
+                "contextsym": ""
+              }
+            ]
+          }
+        ]
+      },
+      "relation": "Queried",
+      "quality": "ExplicitSymbol",
+      "overloads_hit": []
+    }
+  ],
+  "unknown_symbols": []
+}

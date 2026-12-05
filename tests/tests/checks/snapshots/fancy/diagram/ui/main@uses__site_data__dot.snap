@@ -1,0 +1,13 @@
+---
+source: src/bin/test-index.rs
+expression: "&fb.contents"
+input_file: inputs/fancy/diagram/ui/uses__site_data__dot
+---
+digraph g {
+  node[shape=box fontname="Courier New" fontsize=10]
+  "gTestPanel#clearSiteData"[label="gTestPanel#clearSiteData"]
+  "TestSiteData#clear"[label="TestSiteData#clear"]
+  "gTestPanel#clearSiteData" -> "TestSiteData#clear"
+  "UI_test-clear-button"[label="#test-clear-button"]
+  "UI_test-clear-button" -> "gTestPanel#clearSiteData"
+}

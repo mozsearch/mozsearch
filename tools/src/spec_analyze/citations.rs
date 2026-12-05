@@ -1023,6 +1023,7 @@ void Gone() {
                     "{} structured {} {} {}",
                     loc.lineno, value["sym"], value["pretty"], value["stale"]
                 ),
+                Record::Claim(claim) => format!("{} claim {}", claim.start.0, claim.contextsym),
             })
             .collect();
         assert_eq!(

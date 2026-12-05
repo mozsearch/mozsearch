@@ -39,7 +39,8 @@ input_file: inputs/analysis/specs/respec__json
     "kind": "def",
     "pretty": "shortName",
     "sym": "#shortName",
-    "context": "respecConfig"
+    "context": "respecConfig",
+    "contextsym": "#respecConfig"
   },
   {
     "loc": "8:21-30",
@@ -54,7 +55,8 @@ input_file: inputs/analysis/specs/respec__json
     "kind": "def",
     "pretty": "respecConfig.shortName",
     "sym": "respecConfig#shortName",
-    "context": "respecConfig"
+    "context": "respecConfig",
+    "contextsym": "#respecConfig"
   },
   {
     "loc": "8:50-60",
@@ -69,7 +71,8 @@ input_file: inputs/analysis/specs/respec__json
     "kind": "def",
     "pretty": "specStatus",
     "sym": "#specStatus",
-    "context": "respecConfig"
+    "context": "respecConfig",
+    "contextsym": "#respecConfig"
   },
   {
     "loc": "8:50-60",
@@ -84,7 +87,8 @@ input_file: inputs/analysis/specs/respec__json
     "kind": "def",
     "pretty": "respecConfig.specStatus",
     "sym": "respecConfig#specStatus",
-    "context": "respecConfig"
+    "context": "respecConfig",
+    "contextsym": "#respecConfig"
   },
   {
     "loc": "00014:0-23",

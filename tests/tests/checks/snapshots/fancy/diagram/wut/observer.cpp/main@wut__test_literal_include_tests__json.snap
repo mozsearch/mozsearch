@@ -141,6 +141,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
         }
       ]
     },
+    "ui": {},
     "split": "none",
     "lanes": "platform"
   }

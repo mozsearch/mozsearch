@@ -1,0 +1,311 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(scil).unwrap()"
+input_file: inputs/crossref/ui/elements__json
+---
+{
+  "symbol_crossref_infos": [
+    {
+      "symbol": "UI_context-test-snapshot",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "ui/menu.js",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 20,
+                "bounds": [
+                  6,
+                  27
+                ],
+                "line": "case \"context-test-snapshot\":",
+                "context": "",
+                "contextsym": ""
+              }
+            ]
+          }
+        ],
+        "defs": [
+          {
+            "path": "ui/menu.xhtml",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 13,
+                "bounds": [
+                  14,
+                  35
+                ],
+                "line": "<menuitem id=\"context-test-snapshot\" data-l10n-id=\"test-context-snapshot\"/>",
+                "context": "#testContextMenu",
+                "contextsym": "UI_testContextMenu"
+              }
+            ]
+          }
+        ],
+        "callees": [],
+        "meta": {
+          "structured": 1,
+          "pretty": "#context-test-snapshot",
+          "sym": "UI_context-test-snapshot",
+          "type_pretty": null,
+          "kind": "ui",
+          "subsystem": null,
+          "implKind": "ui",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": []
+        }
+      },
+      "relation": "Queried",
+      "quality": "ExplicitSymbol",
+      "overloads_hit": []
+    },
+    {
+      "symbol": "UI_Test:Snapshot",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "ui/menu.js",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 28,
+                "bounds": [
+                  6,
+                  19
+                ],
+                "line": "case \"Test:Snapshot\":",
+                "context": "",
+                "contextsym": ""
+              }
+            ]
+          },
+          {
+            "path": "ui/menu.xhtml",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 10,
+                "bounds": [
+                  75,
+                  88
+                ],
+                "line": "<key id=\"key_test_snapshot\" data-l10n-id=\"test-snapshot-shortcut\" command=\"Test:Snapshot\" modifiers=",
+                "context": "#key_test_snapshot",
+                "contextsym": "UI_key_test_snapshot"
+              }
+            ]
+          }
+        ],
+        "defs": [
+          {
+            "path": "ui/menu.xhtml",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 7,
+                "bounds": [
+                  13,
+                  26
+                ],
+                "line": "<command id=\"Test:Snapshot\"/>",
+                "context": "#testCommandSet",
+                "contextsym": "UI_testCommandSet"
+              }
+            ]
+          }
+        ],
+        "callees": [],
+        "meta": {
+          "structured": 1,
+          "pretty": "#Test:Snapshot",
+          "sym": "UI_Test:Snapshot",
+          "type_pretty": null,
+          "kind": "ui",
+          "subsystem": null,
+          "implKind": "ui",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [
+            {
+              "slotKind": "send",
+              "slotLang": "js",
+              "implKind": null,
+              "ownerLang": "event",
+              "sym": "UI_key_test_snapshot"
+            }
+          ],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": []
+        }
+      },
+      "relation": "Queried",
+      "quality": "ExplicitSymbol",
+      "overloads_hit": []
+    },
+    {
+      "symbol": "UI_key_test_snapshot",
+      "crossref_info": {
+        "defs": [
+          {
+            "path": "ui/menu.xhtml",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 10,
+                "bounds": [
+                  9,
+                  26
+                ],
+                "line": "<key id=\"key_test_snapshot\" data-l10n-id=\"test-snapshot-shortcut\" command=\"Test:Snapshot\" modifiers=",
+                "context": "#testKeyset",
+                "contextsym": "UI_testKeyset"
+              }
+            ]
+          }
+        ],
+        "callees": [
+          {
+            "jump": "ui/menu.xhtml#10",
+            "kind": "ui",
+            "pretty": "#Test:Snapshot",
+            "sym": "UI_Test:Snapshot"
+          }
+        ],
+        "meta": {
+          "structured": 1,
+          "pretty": "#key_test_snapshot",
+          "sym": "UI_key_test_snapshot",
+          "type_pretty": null,
+          "kind": "ui",
+          "subsystem": null,
+          "implKind": "ui",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": []
+        },
+        "idl_syms": [
+          "UI_Test:Snapshot"
+        ]
+      },
+      "relation": "Queried",
+      "quality": "ExplicitSymbol",
+      "overloads_hit": []
+    },
+    {
+      "symbol": "UI_test-clear-button",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "ui/menu.js",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 37,
+                "bounds": [
+                  53,
+                  70
+                ],
+                "line": "return (this._clearButton = document.getElementById(\"test-clear-button\"));",
+                "context": "gTestPanel._clearButton._clearButton",
+                "contextsym": "gTestPanel#_clearButton"
+              },
+              {
+                "lno": 41,
+                "bounds": [
+                  36,
+                  41
+                ],
+                "line": "this._clearButton.addEventListener(\"click\", () => this.clearSiteData());",
+                "context": "gTestPanel.init",
+                "contextsym": "gTestPanel#init"
+              }
+            ]
+          }
+        ],
+        "defs": [
+          {
+            "path": "ui/menu.xhtml",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 15,
+                "bounds": [
+                  19,
+                  36
+                ],
+                "line": "<toolbarbutton id=\"test-clear-button\" data-l10n-id=\"test-clear\"/>",
+                "context": "#test-window",
+                "contextsym": "UI_test-window"
+              }
+            ]
+          }
+        ],
+        "callees": [],
+        "meta": {
+          "structured": 1,
+          "pretty": "#test-clear-button",
+          "sym": "UI_test-clear-button",
+          "type_pretty": null,
+          "kind": "ui",
+          "subsystem": null,
+          "implKind": "ui",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [
+            {
+              "slotKind": "use",
+              "slotLang": "js",
+              "implKind": null,
+              "ownerLang": "event",
+              "sym": "gTestPanel#_clearButton"
+            },
+            {
+              "slotKind": "recv",
+              "slotLang": "js",
+              "implKind": null,
+              "ownerLang": "event",
+              "sym": "gTestPanel#init"
+            }
+          ],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": []
+        }
+      },
+      "relation": "Queried",
+      "quality": "ExplicitSymbol",
+      "overloads_hit": []
+    }
+  ],
+  "unknown_symbols": []
+}

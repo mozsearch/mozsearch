@@ -1044,6 +1044,13 @@ Spread over multiple lines.
         </tr>
 
         <tr>
+          <td class="name"><a href="/tests/source/ui" class="mimetype-fixed-container mimetype-icon-folder">ui</a></td>
+          <td class="description"><a href="/tests/source/ui" title=""></td>
+          <td class="size"><a href="/tests/source/ui"></a></td>
+          <td class="coverage"><a href="/tests/source/ui" class="cov-percentage cov-percentage-none" title="There&#39;s no coverage data available for this folder.">-</a></td>
+        </tr>
+
+        <tr>
           <td class="name"><a href="/tests/source/uniffi-bindgen" class="mimetype-fixed-container mimetype-icon-folder">uniffi-bindgen</a></td>
           <td class="description"><a href="/tests/source/uniffi-bindgen" title=""></td>
           <td class="size"><a href="/tests/source/uniffi-bindgen"></a></td>

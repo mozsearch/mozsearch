@@ -361,6 +361,16 @@ pub struct Traverse {
     #[clap(long)]
     pub include_tests: bool,
 
+    /// Also follow JS callers by their names (see `js_name_callers`), across
+    /// the JS analyses (ex: from scip-typescript's
+    /// `nsContextMenu#takeScreenshot`, to the context menu's command
+    /// listener's `gContextMenu.takeScreenshot()`, in browser-context.js,
+    /// which only js-analyze analyzes), as cross-language edges: so that a
+    /// uses traversal goes up to the UI elements whose handlers call it (see
+    /// ui_js.toml).
+    #[clap(long)]
+    pub js_names: bool,
+
     /// Traverse field member uses when the depth has this value or less.
     #[clap(long, value_parser = clap::value_parser!(i32).range(-1..=16), default_value = "-1")]
     pub traverse_field_member_uses: i32,
@@ -1282,8 +1292,21 @@ impl PipelineCommand for TraverseCommand {
                         contexts.extend(hits.lines.iter().map(|line| line.contextsym));
                     }
                 }
-                let mut skip_after_slots = false;
+                // (A UI element's callers are what activates it, its send
+                // slots, ex: a key sending the command it names, rather than
+                // its uses' contexts, ex: where its handler is registered;
+                // and its callees are its handlers' calls, which their code's
+                // claims make its own, rather than its slots; see
+                // ui_js.toml.)
+                let is_ui_element = sym_info.symbol.starts_with("UI_");
+                let mut skip_after_slots = is_ui_element && self.args.edge == "uses";
                 for slot in &slots {
+                    if is_ui_element
+                        && (self.args.edge != "uses"
+                            || slot.props.slot_kind != BindingSlotKind::Send)
+                    {
+                        continue;
+                    }
                     let (should_traverse, skip_other_edges, outbound_edge, edge_kind) =
                         match (slot.props.owner_lang, slot.props.slot_kind) {
                             // Don't bother with IDL bindings; all the relevant traversals involve a
@@ -2002,6 +2025,33 @@ impl PipelineCommand for TraverseCommand {
                 type CallerKey = (Ustr, Option<Ustr>, bool);
                 let mut callers: Vec<(CallerKey, Vec<EdgeDetail>)> = vec![];
                 let mut caller_indices: HashMap<CallerKey, usize> = HashMap::new();
+                // (And with `--js-names`, its callers by name, which have
+                // cross-language edges, but those calling it otherwise too.)
+                let mut named_callers: HashSet<Ustr> = HashSet::new();
+                if self.args.js_names {
+                    let def_paths: Vec<Ustr> = sym_info
+                        .crossref_info
+                        .as_ref()
+                        .and_then(|ci| ci.definitions.as_ref())
+                        .into_iter()
+                        .flatten()
+                        .map(|hits| hits.path)
+                        .collect();
+                    let js_sym = sym_info.get_structured().and_then(|meta| meta.js_sym);
+                    for (caller, jumps) in
+                        js_name_callers(server, sym_info.symbol, js_sym, &def_paths).await
+                    {
+                        let key = (caller, None, false);
+                        let index = *caller_indices.entry(key).or_insert_with(|| {
+                            named_callers.insert(caller);
+                            callers.push((key, vec![]));
+                            callers.len() - 1
+                        });
+                        callers[index]
+                            .1
+                            .extend(jumps.into_iter().map(EdgeDetail::Jump));
+                    }
+                }
                 let uses = uses
                     .into_iter()
                     .map(|hits| (hits, false))
@@ -2075,7 +2125,12 @@ impl PipelineCommand for TraverseCommand {
                         Some(pretty) => pretty,
                         _ => ustr(""),
                     };
-                    if ignore_node_set.contains(&*source_pretty) || !source_info.is_callable() {
+                    // (With `--js-names`, js-analyze's methods, which have no
+                    // structured records, are callable; see `js_name_callers`.)
+                    let js_method = self.args.js_names && is_js_analyze_method(caller_sym);
+                    if ignore_node_set.contains(&*source_pretty)
+                        || !(source_info.is_callable() || js_method)
+                    {
                         continue;
                     }
                     // (Plumbing: callers labeled to be left out of uses
@@ -2117,6 +2172,8 @@ impl PipelineCommand for TraverseCommand {
                         sym_id.clone(),
                         if *implements {
                             EdgeKind::Implementation
+                        } else if named_callers.contains(caller_sym) {
+                            EdgeKind::CrossLanguage
                         } else {
                             EdgeKind::Default
                         },
@@ -2369,8 +2426,153 @@ fn test_split_ignore_nodes() {
     );
 }
 
+/// Whether a symbol is js-analyze's method's (`Owner#name`, ex:
+/// `gIdentityHandler#clearSiteData`), which has no structured record.
+fn is_js_analyze_method(sym: &str) -> bool {
+    sym.split_once('#').is_some_and(|(owner, name)| {
+        !owner.is_empty() && !name.is_empty() && !sym.contains('/') && !sym.starts_with("UI_")
+    })
+}
+
+/// The receiver of a JS call's (or property's) use, by its line's text before
+/// its bounds: its last component (ex: "gContextMenu", of
+/// `gContextMenu.takeScreenshot()`; "ScreenshotsUtils", of
+/// `lazy.ScreenshotsUtils.notify(...)`; "this").
+fn js_receiver(line: &str, start: usize) -> Option<&str> {
+    let before = line.get(..start)?.trim_end();
+    let before = before
+        .strip_suffix("?.")
+        .or_else(|| before.strip_suffix('.'))?;
+    let begin = before
+        .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$' || c == '#'))
+        .map_or(0, |at| at + 1);
+    let name = &before[begin..];
+    (!name.is_empty()).then_some(name)
+}
+
+/// Whether a JS receiver's name names an owner (a class or object), as
+/// Gecko's code names instances: ignoring case and the prefixes `g`, `ns`,
+/// `m`, `_` and `#` (ex: "gContextMenu" names `nsContextMenu`).
+fn js_receiver_names(receiver: &str, owner: &str) -> bool {
+    let normal = |name: &str| -> String {
+        let mut name = name.trim_start_matches(['_', '#']).to_string();
+        for prefix in ["ns", "g", "m"] {
+            if name.len() > prefix.len() + 2
+                && name.starts_with(prefix)
+                && name[prefix.len()..].starts_with(|c: char| c.is_ascii_uppercase())
+            {
+                name = name[prefix.len()..].to_string();
+                break;
+            }
+        }
+        name.to_ascii_lowercase()
+    };
+    let (receiver, owner) = (normal(receiver), normal(owner));
+    receiver.len() >= 4 && receiver == owner
+}
+
+/// A JS symbol's callers by name (see `Traverse::js_names`): the contexts of
+/// the uses of its name's js-analyze symbol (`#name`) whose receivers name its
+/// owner (see `js_receiver_names`), or, in the files defining it, are `this`
+/// (ex: `this.clearSiteData(event)`, for js-analyze's
+/// `gIdentityHandler#clearSiteData`), with where they use it.  For a
+/// scip-typescript symbol, its name is its structured record's `js_sym` and
+/// its owner is its symbol's last component's (ex: "ScreenshotsUtils", of
+/// `.../ScreenshotsUtils.takeScreenshot().`); for a js-analyze symbol
+/// `Owner#name`, its own.
+async fn js_name_callers(
+    server: &(dyn AbstractServer + Send + Sync),
+    sym: Ustr,
+    js_sym: Option<Ustr>,
+    def_paths: &[Ustr],
+) -> Vec<(Ustr, Vec<String>)> {
+    let (name_sym, owner) = if sym.starts_with("S_js_") {
+        let Some(js_sym) = js_sym.filter(|js| js.starts_with('#')) else {
+            return vec![];
+        };
+        // (".../ScreenshotsUtils.takeScreenshot()." or ".../nsContextMenu#takeScreenshot().")
+        let last = sym.trim_end_matches('.').trim_end_matches("()");
+        let owner = last
+            .rsplit('/')
+            .next()
+            .and_then(|tail| tail.rsplit_once(['.', '#']))
+            .map(|(owner, _)| owner.rsplit(['.', '#']).next().unwrap_or(owner).to_string());
+        (js_sym, owner.unwrap_or_default())
+    } else if let Some((owner, name)) = sym.split_once('#')
+        && !owner.is_empty()
+        && !name.is_empty()
+        && !sym.contains('/')
+    {
+        (ustr(&format!("#{}", name)), owner.to_string())
+    } else {
+        return vec![];
+    };
+    if owner.is_empty() || name_sym == sym {
+        return vec![];
+    }
+    let Ok(Some(info)) = server.crossref_lookup(&name_sym).await else {
+        return vec![];
+    };
+    let mut callers: Vec<(Ustr, Vec<String>)> = vec![];
+    for hits in info.uses.iter().flatten() {
+        for line in &hits.lines {
+            if line.contextsym.is_empty() || line.contextsym == sym {
+                continue;
+            }
+            let Some(receiver) = js_receiver(&line.line, line.bounds.0 as usize) else {
+                continue;
+            };
+            let named = js_receiver_names(receiver, &owner)
+                || (receiver == "this" && def_paths.contains(&hits.path));
+            if !named {
+                continue;
+            }
+            let jump = format!("{}#{}", hits.path, line.lineno);
+            match callers
+                .iter_mut()
+                .find(|(caller, _)| *caller == line.contextsym)
+            {
+                Some((_, jumps)) => jumps.push(jump),
+                None => callers.push((line.contextsym, vec![jump])),
+            }
+        }
+    }
+    callers
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_js_receiver_names() {
+        // A JS use's receiver, and whether it names an owner, as Gecko names
+        // instances (ex: `gContextMenu`, an `nsContextMenu`).
+        assert_eq!(
+            super::js_receiver("gContextMenu.takeScreenshot();", 13),
+            Some("gContextMenu")
+        );
+        assert_eq!(
+            super::js_receiver("lazy.ScreenshotsUtils.notify(window, \"Shortcut\");", 22),
+            Some("ScreenshotsUtils")
+        );
+        assert_eq!(
+            super::js_receiver("this.clearSiteData(event);", 5),
+            Some("this")
+        );
+        assert_eq!(super::js_receiver("clearSiteData(event);", 0), None);
+        assert!(super::js_receiver_names("gContextMenu", "nsContextMenu"));
+        assert!(super::js_receiver_names(
+            "SiteDataManager",
+            "SiteDataManager"
+        ));
+        assert!(!super::js_receiver_names("gBrowser", "nsContextMenu"));
+        assert!(!super::js_receiver_names("map", "Map"));
+        assert!(super::is_js_analyze_method(
+            "gIdentityHandler#clearSiteData"
+        ));
+        assert!(!super::is_js_analyze_method("#clearSiteData"));
+        assert!(!super::is_js_analyze_method("UI_cmd#x"));
+    }
+
     use clap::Parser;
 
     #[derive(Parser)]

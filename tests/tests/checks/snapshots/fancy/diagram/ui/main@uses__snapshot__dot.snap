@@ -1,0 +1,15 @@
+---
+source: src/bin/test-index.rs
+expression: "&fb.contents"
+input_file: inputs/fancy/diagram/ui/uses__snapshot__dot
+---
+digraph g {
+  node[shape=box fontname="Courier New" fontsize=10]
+  "UI_context-test-snapshot"[label="#context-test-snapshot"]
+  "TestSnapshots#snapshot"[label="TestSnapshots#snapshot"]
+  "UI_context-test-snapshot" -> "TestSnapshots#snapshot"
+  "UI_Test:Snapshot"[label="#Test:Snapshot"]
+  "UI_Test:Snapshot" -> "TestSnapshots#snapshot"
+  "UI_key_test_snapshot"[label="#key_test_snapshot"]
+  "UI_key_test_snapshot" -> "UI_Test:Snapshot"
+}

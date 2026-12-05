@@ -98,6 +98,7 @@ use crate::templating::liquid_exts::{
 };
 
 mod js_values;
+mod markup;
 
 static MAPPINGS_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/languages/semantic_mappings");
 
@@ -119,6 +120,43 @@ pub struct Mapping {
     pub data: Vec<DataRule>,
     #[serde(default)]
     pub file_scope: Option<FileScopeRule>,
+    /// For the `markup` grammar (HTML, XHTML, XUL, ...; see
+    /// `markup_records`), rules for its elements' attributes; or for another
+    /// grammar's, those of the markup in the nodes its `markup_query`
+    /// captures as `@markup` (ex: JS template strings, custom elements'
+    /// markup), in their contexts.
+    #[serde(default)]
+    pub elements: Vec<ElementRule>,
+    #[serde(default)]
+    pub markup_query: Option<String>,
+}
+
+/// A rule for markup elements' attributes named `attr` (of the elements
+/// named `tags`, if any): records at their values, whose templates see the
+/// `value`, the element's `tag`, and its `id` (if any).  With `scope`, a
+/// definition is the context of the records of its element's other
+/// attributes and of the elements inside it (the innermost's; ex: an
+/// element's id, `UI_<id>`, for its `data-l10n-id`'s use of its Fluent
+/// message, and its menu items' ids).
+#[derive(Debug, Deserialize)]
+pub struct ElementRule {
+    pub attr: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub role: Role,
+    pub sym: String,
+    pub pretty: String,
+    #[serde(default)]
+    pub syntax_kind: String,
+    #[serde(default)]
+    pub slot: Option<BindingSlotKind>,
+    #[serde(default)]
+    pub scope: bool,
+    /// For definitions, their structured records' kind and implementation
+    /// kind (ex: "ui", for UI elements, which diagrams go through as they're
+    /// callable; see `semantic_kind_is_callable`).
+    #[serde(default)]
+    pub structured: Option<StructuredRule>,
 }
 
 /// A document's own scope (see `Mapping::file_scope`).
@@ -165,6 +203,15 @@ pub enum Role {
     /// is its value, which uses can resolve through (see
     /// `Resolve::Constant`), without records of its own.
     Constant,
+    /// A claim of the code in its `@scope` capture's range for a context
+    /// (its `sym` and `pretty`), which the records of the file's other
+    /// analyses there have, instead of theirs (the innermost claim's; see
+    /// `merge_records`), ex: a `case "context-take-screenshot":`'s
+    /// statements, in a menu's command listener's `switch` on its event's
+    /// target's id, for the menu item they handle, so that its calls are the
+    /// menu item's, `UI_context-take-screenshot`'s, rather than the
+    /// listener's (which handles all of the menu's items).
+    Claim,
 }
 
 #[derive(Debug, Deserialize)]
@@ -321,9 +368,12 @@ pub struct BindingRule {
     pub pretty: Option<String>,
 }
 
-/// The language of a mapping's grammar.
+/// The language of a mapping's grammar.  (The `markup` grammar's mappings
+/// have element rules, which aren't tree-sitter's; see `markup_records`.  Its
+/// language is a placeholder, for queries it doesn't have.)
 fn grammar_language(grammar: &str) -> Result<tree_sitter::Language, String> {
     match grammar {
+        "markup" => Ok(tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()),
         "fluent" => Ok(tree_sitter_fluent::LANGUAGE.into()),
         "yaml" => Ok(tree_sitter_yaml::LANGUAGE.into()),
         "mozcpp" => Ok(tree_sitter_mozcpp::LANGUAGE.into()),
@@ -366,6 +416,9 @@ struct CompiledRule {
     /// Whether its templates use the event listener its hits are in (JS's;
     /// see `js_values::listener_of`).
     listener: bool,
+    /// Whether its templates use its `@element` capture's element's id (JS's;
+    /// see `js_values::element_id_of`), without which it has no records.
+    element_id: bool,
 }
 
 impl CompiledRule {
@@ -451,6 +504,19 @@ struct CompiledDataRule {
     uses_scope: bool,
 }
 
+/// An element rule ready to analyze markup with (see `ElementRule`).
+struct CompiledElementRule {
+    attr: String,
+    tags: Vec<String>,
+    role: Role,
+    sym: liquid::Template,
+    pretty: liquid::Template,
+    syntax_kind: liquid::Template,
+    slot: Option<BindingSlotKind>,
+    scope: bool,
+    structured: Option<(String, String)>,
+}
+
 /// A mapping ready to analyze files with.
 pub struct CompiledMapping {
     pub name: String,
@@ -463,6 +529,8 @@ pub struct CompiledMapping {
     scopes: Vec<CompiledScope>,
     rules: Vec<CompiledRule>,
     data: Vec<CompiledDataRule>,
+    elements: Vec<CompiledElementRule>,
+    markup_query: Option<tree_sitter::Query>,
     /// The file scope's symbol and pretty name, and whether the file defines
     /// it.
     file_scope: Option<(liquid::Template, liquid::Template, bool)>,
@@ -563,6 +631,10 @@ impl CompiledMapping {
                             && [&rule.sym, &rule.pretty, &rule.syntax_kind]
                                 .iter()
                                 .any(|source| source.contains("listener")),
+                        element_id: mapping.grammar == "typescript"
+                            && [&rule.sym, &rule.pretty, &rule.syntax_kind]
+                                .iter()
+                                .any(|source| source.contains("element_id")),
                         nesting: rule.nesting.clone(),
                         kind: rule.kind,
                         regex: rule
@@ -620,8 +692,8 @@ impl CompiledMapping {
                         }),
                         None => None,
                     };
-                    if rule.role == Role::Constant {
-                        return Err(format!("{}: data rules can't be constants", name));
+                    if matches!(rule.role, Role::Constant | Role::Claim) {
+                        return Err(format!("{}: data rules can't be constants or claims", name));
                     }
                     if (rule.scope || !rule.inherits.is_empty()) && rule.role != Role::Def {
                         return Err(format!("{}: only definitions can be scopes", name));
@@ -666,6 +738,36 @@ impl CompiledMapping {
                 )),
                 None => None,
             },
+            elements: mapping
+                .elements
+                .iter()
+                .map(|rule| {
+                    if mapping.grammar != "markup" && mapping.markup_query.is_none() {
+                        return Err(format!(
+                            "{}: only markup (or a markup query's) has element rules",
+                            name
+                        ));
+                    }
+                    if !matches!(rule.role, Role::Def | Role::Use) {
+                        return Err(format!("{}: element rules are definitions or uses", name));
+                    }
+                    Ok(CompiledElementRule {
+                        attr: rule.attr.to_ascii_lowercase(),
+                        tags: rule.tags.clone(),
+                        role: rule.role,
+                        sym: template(&rule.sym)?,
+                        pretty: template(&rule.pretty)?,
+                        syntax_kind: template(&rule.syntax_kind)?,
+                        slot: rule.slot,
+                        scope: rule.scope,
+                        structured: rule
+                            .structured
+                            .as_ref()
+                            .map(|structured| (structured.kind.clone(), structured.impl_kind.clone())),
+                    })
+                })
+                .collect::<Result<_, String>>()?,
+            markup_query: mapping.markup_query.as_deref().map(query).transpose()?,
             language,
         })
     }
@@ -1099,22 +1201,58 @@ pub enum Record {
     Source(WithLocation<AnalysisSource<String>>),
     Target(WithLocation<AnalysisTarget<String>>),
     Structured(Location, serde_json::Value),
+    /// A claim of a range for a context (see `Role::Claim`), which
+    /// `merge_records` applies, and which isn't written.
+    Claim(Claim),
+}
+
+/// A claim of a range (from its start's line and column to its end's) for a
+/// context, its pretty name and symbol (see `Role::Claim`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Claim {
+    pub start: (u32, u32),
+    pub end: (u32, u32),
+    pub context: String,
+    pub contextsym: String,
+}
+
+impl Claim {
+    fn contains(&self, loc: &Location) -> bool {
+        self.start <= (loc.lineno, loc.col_start) && (loc.lineno, loc.col_end) <= self.end
+    }
+
+    fn size(&self) -> (u32, u32) {
+        (
+            self.end.0 - self.start.0,
+            match self.end.0 == self.start.0 {
+                true => self.end.1.saturating_sub(self.start.1),
+                false => u32::MAX,
+            },
+        )
+    }
 }
 
 impl Record {
-    fn loc(&self) -> &Location {
+    fn loc(&self) -> Location {
         match self {
-            Record::Source(source) => &source.loc,
-            Record::Target(target) => &target.loc,
-            Record::Structured(loc, _) => loc,
+            Record::Source(source) => source.loc,
+            Record::Target(target) => target.loc,
+            Record::Structured(loc, _) => *loc,
+            Record::Claim(claim) => Location {
+                lineno: claim.start.0,
+                col_start: claim.start.1,
+                col_end: claim.start.1,
+            },
         }
     }
 
+    /// Its JSON line (empty for a claim, which isn't written).
     pub fn to_json(&self) -> String {
         match self {
             Record::Source(source) => serde_json::to_string(source).unwrap(),
             Record::Target(target) => serde_json::to_string(target).unwrap(),
             Record::Structured(_, value) => serde_json::to_string(value).unwrap(),
+            Record::Claim(_) => String::new(),
         }
     }
 }
@@ -1188,7 +1326,7 @@ fn rule_records(
         Role::Def => "def",
         Role::Use => "use",
         Role::Key => "key",
-        Role::Constant => return,
+        Role::Constant | Role::Claim => return,
     };
     let source_pretty = if syntax_kind.is_empty() {
         pretty.clone()
@@ -1203,7 +1341,7 @@ fn rule_records(
         nesting_range,
     ));
     let kind = match (role, kind) {
-        (Role::Key | Role::Constant, _) => return,
+        (Role::Key | Role::Constant | Role::Claim, _) => return,
         (_, Some(kind)) => kind,
         (Role::Def, None) => AnalysisKind::Def,
         (Role::Use, None) => AnalysisKind::Use,
@@ -1608,12 +1746,22 @@ fn query_records(
     order.sort_by_key(|&i| mapping.rules[i].flows_from.is_some());
     for rule_index in order {
         let rule = &mapping.rules[rule_index];
-        let Some(id_capture) = capture_index(&rule.query, "id") else {
+        // (A claim's `@scope` is its `@id`, if it has none.)
+        let scope_capture = capture_index(&rule.query, "scope");
+        let id_capture = match rule.role {
+            Role::Claim => capture_index(&rule.query, "id").or(scope_capture),
+            _ => capture_index(&rule.query, "id"),
+        };
+        let Some(id_capture) = id_capture else {
             return Err(format!(
                 "{}: a rule needs @id: {:?}",
                 mapping.name, rule.syntax_kind
             ));
         };
+        if rule.role == Role::Claim && scope_capture.is_none() {
+            return Err(format!("{}: a claim needs @scope", mapping.name));
+        }
+        let element_capture = capture_index(&rule.query, "element");
         let value_capture = match rule.flows_from {
             Some(slot) => {
                 let Some(index) = capture_index(&rule.query, "value") else {
@@ -1700,6 +1848,17 @@ fn query_records(
                 captures.push(("listener".to_string(), event.to_string()));
                 captures.push(("listener_target".to_string(), target.to_string()));
             }
+            // (The id of the element its `@element` capture is, if any, as
+            // `element_id` (see `js_values::element_id_of`), or none.)
+            if rule.element_id {
+                let element = element_capture
+                    .and_then(|index| m.captures().iter().find(|c| c.index == index))
+                    .and_then(|c| js_values::element_id_of(c.node, root, source));
+                let Some(element) = element else {
+                    continue;
+                };
+                captures.push(("element_id".to_string(), element));
+            }
             let context = enclosing
                 .last()
                 .map(|s| (s.pretty.clone(), s.sym.clone()))
@@ -1760,6 +1919,22 @@ fn query_records(
                 }
                 let sym = rule.sym.render(&globals).map_err(|e| e.to_string())?;
                 let pretty = rule.pretty.render(&globals).map_err(|e| e.to_string())?;
+                if rule.role == Role::Claim {
+                    let scope = scope_capture
+                        .and_then(|index| m.captures().iter().find(|c| c.index == index));
+                    if let Some(scope) = scope
+                        && !sym.is_empty()
+                    {
+                        let (start, end) = (scope.node.start_position(), scope.node.end_position());
+                        analysis.records.push(Record::Claim(Claim {
+                            start: (start.row as u32 + 1, start.column as u32),
+                            end: (end.row as u32 + 1, end.column as u32),
+                            context: pretty,
+                            contextsym: sym,
+                        }));
+                    }
+                    continue;
+                }
                 if rule.role == Role::Constant {
                     analysis.constants.push(Constant {
                         grammar: mapping.grammar.clone(),
@@ -1811,6 +1986,26 @@ fn query_records(
                     context.clone(),
                     rule.slot,
                 );
+            }
+        }
+    }
+
+    // ## Markup in the nodes the markup query captures (ex: JS template
+    // strings), in the contexts of the scopes around them.
+    if let Some(markup_query) = &mapping.markup_query
+        && let Some(markup_capture) = capture_index(markup_query, "markup")
+    {
+        let mut cursor = tree_sitter::QueryCursor::new();
+        let mut matches = cursor.matches(markup_query, root, source.as_bytes());
+        while let Some(m) = matches.next() {
+            for capture in m.captures().iter().filter(|c| c.index == markup_capture) {
+                let node = capture.node;
+                let outer = scopes
+                    .iter()
+                    .filter(|s| s.start_byte <= node.start_byte() && node.end_byte() <= s.end_byte)
+                    .last()
+                    .map(|s| (s.sym.clone(), s.pretty.clone()));
+                markup::markup_records_in(mapping, source, node.byte_range(), outer, analysis)?;
             }
         }
     }
@@ -2419,7 +2614,7 @@ pub fn write_records_to(
     let out_path = out_root.join(path);
     let lines = match std::fs::read_to_string(analysis_root.join(path)) {
         Ok(existing) => merge_records(&existing, records),
-        Err(_) => records.iter().map(Record::to_json).collect(),
+        Err(_) => merge_records("", records),
     };
     if let Some(dir) = out_path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -2431,10 +2626,49 @@ pub fn write_records_to(
 }
 
 pub fn merge_records(existing: &str, mut records: Vec<Record>) -> Vec<String> {
+    // (The claims of ranges for contexts, which the existing target records
+    // and the new ones in them have, the innermost's; see `Role::Claim`.)
+    let claims: Vec<Claim> = records
+        .iter()
+        .filter_map(|record| match record {
+            Record::Claim(claim) => Some(claim.clone()),
+            _ => None,
+        })
+        .collect();
+    let claim_of = |loc: &Location| {
+        claims
+            .iter()
+            .filter(|claim| claim.contains(loc))
+            .min_by_key(|claim| claim.size())
+    };
     let mut lines: Vec<String> = existing
         .lines()
         .filter(|line| !line.trim().is_empty())
-        .map(str::to_string)
+        .map(|line| {
+            if claims.is_empty() || !line.contains("\"target\"") {
+                return line.to_string();
+            }
+            let Ok(mut value) = serde_json::from_str::<serde_json::Value>(line) else {
+                return line.to_string();
+            };
+            let claim = value["loc"]
+                .as_str()
+                .map(parse_location)
+                .filter(|loc| !loc.is_file_target())
+                .and_then(|loc| claim_of(&loc));
+            // (But not the claimed symbol's own records.)
+            match claim {
+                Some(claim)
+                    if value.get("target").is_some()
+                        && value["sym"].as_str() != Some(claim.contextsym.as_str()) =>
+                {
+                    value["context"] = json!(claim.context);
+                    value["contextsym"] = json!(claim.contextsym);
+                    serde_json::to_string(&value).unwrap_or_else(|_| line.to_string())
+                }
+                _ => line.to_string(),
+            }
+        })
         .collect();
     let mut seen: std::collections::HashSet<String> = lines.iter().cloned().collect();
     let mut has_file_def = false;
@@ -2524,10 +2758,63 @@ pub fn merge_records(existing: &str, mut records: Vec<Record>) -> Vec<String> {
             ));
         }
     }
+    // (A context with no symbol's, by the file's definitions' pretty names;
+    // see `defs`.)
+    let resolve_context = |context: &str| -> String {
+        let mut name = context;
+        loop {
+            match defs.get(name) {
+                Some(Some(sym)) => break sym.clone(),
+                Some(None) => break String::new(),
+                None => {}
+            }
+            match name.rsplit_once('.') {
+                Some((outer, _)) => name = outer,
+                None => break String::new(),
+            }
+        }
+    };
+    // The existing records with contexts but no context symbols (ex:
+    // js-analyze's, whose context "gIdentityHandler.clearSiteData" is the
+    // file's definition `gIdentityHandler#clearSiteData`) have their
+    // definitions' symbols, so that their contexts call what they use.
+    for line in lines.iter_mut() {
+        if !line.contains("\"context\"") || !line.contains("\"target\"") {
+            continue;
+        }
+        let Ok(mut value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let context = value["context"].as_str().unwrap_or_default();
+        if context.is_empty()
+            || value["contextsym"]
+                .as_str()
+                .is_some_and(|sym| !sym.is_empty())
+        {
+            continue;
+        }
+        let contextsym = resolve_context(context);
+        if contextsym.is_empty() || value["sym"].as_str() == Some(contextsym.as_str()) {
+            continue;
+        }
+        value["contextsym"] = json!(contextsym);
+        if let Ok(json) = serde_json::to_string(&value) {
+            *line = json;
+        }
+    }
     for record in &mut records {
+        if let Record::Claim(_) = record {
+            continue;
+        }
         if let Record::Target(target) = record {
             if target.loc.is_file_target() && has_file_def {
                 continue;
+            }
+            if let Some(claim) = claim_of(&target.loc)
+                && target.data.sym != claim.contextsym
+            {
+                target.data.context = claim.context.clone();
+                target.data.contextsym = claim.contextsym.clone();
             }
             if target.data.context.is_empty()
                 && let Some(candidates) = contexts.get(&target.loc.lineno)
@@ -2541,22 +2828,15 @@ pub fn merge_records(existing: &str, mut records: Vec<Record>) -> Vec<String> {
                 if let Some((_, context, contextsym)) = nearest {
                     target.data.context = context.clone();
                     target.data.contextsym = match contextsym.is_empty() {
-                        true => {
-                            let mut name = context.as_str();
-                            loop {
-                                match defs.get(name) {
-                                    Some(Some(sym)) => break sym.clone(),
-                                    Some(None) => break String::new(),
-                                    None => {}
-                                }
-                                match name.rsplit_once('.') {
-                                    Some((outer, _)) => name = outer,
-                                    None => break String::new(),
-                                }
-                            }
-                        }
+                        true => resolve_context(context),
                         false => contextsym.clone(),
                     };
+                    // (Not its own symbol, ex: a UI element's `case`, on a
+                    // line its handler claims; see `Role::Claim`.)
+                    if target.data.contextsym == target.data.sym {
+                        target.data.context.clear();
+                        target.data.contextsym.clear();
+                    }
                 }
             }
             if target.data.context.is_empty()
@@ -2666,6 +2946,12 @@ pub fn analyze_resolving(
     for grammar in grammars {
         let grammar_mappings: Vec<&&CompiledMapping> =
             mappings.iter().filter(|m| m.grammar == grammar).collect();
+        if grammar == "markup" {
+            for mapping in grammar_mappings {
+                markup::markup_records(mapping, source, &mut analysis)?;
+            }
+            continue;
+        }
         let view = data_view_kind(grammar);
         let preprocessed = match view {
             Some(DataViewKind::Yaml) => preprocess_yaml(source),
@@ -3232,6 +3518,23 @@ pretty = "{{ item }}"
         assert_eq!(contextsym("00004"), "A#init");
         assert_eq!(contextsym("00008"), "");
         assert_eq!(contextsym("00009"), "");
+        // And the existing records' contexts have those symbols too (so that
+        // their contexts call what they use), but ambiguous names'.
+        let existing_contextsym = |line: u32| -> String {
+            let record = merged
+                .iter()
+                .find(|record| {
+                    record.contains(r##""sym":"#URL""##)
+                        && record.contains(&format!(r#""loc":"{}:"#, line))
+                })
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_str(record).unwrap();
+            value["contextsym"].as_str().unwrap_or_default().to_string()
+        };
+        assert_eq!(existing_contextsym(3), "A#init");
+        assert_eq!(existing_contextsym(4), "A#init");
+        assert_eq!(existing_contextsym(8), "");
+        assert_eq!(existing_contextsym(9), "");
     }
 
     #[test]
@@ -3691,6 +3994,163 @@ RUN_ON_PROJECT_ALIASES = {
                 _ => None,
             })
             .collect()
+    }
+
+    /// A file's target records by a mapping: "line sym [slot] <context>".
+    fn mapping_targets(mapping_name: &str, path: &str, source: &str) -> Vec<String> {
+        let mappings = builtin_mappings().unwrap();
+        let mapping = mappings.iter().find(|m| m.name == mapping_name).unwrap();
+        let analysis = analyze_resolving(&[mapping], path, source).unwrap();
+        analysis
+            .records
+            .iter()
+            .filter_map(|record| match record {
+                Record::Target(t) if !t.loc.is_file_target() => Some(format!(
+                    "{} {}{} <{}>",
+                    t.loc.lineno,
+                    t.data.sym,
+                    match t.data.slot {
+                        Some(slot) => format!(" {:?}", slot),
+                        None => String::new(),
+                    },
+                    t.data.contextsym
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_ui_markup() {
+        // An element's id defines a UI element, the context of its other
+        // attributes' records and of its descendants'; its data-l10n-id uses
+        // its Fluent message; its command sends the command; its key uses the
+        // key.  (Not preprocessed values, nor elements' after their ends.)
+        let source = concat!(
+            "<popupset id=\"mainPopupSet\">\n",
+            "  <menupopup id=\"contentAreaContextMenu\">\n",
+            "    <menuitem id=\"context-take-screenshot\"\n",
+            "              data-l10n-id=\"main-context-menu-take-screenshot\"/>\n",
+            "    <menuitem data-l10n-id=\"no-id\" command=\"Browser:Screenshot\" key=\"key_screenshot\"/>\n",
+            "  </menupopup>\n",
+            "  <key id=\"key_screenshot\" command=\"Browser:Screenshot\"/>\n",
+            "  <button id=\"#expand __ID__\"/>\n",
+            "</popupset>\n",
+            "<command id=\"Browser:Screenshot\"/>\n",
+        );
+        assert_eq!(
+            mapping_targets("ui_markup.toml", "ui/menu.xhtml", source),
+            [
+                "1 UI_mainPopupSet <>",
+                "2 UI_contentAreaContextMenu <UI_mainPopupSet>",
+                "3 UI_context-take-screenshot <UI_contentAreaContextMenu>",
+                "4 FTL_main-context-menu-take-screenshot <UI_context-take-screenshot>",
+                "5 FTL_no-id <UI_contentAreaContextMenu>",
+                "5 UI_Browser:Screenshot Send <UI_contentAreaContextMenu>",
+                "5 UI_key_screenshot Use <UI_contentAreaContextMenu>",
+                "7 UI_key_screenshot <UI_mainPopupSet>",
+                "7 UI_Browser:Screenshot Send <UI_key_screenshot>",
+                "10 UI_Browser:Screenshot <>",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_ui_js_claims() {
+        // The code handling a UI element's commands is its own: a case's,
+        // in a switch on an id; a command map's function; an object's
+        // handler for its id; a listener of an element an id gets (through a
+        // lazy getter); and getting one by its id uses it.
+        let source = concat!(
+            "contextMenu.addEventListener(\"command\", event => {\n",
+            "  switch (event.target.id) {\n",
+            "    case \"context-take-screenshot\":\n",
+            "      gContextMenu.takeScreenshot();\n",
+            "      break;\n",
+            "  }\n",
+            "});\n",
+            "const COMMANDS = {\n",
+            "  \"identity-popup-clear-sitedata-button\": event => { this.clearSiteData(event); },\n",
+            "};\n",
+            "CustomizableUI.createWidget({ id: \"screenshot-button\", l10nId: \"screenshot-toolbar\",\n",
+            "  onCommand(aEvent) { ScreenshotsUtils.notify(aEvent.view, \"Toolbar\"); } });\n",
+            "class Panel {\n",
+            "  get _button() { delete this._button; return (this._button = document.getElementById(\"trust-clear\")); }\n",
+            "  init() { this._button.addEventListener(\"click\", () => this.#clear()); showItem(\"trust-clear\", true); }\n",
+            "}\n",
+        );
+        let mappings = builtin_mappings().unwrap();
+        let mapping = mappings.iter().find(|m| m.name == "ui_js.toml").unwrap();
+        let analysis = analyze_resolving(&[mapping], "ui/menu.js", source).unwrap();
+        let claims: Vec<String> = analysis
+            .records
+            .iter()
+            .filter_map(|record| match record {
+                Record::Claim(claim) => Some(format!(
+                    "{}:{}-{}:{} {}",
+                    claim.start.0, claim.start.1, claim.end.0, claim.end.1, claim.contextsym
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            claims,
+            [
+                "3:4-5:12 UI_context-take-screenshot",
+                "9:42-9:81 UI_identity-popup-clear-sitedata-button",
+                "12:2-12:72 UI_screenshot-button",
+                "15:50-15:69 UI_trust-clear",
+            ]
+        );
+        assert_eq!(
+            mapping_targets("ui_js.toml", "ui/menu.js", source),
+            [
+                "3 UI_context-take-screenshot Recv <>",
+                "9 UI_identity-popup-clear-sitedata-button Recv <>",
+                "11 UI_screenshot-button Recv <>",
+                "11 UI_screenshot-button <>",
+                "11 FTL_screenshot-toolbar <UI_screenshot-button>",
+                "14 UI_trust-clear Use <>",
+                "15 UI_trust-clear Recv <>",
+                "15 UI_trust-clear Use <>",
+            ]
+        );
+        // And the JS analysis's records in the claims have the UI elements as
+        // their contexts, instead of theirs (but those outside them).
+        let existing = concat!(
+            "{\"loc\":\"4:19-4:33\",\"target\":1,\"kind\":\"use\",\"pretty\":\"gContextMenu.takeScreenshot\",\"sym\":\"gContextMenu#takeScreenshot\",\"context\":\"\"}\n",
+            "{\"loc\":\"9:62-9:75\",\"target\":1,\"kind\":\"use\",\"pretty\":\"clearSiteData\",\"sym\":\"#clearSiteData\",\"context\":\"COMMANDS\",\"contextsym\":\"\"}\n",
+            "{\"loc\":\"15:61-15:67\",\"target\":1,\"kind\":\"use\",\"pretty\":\"#clear\",\"sym\":\"Panel##clear\",\"context\":\"Panel.init\",\"contextsym\":\"Panel#init\"}\n",
+            "{\"loc\":\"15:28-15:43\",\"target\":1,\"kind\":\"use\",\"pretty\":\"addEventListener\",\"sym\":\"#addEventListener\",\"context\":\"Panel.init\",\"contextsym\":\"Panel#init\"}\n",
+        );
+        let merged = merge_records(existing, analysis.records);
+        let contexts: Vec<String> = merged
+            .iter()
+            .filter_map(|line| {
+                let value: serde_json::Value = serde_json::from_str(line).ok()?;
+                let sym = value["sym"].as_str()?;
+                (!sym.starts_with("UI_")
+                    && !sym.starts_with("FTL_")
+                    && !sym.starts_with("FILE_")
+                    && value.get("target").is_some())
+                .then(|| {
+                    format!(
+                        "{} <{}>",
+                        sym,
+                        value["contextsym"].as_str().unwrap_or_default()
+                    )
+                })
+            })
+            .collect();
+        assert_eq!(
+            contexts,
+            [
+                "gContextMenu#takeScreenshot <UI_context-take-screenshot>",
+                "#clearSiteData <UI_identity-popup-clear-sitedata-button>",
+                "Panel##clear <UI_trust-clear>",
+                "#addEventListener <Panel#init>",
+            ]
+        );
     }
 
     #[test]

@@ -1,0 +1,98 @@
+# UI elements in Firefox's chrome markup (see semantic_analyzer/markup.rs):
+# an element's id defines a UI element, `UI_<id>` ("#<id>"), whose syntax
+# kind is its tag (ex: "menuitem", "toolbarbutton", "key", "command"), and
+# which is the context of its other attributes' records and of the elements
+# inside it (the innermost id's, ex: a menu item's, `#contentAreaContextMenu`):
+# - its `data-l10n-id` uses its Fluent message (`FTL_<id>`), which says what
+#   it's labeled (ex: `main-context-menu-take-screenshot`'s ".label = Take
+#   Screenshot");
+# - its `command` sends the command it names (`UI_<command>`, as an event's
+#   `send` slot; ex: `<key id="key_screenshot" command="Browser:Screenshot">`),
+#   and so does its `popup` or `context`, opening the popup it names;
+# - its `key` (its shortcut's), `observes`, and `for` (a label's control) use
+#   the elements they name, without sending anything (as a `use` slot).
+# The code handling a UI element's commands and clicks is ui_js.toml's.
+grammar = "markup"
+paths = [
+  "browser/**/*.xhtml",
+  "browser/**/*.html",
+  "toolkit/**/*.xhtml",
+  "toolkit/**/*.html",
+  "devtools/**/*.xhtml",
+  "devtools/**/*.html",
+  "security/manager/**/*.xhtml",
+  "ui/**/*.xhtml",
+  "ui/**/*.html",
+]
+exclude_paths = [
+  "**/test/**",
+  "**/tests/**",
+  "**/mochitest/**",
+  "**/browser_*",
+  "**/vendor/**",
+  "**/node_modules/**",
+]
+
+[[elements]]
+attr = "id"
+role = "def"
+sym = "UI_{{ value }}"
+pretty = "#{{ value }}"
+syntax_kind = "{{ tag }}"
+scope = true
+structured = { kind = "ui", impl_kind = "ui" }
+
+[[elements]]
+attr = "data-l10n-id"
+role = "use"
+sym = "FTL_{{ value }}"
+pretty = "{{ value }}"
+syntax_kind = "l10n"
+
+[[elements]]
+attr = "command"
+role = "use"
+slot = "send"
+sym = "UI_{{ value }}"
+pretty = "#{{ value }}"
+syntax_kind = "command"
+
+[[elements]]
+attr = "popup"
+role = "use"
+slot = "send"
+sym = "UI_{{ value }}"
+pretty = "#{{ value }}"
+syntax_kind = "popup"
+
+[[elements]]
+attr = "context"
+role = "use"
+slot = "send"
+sym = "UI_{{ value }}"
+pretty = "#{{ value }}"
+syntax_kind = "context menu"
+
+[[elements]]
+attr = "key"
+role = "use"
+slot = "use"
+sym = "UI_{{ value }}"
+pretty = "#{{ value }}"
+syntax_kind = "key"
+
+[[elements]]
+attr = "observes"
+role = "use"
+slot = "use"
+sym = "UI_{{ value }}"
+pretty = "#{{ value }}"
+syntax_kind = "observes"
+
+[[elements]]
+attr = "for"
+role = "use"
+slot = "use"
+sym = "UI_{{ value }}"
+pretty = "#{{ value }}"
+syntax_kind = "label for"

@@ -546,9 +546,51 @@ class WutView {
     return [...on];
   }
 
+  // A UI element's node's decoration (see cmd_wut.rs's `ui_element`): its
+  // tag and the element it's in, over its id, and its label, under it.
+  decorateUI(block, node) {
+    const ui = this.wut.ui?.[block.syms[0]];
+    if (!ui) {
+      return;
+    }
+    node.classList.add("wut-ui");
+    const tag = document.createElement("div");
+    tag.classList.add("interactive-graph-block-tag", "wut-ui-tag");
+    tag.textContent = ui.container ? `${ui.tag} in #${ui.container}` : ui.tag;
+    node.prepend(tag);
+    if (ui.label) {
+      const label = document.createElement("div");
+      label.classList.add("wut-ui-label");
+      label.textContent = `“${ui.label}”`;
+      node.append(label);
+    }
+  }
+
   clusterPath(block, currentTree) {
     const role = this.role(block);
     const sym = block.syms[0];
+    // (UI elements, whose handlers lead to the senders, in a box of their
+    // own, first; see ui_markup.toml.)
+    if (sym.startsWith("UI_")) {
+      block.decorate = node => {
+        node.dataset.wutOn = this.onFamilies([block]).join(" ");
+        this.decorateUI(block, node);
+      };
+      const full = "UI elements whose commands or clicks lead here";
+      if (this.split) {
+        const i = this.flowOf(block);
+        if (i === null) {
+          return [];
+        }
+        return [
+          { key: `flow:${i}`, label: this.flowLabel(i), kind: "flow", keep: true,
+            full: `${this.wut.events[i].pretty} in ${this.wut.events[i].path}`, view: { flow: i } },
+          { key: `ui@${i}`, label: "UI", kind: "area", keep: true, full },
+        ];
+      }
+      return [{ key: "lane:ui", label: "UI", kind: "lane", keep: true, full,
+                view: { key: "ui", label: "UI", order: -1, families: null, ui: true } }];
+    }
     // (A lambda's class is its function's, by its pretty name, rather than
     // its closure type's, ex: "nsNetworkLinkService::OnLinkUp::(lambda1)"'s.)
     let classStep = graphClusterPath(sym, currentTree, false).filter(step => step.kind === "class");

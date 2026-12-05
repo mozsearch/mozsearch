@@ -32,7 +32,8 @@ input_file: inputs/analysis/prefs/consumer_mjs__json
     "kind": "use",
     "pretty": "test.js.pref",
     "sym": "PREFS_test@2Ejs@2Epref",
-    "context": "readPrefs"
+    "context": "readPrefs",
+    "contextsym": "#readPrefs"
   },
   {
     "loc": "11:28-38",
@@ -47,7 +48,8 @@ input_file: inputs/analysis/prefs/consumer_mjs__json
     "kind": "use",
     "pretty": "test.int",
     "sym": "PREFS_test@2Eint",
-    "context": "readPrefs"
+    "context": "readPrefs",
+    "contextsym": "#readPrefs"
   },
   {
     "loc": "12:50-61",
@@ -62,7 +64,8 @@ input_file: inputs/analysis/prefs/consumer_mjs__json
     "kind": "use",
     "pretty": "test.bool",
     "sym": "PREFS_test@2Ebool",
-    "context": "readPrefs"
+    "context": "readPrefs",
+    "contextsym": "#readPrefs"
   },
   {
     "loc": "13:29-39",
@@ -77,7 +80,8 @@ input_file: inputs/analysis/prefs/consumer_mjs__json
     "kind": "use",
     "pretty": "test.str",
     "sym": "PREFS_test@2Estr",
-    "context": "readPrefs"
+    "context": "readPrefs",
+    "contextsym": "#readPrefs"
   },
   {
     "loc": "16:36-48",
@@ -92,7 +96,8 @@ input_file: inputs/analysis/prefs/consumer_mjs__json
     "kind": "use",
     "pretty": "test2.uint",
     "sym": "PREFS_test2@2Euint",
-    "context": "readPrefs"
+    "context": "readPrefs",
+    "contextsym": "#readPrefs"
   },
   {
     "loc": "22:7-21",
@@ -107,7 +112,8 @@ input_file: inputs/analysis/prefs/consumer_mjs__json
     "kind": "use",
     "pretty": "test.js.pref",
     "sym": "PREFS_test@2Ejs@2Epref",
-    "context": "setUp"
+    "context": "setUp",
+    "contextsym": "#setUp"
   },
   {
     "loc": "23:7-17",
@@ -122,7 +128,8 @@ input_file: inputs/analysis/prefs/consumer_mjs__json
     "kind": "use",
     "pretty": "test.int",
     "sym": "PREFS_test@2Eint",
-    "context": "setUp"
+    "context": "setUp",
+    "contextsym": "#setUp"
   },
   {
     "loc": "25:13-24",
@@ -137,7 +144,8 @@ input_file: inputs/analysis/prefs/consumer_mjs__json
     "kind": "use",
     "pretty": "test.bool",
     "sym": "PREFS_test@2Ebool",
-    "context": "setUp"
+    "context": "setUp",
+    "contextsym": "#setUp"
   },
   {
     "loc": "27:28-44",
@@ -152,6 +160,7 @@ input_file: inputs/analysis/prefs/consumer_mjs__json
     "kind": "use",
     "pretty": "test.js.locked",
     "sym": "PREFS_test@2Ejs@2Elocked",
-    "context": "setUp"
+    "context": "setUp",
+    "contextsym": "#setUp"
   }
 ]

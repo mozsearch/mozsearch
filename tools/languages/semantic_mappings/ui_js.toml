@@ -1,0 +1,382 @@
+# UI elements in Firefox's chrome JS (see ui_markup.toml for their markup):
+# the code handling a UI element's commands and clicks is its own (see
+# `Role::Claim`), so that a diagram's callers go up to the UI elements whose
+# activation leads to them (ex: from `takeScreenshot`, to the context menu's
+# `#context-take-screenshot`, whose `case` in the menu's command listener
+# calls it), rather than to the listener handling all of its elements:
+# - a `case "ID":`'s statements (its case's), in a `switch` on an id or a
+#   command's name
+#   (ex: `switch (event.target.id)`, or a command controller's `switch
+#   (aCommand)`);
+# - a command map's function for the id it's keyed by (ex: browser-
+#   siteIdentity.js's `COMMANDS`, `"identity-popup-clear-sitedata-button":
+#   event => { ... }`);
+# - an object's handler (`onClick`, `onCommand`, `click`, `onUserClick`, ...)
+#   for its `id` (ex: a CustomizableUI widget's, a DevTools toolbox button's,
+#   a context menu's `MenuItem`'s, a preferences setting's);
+# - a listener of an element's commands or clicks (`addEventListener` on an
+#   element its id gets, ex: `document.getElementById("ID")`, or what holds
+#   one; see `js_values::element_id_of`), or `setEventListener("ID", ...)`'s.
+# - a `case` of an element (ex: `case this.visibleButton:`, in a `switch` on
+#   a clicked button, whose getter gets it by its id).
+# A UI element's handlers fill its `recv` slots, and getting it by its id
+# (ex: `getElementById("ID")`, `showItem("ID", ...)`) fills a `use` slot,
+# without calling it.  An object with an `id` and a label (`l10nId`,
+# `label`, `description`, ...) defines it (ex: a preferences setting
+# control's config), and its `l10nId` uses its Fluent message, as do
+# `document.l10n.setAttributes(element, "ID")` and `data-l10n-id`
+# attributes set in JS.  And markup in template strings (ex: a custom
+# element's `static get markup()`, a lit `html` template) has ui_markup.toml's
+# records.
+grammar = "typescript"
+paths = [
+  "browser/**/*.js",
+  "browser/**/*.mjs",
+  "toolkit/**/*.js",
+  "toolkit/**/*.mjs",
+  "devtools/**/*.js",
+  "devtools/**/*.mjs",
+  "security/manager/**/*.js",
+  "security/manager/**/*.mjs",
+  "ui/**/*.js",
+  "ui/**/*.mjs",
+]
+# (Markup in template strings; see its element rules, at the end.)
+markup_query = "(template_string) @markup"
+exclude_paths = [
+  "**/test/**",
+  "**/tests/**",
+  "**/mochitest/**",
+  "**/browser_*",
+  "**/vendor/**",
+  "**/node_modules/**",
+]
+
+# (Objects with ids and Fluent messages, whose uses of them are theirs.)
+[[scopes]]
+name = "ui-object"
+query = '''
+(object
+  (pair key: (property_identifier) @k value: (string (string_fragment) @name))
+  (pair key: (property_identifier) @l)
+  (#eq? @k "id")
+  (#match? @l "^(l10nId|l10nID|labelL10nId)$")) @scope
+'''
+sym = "UI_{{ name }}"
+pretty = "#{{ name }}"
+
+[[scopes]]
+name = "ui-object"
+query = '''
+(object
+  (pair key: (property_identifier) @l)
+  (pair key: (property_identifier) @k value: (string (string_fragment) @name))
+  (#eq? @k "id")
+  (#match? @l "^(l10nId|l10nID|labelL10nId)$")) @scope
+'''
+sym = "UI_{{ name }}"
+pretty = "#{{ name }}"
+
+## Getting elements by their ids.
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: [(identifier) @f (member_expression property: (property_identifier) @f)]
+  arguments: (arguments . (string (string_fragment) @id))
+  (#match? @f "^(getElementById|showItem|setItemAttr|getWidget|destroyWidget|addWidgetToArea|removeWidgetFromArea|ensureWidgetPlacedInWindow|showSubView|openPopup)$"))
+'''
+slot = "use"
+sym = "UI_{{ id }}"
+pretty = "#{{ id }}"
+syntax_kind = "{{ f }}"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression property: (property_identifier) @f)
+  arguments: (arguments . (string (string_fragment) @id))
+  (#match? @f "^(querySelector|querySelectorAll)$"))
+'''
+regex = '^#(?P<id>[A-Za-z][\w:-]*)$'
+slot = "use"
+sym = "UI_{{ id }}"
+pretty = "#{{ id }}"
+syntax_kind = "{{ f }}"
+
+## Handlers: `case "ID":`.
+
+[[rules]]
+role = "use"
+query = '''
+(switch_statement
+  value: (parenthesized_expression (_) @on)
+  body: (switch_body (switch_case value: (string (string_fragment) @id)))
+  (#match? @on "(^|[.])(id|command|aCommand|aCmd|cmd|commandId|commandID|commandName|aCommandName|buttonId|targetId|elementId)$"))
+'''
+slot = "recv"
+sym = "UI_{{ id }}"
+pretty = "#{{ id }}"
+syntax_kind = "case"
+
+[[rules]]
+role = "claim"
+query = '''
+(switch_statement
+  value: (parenthesized_expression (_) @on)
+  body: (switch_body (switch_case value: (string (string_fragment) @name)) @scope)
+  (#match? @on "(^|[.])(id|command|aCommand|aCmd|cmd|commandId|commandID|commandName|aCommandName|buttonId|targetId|elementId)$"))
+'''
+sym = "UI_{{ name }}"
+pretty = "#{{ name }}"
+
+## Handlers: a `case` of an element.
+
+[[rules]]
+role = "use"
+query = '''
+(switch_case value: [(member_expression) (identifier)] @element @id)
+'''
+slot = "recv"
+sym = "UI_{{ element_id }}"
+pretty = "#{{ element_id }}"
+syntax_kind = "case"
+
+[[rules]]
+role = "claim"
+query = '''
+(switch_case value: [(member_expression) (identifier)] @element) @scope
+'''
+sym = "UI_{{ element_id }}"
+pretty = "#{{ element_id }}"
+
+## Handlers: command maps, by ids (with a "-", "_" or ":", unlike events').
+
+[[rules]]
+role = "use"
+query = '''
+(pair
+  key: (string (string_fragment) @id)
+  value: [(arrow_function) (function_expression)]
+  (#match? @id "^[A-Za-z][A-Za-z0-9]*([-_:][A-Za-z0-9]+)+$"))
+'''
+slot = "recv"
+sym = "UI_{{ id }}"
+pretty = "#{{ id }}"
+syntax_kind = "handler"
+
+[[rules]]
+role = "claim"
+query = '''
+(pair
+  key: (string (string_fragment) @name)
+  value: [(arrow_function) (function_expression)] @scope
+  (#match? @name "^[A-Za-z][A-Za-z0-9]*([-_:][A-Za-z0-9]+)+$"))
+'''
+sym = "UI_{{ name }}"
+pretty = "#{{ name }}"
+
+## Handlers: objects' handlers for their ids (either order).
+
+[[rules]]
+role = "use"
+query = '''
+(object
+  (pair key: (property_identifier) @k value: (string (string_fragment) @id))
+  [(pair key: (property_identifier) @h) (method_definition name: (property_identifier) @h)]
+  (#eq? @k "id")
+  (#match? @h "^(onClick|onclick|click|onCommand|oncommand|onUserClick|onUserChange|onActivate|onAction|handler)$"))
+'''
+slot = "recv"
+sym = "UI_{{ id }}"
+pretty = "#{{ id }}"
+syntax_kind = "{{ h }}"
+
+[[rules]]
+role = "use"
+query = '''
+(object
+  [(pair key: (property_identifier) @h) (method_definition name: (property_identifier) @h)]
+  (pair key: (property_identifier) @k value: (string (string_fragment) @id))
+  (#eq? @k "id")
+  (#match? @h "^(onClick|onclick|click|onCommand|oncommand|onUserClick|onUserChange|onActivate|onAction|handler)$"))
+'''
+slot = "recv"
+sym = "UI_{{ id }}"
+pretty = "#{{ id }}"
+syntax_kind = "{{ h }}"
+
+[[rules]]
+role = "claim"
+query = '''
+(object
+  (pair key: (property_identifier) @k value: (string (string_fragment) @name))
+  [(pair key: (property_identifier) @h value: (_) @scope)
+   (method_definition name: (property_identifier) @h) @scope]
+  (#eq? @k "id")
+  (#match? @h "^(onClick|onclick|click|onCommand|oncommand|onUserClick|onUserChange|onActivate|onAction|handler)$"))
+'''
+sym = "UI_{{ name }}"
+pretty = "#{{ name }}"
+
+[[rules]]
+role = "claim"
+query = '''
+(object
+  [(pair key: (property_identifier) @h value: (_) @scope)
+   (method_definition name: (property_identifier) @h) @scope]
+  (pair key: (property_identifier) @k value: (string (string_fragment) @name))
+  (#eq? @k "id")
+  (#match? @h "^(onClick|onclick|click|onCommand|oncommand|onUserClick|onUserChange|onActivate|onAction|handler)$"))
+'''
+sym = "UI_{{ name }}"
+pretty = "#{{ name }}"
+
+## Handlers: listeners of elements' commands and clicks.
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression object: (_) @element property: (property_identifier) @m)
+  arguments: (arguments . (string (string_fragment) @id) . (_))
+  (#eq? @m "addEventListener")
+  (#match? @id "^(command|click|change|input|submit|dblclick|select|toggle)$"))
+'''
+slot = "recv"
+sym = "UI_{{ element_id }}"
+pretty = "#{{ element_id }}"
+syntax_kind = "{{ id }} listener"
+
+[[rules]]
+role = "claim"
+query = '''
+(call_expression
+  function: (member_expression object: (_) @element property: (property_identifier) @m)
+  arguments: (arguments . (string (string_fragment) @event) . (_) @scope)
+  (#eq? @m "addEventListener")
+  (#match? @event "^(command|click|change|input|submit|dblclick|select|toggle)$"))
+'''
+sym = "UI_{{ element_id }}"
+pretty = "#{{ element_id }}"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: [(identifier) @f (member_expression property: (property_identifier) @f)]
+  arguments: (arguments . (string (string_fragment) @id) . (string) . (_))
+  (#eq? @f "setEventListener"))
+'''
+slot = "recv"
+sym = "UI_{{ id }}"
+pretty = "#{{ id }}"
+syntax_kind = "setEventListener"
+
+[[rules]]
+role = "claim"
+query = '''
+(call_expression
+  function: [(identifier) @f (member_expression property: (property_identifier) @f)]
+  arguments: (arguments . (string (string_fragment) @name) . (string) . (_) @scope)
+  (#eq? @f "setEventListener"))
+'''
+sym = "UI_{{ name }}"
+pretty = "#{{ name }}"
+
+## Definitions: objects with ids and labels (either order).
+
+[[rules]]
+role = "def"
+query = '''
+(object
+  (pair key: (property_identifier) @k value: (string (string_fragment) @id))
+  (pair key: (property_identifier) @l)
+  (#eq? @k "id")
+  (#match? @l "^(l10nId|l10nID|labelL10nId|label|description|tooltiptext|accesskey)$"))
+'''
+sym = "UI_{{ id }}"
+pretty = "#{{ id }}"
+syntax_kind = "ui element"
+structured = { kind = "ui", impl_kind = "ui" }
+
+[[rules]]
+role = "def"
+query = '''
+(object
+  (pair key: (property_identifier) @l)
+  (pair key: (property_identifier) @k value: (string (string_fragment) @id))
+  (#eq? @k "id")
+  (#match? @l "^(l10nId|l10nID|labelL10nId|label|description|tooltiptext|accesskey)$"))
+'''
+sym = "UI_{{ id }}"
+pretty = "#{{ id }}"
+syntax_kind = "ui element"
+structured = { kind = "ui", impl_kind = "ui" }
+
+## Fluent messages.
+
+[[rules]]
+role = "use"
+query = '''
+(pair
+  key: (property_identifier) @k
+  value: (string (string_fragment) @id)
+  (#match? @k "^(l10nId|l10nID|labelL10nId|tooltipL10nId|descriptionL10nId|headingL10nId|messageL10nId)$"))
+'''
+sym = "FTL_{{ id }}"
+pretty = "{{ id }}"
+syntax_kind = "l10n"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression property: (property_identifier) @f)
+  arguments: (arguments . (_) . (string (string_fragment) @id))
+  (#eq? @f "setAttributes"))
+'''
+sym = "FTL_{{ id }}"
+pretty = "{{ id }}"
+syntax_kind = "l10n"
+
+[[rules]]
+role = "use"
+query = '''
+(call_expression
+  function: (member_expression property: (property_identifier) @f)
+  arguments: (arguments . (string (string_fragment) @a) . (string (string_fragment) @id))
+  (#eq? @f "setAttribute")
+  (#eq? @a "data-l10n-id"))
+'''
+sym = "FTL_{{ id }}"
+pretty = "{{ id }}"
+syntax_kind = "l10n"
+
+## Markup in template strings (as ui_markup.toml's; see `markup_query`).
+
+[[elements]]
+attr = "id"
+role = "def"
+sym = "UI_{{ value }}"
+pretty = "#{{ value }}"
+syntax_kind = "{{ tag }}"
+scope = true
+structured = { kind = "ui", impl_kind = "ui" }
+
+[[elements]]
+attr = "data-l10n-id"
+role = "use"
+sym = "FTL_{{ value }}"
+pretty = "{{ value }}"
+syntax_kind = "l10n"
+
+[[elements]]
+attr = "command"
+role = "use"
+slot = "send"
+sym = "UI_{{ value }}"
+pretty = "#{{ value }}"
+syntax_kind = "command"
