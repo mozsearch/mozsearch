@@ -176,6 +176,32 @@ fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     serde_json::from_slice(bytes).map_err(ServerError::from)
 }
 
+/// The files' platform families from `SEARCHFOX_REMOTE_PLATFORMS`, if it's
+/// set: a file of "PATH\tFAMILIES" lines (comma-separated, as
+/// `ConcisePerFileInfo::platforms`, ex: from the configuration's lists by
+/// `RepoIngestion::ingest_platforms`), for trying out views of files'
+/// platforms against a server whose API doesn't have them yet (its
+/// `file-info`'s `platforms`).
+fn platforms_overlay() -> Option<&'static HashMap<String, Vec<Ustr>>> {
+    static OVERLAY: OnceLock<Option<HashMap<String, Vec<Ustr>>>> = OnceLock::new();
+    OVERLAY
+        .get_or_init(|| {
+            let path = std::env::var("SEARCHFOX_REMOTE_PLATFORMS").ok()?;
+            let text = fs::read_to_string(&path)
+                .map_err(|err| log::warn!("Can't read {}: {}", path, err))
+                .ok()?;
+            Some(
+                text.lines()
+                    .filter_map(|line| line.split_once('\t'))
+                    .map(|(file, families)| {
+                        (file.to_string(), families.split(',').map(ustr).collect())
+                    })
+                    .collect(),
+            )
+        })
+        .as_ref()
+}
+
 /// Run `future` to completion from a synchronous method (some of
 /// `AbstractServer`'s are), on the multi-threaded runtime they're called on.
 fn block_on<F: Future>(future: F) -> Option<F::Output> {
@@ -538,6 +564,23 @@ impl AbstractServer for RemoteServer {
             ustr(info["path_kind"].as_str()?),
             info["subsystem"].as_str().map(ustr),
         ))
+    }
+
+    fn path_platforms(&self, path: &str) -> Vec<Ustr> {
+        if let Some(overlay) = platforms_overlay() {
+            return overlay.get(path).cloned().unwrap_or_default();
+        }
+        let Some(Ok(body)) = block_on(self.api("file-info", Some(path), &[])) else {
+            return vec![];
+        };
+        let info: Value = parse(&body).unwrap_or_default();
+        info["platforms"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(ustr)
+            .collect()
     }
 
     async fn file_recency_lookup(&self, path: &str) -> Result<Option<FileRecency>> {

@@ -5767,6 +5767,139 @@ html.for-interactive-graph .query-result {
   stroke-width: 1.2px;
 }
 
+/* Clusters' toggles and collapsed clusters (see graph-clusters.js). */
+.interactive-graph-cluster-toggle {
+  all: unset;
+  cursor: pointer;
+  padding: 0 0.35em 0 0;
+  font-size: 0.8rem;
+}
+.interactive-graph-cluster-toggle:focus-visible {
+  outline: 2px solid var(--page-foreground);
+}
+.interactive-graph-cluster-collapsed {
+  background-color: color-mix(in srgb, var(--page-foreground) 6%, var(--page-background));
+}
+.interactive-graph-cluster-summary {
+  padding: 0 8px 6px;
+  font-size: 0.75rem;
+  max-width: 24em;
+}
+/* (Over graphviz diagrams' `g.edge path` translucency; and wider, rather
+   than in the hover colors, when hovered.) */
+g.edge path.interactive-graph-edge-colored {
+  stroke-width: 2.5px;
+  stroke-opacity: 0.9;
+  opacity: 1;
+}
+g.edge.hovered-out-edge path.interactive-graph-edge-colored,
+g.edge.hovered-in-edge path.interactive-graph-edge-colored {
+  stroke-width: 4px;
+  stroke-opacity: 1;
+}
+
+/* wut diagrams (see wut.js): the events' lines' colors are the dataviz
+   palette's categorical slots, in order, and their dark steps. */
+:root {
+  --wut-line-1: #2a78d6;
+  --wut-line-2: #eb6834;
+  --wut-line-3: #1baf7a;
+  --wut-line-4: #eda100;
+  --wut-line-5: #e87ba4;
+  --wut-line-6: #008300;
+  --wut-line-7: #6250d6;
+  --wut-line-8: #e34948;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --wut-line-1: #3987e5;
+    --wut-line-2: #d95926;
+    --wut-line-3: #199e70;
+    --wut-line-4: #c98500;
+    --wut-line-5: #d55181;
+    --wut-line-6: #0ca30c;
+    --wut-line-7: #9085e9;
+    --wut-line-8: #e66767;
+  }
+}
+.interactive-graph-block.wut-event {
+  border-color: var(--wut-color);
+  border-radius: 999px;
+  box-shadow: 0 0 0 2px var(--wut-color);
+  font-weight: bold;
+}
+.interactive-graph-cluster-lane {
+  border-width: 2px;
+}
+.interactive-graph-cluster-side {
+  border-style: none;
+  background-color: transparent;
+}
+.wut-summary ul {
+  margin: 0.2em 0;
+  padding-left: 1.2em;
+}
+.wut-dir {
+  opacity: 0.7;
+}
+.wut-count {
+  opacity: 0.8;
+}
+.wut-dots {
+  display: flex;
+  gap: 4px;
+  margin-top: 3px;
+}
+.wut-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: var(--wut-color);
+}
+.wut-platform-tag {
+  font-weight: bold;
+}
+.wut-dim {
+  opacity: 0.15;
+}
+.wut-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3em 1.2em;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--page-border-color);
+  font-size: 0.8rem;
+}
+.wut-legend ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2em 1.2em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wut-legend-title {
+  font-weight: bold;
+}
+.wut-swatch {
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.wut-swatch line {
+  stroke-width: 3px;
+}
+.wut-platforms button {
+  margin: 0 2px;
+  font: inherit;
+}
+.wut-platforms button[aria-pressed="true"] {
+  font-weight: bold;
+}
+.wut-hint {
+  opacity: 0.7;
+}
+
 .interactive-graph-edge-implementation {
   stroke-dasharray: 5px, 2px;
 }

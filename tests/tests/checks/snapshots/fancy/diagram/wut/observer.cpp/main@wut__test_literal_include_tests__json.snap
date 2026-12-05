@@ -1,0 +1,50 @@
+---
+source: src/bin/test-index.rs
+expression: "&jv.value"
+input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_tests__json
+---
+{
+  "nodes": [
+    "OBSTOPIC_test@2Dliteral",
+    "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE",
+    "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"
+  ],
+  "edges": [
+    {
+      "from": "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE",
+      "to": "OBSTOPIC_test@2Dliteral"
+    },
+    {
+      "from": "OBSTOPIC_test@2Dliteral",
+      "to": "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"
+    }
+  ],
+  "wut": {
+    "events": [
+      {
+        "sym": "OBSTOPIC_test@2Dliteral",
+        "pretty": "test-literal",
+        "files": [
+          "observer/tests/observer_test.cpp"
+        ]
+      }
+    ],
+    "files": [
+      "observer/tests/observer_test.cpp"
+    ],
+    "senders": [
+      "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE"
+    ],
+    "receivers": [
+      "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"
+    ],
+    "platforms": {
+      "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE": [
+        "all"
+      ],
+      "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs": [
+        "all"
+      ]
+    }
+  }
+}

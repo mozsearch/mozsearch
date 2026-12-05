@@ -561,12 +561,35 @@ function median(values) {
  * are `margin` from the layout's edges.
  */
 class RowLayout {
-  constructor(items, edges, { margin = CROSS_MARGIN, isRoot = null } = {}) {
+  constructor(items, edges, { margin = CROSS_MARGIN, isRoot = null, pinRoots = false, rank = null } = {}) {
     this.items = items;
     this.edges = edges.filter(edge => edge.pred !== edge.succ);
     this.margin = margin;
     // (Items in the first row, whatever their preds; see `calculateDepth`.)
     this.isRoot = isRoot;
+    this.pinRoots = pinRoots;
+    // (Items' ranks, if they have one, which keep them in that order in
+    // their rows, wherever the others go; see `keepRanks`.)
+    this.rank = rank;
+  }
+
+  // `row` with its ranked nodes (see `rank`) in their ranks' order, in the
+  // places the ranked nodes had.
+  keepRanks(row) {
+    if (!this.rank) {
+      return;
+    }
+    const places = [];
+    const ranked = [];
+    row.forEach((node, i) => {
+      const rank = node.dummy ? null : this.rank(node.item);
+      if (rank !== null && rank !== undefined) {
+        places.push(i);
+        ranked.push({ rank, node });
+      }
+    });
+    ranked.sort((a, b) => a.rank - b.rank);
+    places.forEach((place, k) => { row[place] = ranked[k].node; });
   }
 
   // Lay out the items and edges; returns the layout's size.
@@ -593,7 +616,7 @@ class RowLayout {
       pred.succs.push(succ);
       succ.preds.push(pred);
     }
-    const context = { blocks: this.nodes, options: { isRoot: this.isRoot } };
+    const context = { blocks: this.nodes, options: { isRoot: this.isRoot, pinRoots: this.pinRoots } };
     Graph.prototype.calculateDepth.call(context);
     Graph.prototype.compressDepth.call(context);
     const rows = 1 + Math.max(0, ...this.nodes.map(node => node.depth));
@@ -672,6 +695,7 @@ class RowLayout {
   }
 
   orderRows() {
+    this.rows.forEach(row => this.keepRanks(row));
     this.indexRows();
     let best = this.rows.map(row => row.slice());
     let fewest = this.crossings();
@@ -684,6 +708,7 @@ class RowLayout {
           return [node, neighbors.length ? median(neighbors.map(other => other.pos)) : node.pos];
         }));
         row.sort((a, b) => key.get(a) - key.get(b) || a.pos - b.pos);
+        this.keepRanks(row);
         row.forEach((node, i) => { node.pos = i; });
       }
       const count = this.crossings();
@@ -1391,12 +1416,16 @@ class Graph {
 
   // Calculate the depth that reflects the edges between the blocks.
   calculateDepth() {
+    // (With `options.pinRoots`, the roots `options.isRoot` says are stay in
+    // the first row, though others call them, ex: wut.js's platforms' boxes,
+    // side by side.)
+    const pinned = new Set();
     const propagate = roots => {
       const pending = roots.map(block => ({ block, path: [] }));
       while (pending.length > 0) {
         const { block, path } = pending.shift();
         for (const succBlock of block.succs) {
-          if (succBlock.depth > block.depth) {
+          if (succBlock.depth > block.depth || pinned.has(succBlock)) {
             continue;
           }
           if (path.includes(succBlock)) {
@@ -1416,6 +1445,9 @@ class Graph {
     const preferred = isRoot ? this.blocks.filter(b => isRoot(b.item ?? b)) : [];
     for (const block of preferred) {
       block.depth = 0;
+      if (this.options?.pinRoots) {
+        pinned.add(block);
+      }
     }
     propagate(preferred);
     const roots = this.blocks.filter(b => b.preds.length === 0 && !preferred.includes(b));
@@ -1657,6 +1689,9 @@ class Graph {
           }
         }
       }
+      // (Its view's additions, ex: wut.js's stations' classes, before it's
+      // measured.)
+      block.decorate?.(node);
       this.graphContainer.append(node);
 
       // (Its own size, not its zoomed one.)
@@ -2454,6 +2489,10 @@ window.addEventListener("load", () => {
   const options = { hiddenSyms: hiddenSyms(), layout };
   if (clustered) {
     options.clusterBy = defaultClusterBy;
+  }
+  // (A wut diagram's view, always clustered; see wut.js.)
+  if (GRAPH_INPUT[0].wut && typeof wutOptions == "function") {
+    Object.assign(options, wutOptions(GRAPH_INPUT[0].wut, GRAPH_INPUT[0]));
   }
   // (Its facets' links to other queries keep them.)
   for (const link of document.querySelectorAll("a.facet-action")) {

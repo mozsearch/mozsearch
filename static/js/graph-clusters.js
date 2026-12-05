@@ -25,6 +25,15 @@
  * - In the grid layout, edges between rows whose ends are only a little
  *   apart are drawn straight (see graph.js's `straightenPoints`); the row
  *   layout places their ports over each other where it can.
+ * - A cluster's header's toggle collapses it to a box summarizing it (and
+ *   expands it again), whose edges are its blocks'; a view can collapse some
+ *   by default (the `collapsedByDefault` option, ex: wut.js's platforms'
+ *   senders) and summarize them its own way (`clusterSummary`).
+ * - A view can draw an edge as parallel colored lines, one for each of the
+ *   things it carries (the `edgeColors` option, ex: wut.js's events, as a
+ *   subway map's lines), and keep some items in an order of its own in their
+ *   rows (`rank`, ex: wut.js's platforms and events), and draw edges into
+ *   items many others call (`hubPortals: false`, ex: wut.js's events).
  */
 
 // The padding inside a cluster's box, and its header's height.
@@ -121,6 +130,10 @@ function buildClusterTree(blocks, pathOf) {
       let cluster = byKey.get(step.key);
       if (!cluster) {
         cluster = newCluster(step.key, step.label, step.kind, parent, step.full);
+        // (Kept even with one block, if its view says so; and its view's
+        // data, ex: wut.js's lanes'.)
+        cluster.keep = !!step.keep;
+        cluster.view = step.view;
         byKey.set(step.key, cluster);
         parent.children.push(cluster);
       }
@@ -137,7 +150,7 @@ function buildClusterTree(blocks, pathOf) {
       if (child.children.length === 0 && child.blocks.length === 0) {
         continue;
       }
-      if (child.kind !== "tree" && child.children.length === 0 && child.blocks.length === 1) {
+      if (child.kind !== "tree" && !child.keep && child.children.length === 0 && child.blocks.length === 1) {
         const [block] = child.blocks;
         block.tag = child.kind === "class" ? null : child.full;
         cluster.blocks.push(block);
@@ -462,7 +475,7 @@ function groupFans(cluster) {
  * closing cycles, by a depth-first walk from the items without incoming
  * edges, and those into an item with at least HUB_IN_DEGREE others' edges.
  */
-function markPortals(items, edges) {
+function markPortals(items, edges, hubPortals = true) {
   const incoming = new Map(items.map(item => [item, []]));
   const outgoing = new Map(items.map(item => [item, []]));
   for (const edge of edges) {
@@ -470,7 +483,7 @@ function markPortals(items, edges) {
     incoming.get(edge.succ).push(edge);
   }
   for (const [, into] of incoming) {
-    if (into.length >= HUB_IN_DEGREE) {
+    if (hubPortals && into.length >= HUB_IN_DEGREE) {
       for (const edge of into) {
         edge.portal = true;
       }
@@ -508,11 +521,16 @@ function markPortals(items, edges) {
  * cluster's `width` and `height` (with its box's padding and header, but the
  * root's).
  */
-function layoutCluster(cluster, layout) {
-  for (const child of cluster.children) {
-    layoutCluster(child, layout);
+function layoutCluster(cluster, layout, settings = {}) {
+  // (A collapsed cluster is its summary's box, measured already; see
+  // `renderClustered`.)
+  if (cluster.collapsed) {
+    return;
   }
-  if (cluster.kind !== "group") {
+  for (const child of cluster.children) {
+    layoutCluster(child, layout, settings);
+  }
+  if (cluster.kind !== "group" && (settings.fans ?? true)) {
     groupFans(cluster);
   }
   const items = [...cluster.children, ...cluster.blocks];
@@ -521,7 +539,7 @@ function layoutCluster(cluster, layout) {
     item.levelPreds = [];
     item.levelSuccs = [];
   }
-  markPortals(items, cluster.levelEdges);
+  markPortals(items, cluster.levelEdges, settings.hubPortals ?? true);
   const laidOut = cluster.levelEdges.filter(edge => !edge.portal);
   for (const edge of laidOut) {
     edge.pred.levelSuccs.push(edge.succ);
@@ -536,7 +554,13 @@ function layoutCluster(cluster, layout) {
   if (layout !== "grid") {
     if (gridItems.length) {
       // (Its margins room for the blocks' loops, on their left.)
-      cluster.rowLayout = new RowLayout(gridItems, laidOut, { margin: cluster.kind === "root" ? CROSS_MARGIN : 16 });
+      cluster.rowLayout = new RowLayout(gridItems, laidOut, {
+        margin: cluster.kind === "root" ? CROSS_MARGIN : 16,
+        rank: settings.rank || null,
+        // (The view's first row's, at the root's level.)
+        isRoot: cluster.kind === "root" ? settings.isRoot || null : null,
+        pinRoots: cluster.kind === "root" && !!settings.isRoot,
+      });
       ({ x: gridWidth, y: gridHeight } = cluster.rowLayout.run());
       for (const item of gridItems) {
         item.relLeft = item.layoutLeft;
@@ -656,6 +680,14 @@ function clusterTitle(cluster) {
 function placeCluster(cluster, left, top) {
   cluster.left = left;
   cluster.top = top;
+  if (cluster.collapsed) {
+    for (const block of blocksWithin(cluster)) {
+      block.left = left;
+      block.top = top;
+      block.node.hidden = true;
+    }
+    return;
+  }
   const inset = cluster.kind === "root" ? { x: 0, y: 0 } : { x: CLUSTER_PAD, y: CLUSTER_HEADER };
   cluster.originX = left + inset.x;
   cluster.originY = top + inset.y;
@@ -670,10 +702,68 @@ function placeCluster(cluster, left, top) {
   }
 }
 
-// The clusters' boxes, behind the blocks, outermost first.
-function createClusterNodes(container, root) {
+// The blocks in `cluster` and its clusters.
+function blocksWithin(cluster) {
+  return [...cluster.blocks, ...cluster.children.flatMap(blocksWithin)];
+}
+
+// The item showing `block`: its outermost collapsed cluster, if it's in one.
+function shownItemOf(block) {
+  let shown = block;
+  for (let c = block.cluster; c; c = c.parent) {
+    if (c.collapsed) {
+      shown = c;
+    }
+  }
+  return shown;
+}
+
+// A cluster's header's toggle, collapsing or expanding it with `onToggle`.
+function clusterToggle(cluster, onToggle) {
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.classList.add("interactive-graph-cluster-toggle");
+  toggle.textContent = cluster.collapsed ? "▸" : "▾";
+  toggle.title = cluster.collapsed ? "Show what's in it" : "Collapse it to a summary";
+  toggle.setAttribute("aria-expanded", String(!cluster.collapsed));
+  // (Not the viewport's panning.)
+  toggle.addEventListener("pointerdown", event => event.stopPropagation());
+  toggle.addEventListener("click", event => {
+    event.stopPropagation();
+    onToggle(cluster);
+  });
+  return toggle;
+}
+
+// A cluster's header's title (beside its toggle).
+function clusterTitleNode(cluster) {
+  const title = document.createElement("span");
+  title.classList.add("interactive-graph-cluster-title");
+  title.textContent = clusterTitle(cluster);
+  return title;
+}
+
+function clusterHeaderTitle(cluster) {
+  return cluster.kind === "tree" ? `The ${cluster.full} tree`
+    : cluster.kind === "class" ? `The class ${cluster.full}`
+    : cluster.kind === "group" ? `${cluster.label}, and nothing else here`
+    : cluster.kind === "subsystem" ? `The subsystem ${cluster.full}`
+    : cluster.full;
+}
+
+// The clusters' boxes, behind the blocks, outermost first (a collapsed
+// one's, made and measured already, at its place).
+function createClusterNodes(container, root, onToggle) {
   const nodes = [];
   const visit = (cluster, depth) => {
+    if (cluster.collapsed) {
+      const box = cluster.boxNode;
+      box.dataset.depth = depth;
+      box.style.left = cluster.left + "px";
+      box.style.top = cluster.top + "px";
+      nodes.push(box);
+      return;
+    }
     if (cluster.kind !== "root") {
       const box = document.createElement("div");
       box.classList.add("interactive-graph-cluster", `interactive-graph-cluster-${cluster.kind}`);
@@ -684,12 +774,13 @@ function createClusterNodes(container, root) {
       box.style.height = cluster.height + "px";
       const header = document.createElement("div");
       header.classList.add("interactive-graph-cluster-header");
-      header.textContent = clusterTitle(cluster);
-      header.title = cluster.kind === "tree" ? `The ${cluster.full} tree`
-        : cluster.kind === "class" ? `The class ${cluster.full}`
-        : cluster.kind === "group" ? `${cluster.label}, and nothing else here`
-        : `The subsystem ${cluster.full}`;
+      if (onToggle && cluster.kind !== "group") {
+        header.append(clusterToggle(cluster, onToggle));
+      }
+      header.append(clusterTitleNode(cluster));
+      header.title = clusterHeaderTitle(cluster);
       box.append(header);
+      cluster.boxNode = box;
       nodes.push(box);
     }
     for (const child of cluster.children) {
@@ -723,21 +814,120 @@ Graph.prototype.renderClustered = function () {
   }
   const root = buildClusterTree(this.blocks, this.options.clusterBy(this.blocks));
   splitClusters(root, this.edges);
+  // (Which clusters are collapsed: those whose toggles were clicked, by
+  // their keys, else the view's default, but those in collapsed ones.)
+  this.collapsedKeys = this.collapsedKeys || new Map();
+  const markCollapsed = (cluster, inCollapsed) => {
+    cluster.collapsed = cluster.kind !== "root" && cluster.kind !== "group" && !inCollapsed &&
+      (this.collapsedKeys.get(cluster.key) ?? !!this.options.collapsedByDefault?.(cluster));
+    for (const child of cluster.children) {
+      markCollapsed(child, inCollapsed || cluster.collapsed);
+    }
+  };
+  markCollapsed(root, false);
   for (const block of this.blocks) {
     this.createBlockNode(block);
+    block.node.hidden = false;
   }
+  const onToggle = cluster => this.toggleCluster(cluster);
+  const measureCollapsed = cluster => {
+    if (cluster.collapsed) {
+      cluster.boxNode = this.createCollapsedClusterNode(cluster, onToggle);
+      return;
+    }
+    cluster.children.forEach(measureCollapsed);
+  };
+  measureCollapsed(root);
   levelEdges(root, this.edges);
-  layoutCluster(root, this.options.layout);
+  layoutCluster(root, this.options.layout, {
+    rank: this.options.rank,
+    hubPortals: this.options.hubPortals,
+    fans: this.options.fans,
+    isRoot: this.options.clusterRoots,
+  });
   placeCluster(root, 0, 0);
   this.size = { x: root.width, y: root.height };
-  createClusterNodes(this.graphContainer, root);
+  createClusterNodes(this.graphContainer, root, onToggle);
   this.createSVGNode();
   this.drawClusterEdges(root);
   this.createLoopEdgeNodes();
   this.clusterRoot = root;
   this.extraList.length = 0;
   this.populateExtra(this.extraList);
+  this.options.afterLayout?.(this);
 };
+
+/**
+ * Collapse `cluster` or expand it (see the module's comment), keeping the
+ * view where it was.
+ */
+Graph.prototype.toggleCluster = function (cluster) {
+  this.collapsedKeys.set(cluster.key, !cluster.collapsed);
+  this.render();
+};
+
+/**
+ * A collapsed cluster's box (see the module's comment): its header, with its
+ * toggle, and its summary (the view's `clusterSummary`, or how many blocks
+ * it has, and their classes), measured, as its size.
+ */
+Graph.prototype.createCollapsedClusterNode = function (cluster, onToggle) {
+  const box = document.createElement("div");
+  box.classList.add("interactive-graph-cluster", `interactive-graph-cluster-${cluster.kind}`,
+                    "interactive-graph-cluster-collapsed");
+  const header = document.createElement("div");
+  header.classList.add("interactive-graph-cluster-header");
+  header.append(clusterToggle(cluster, onToggle), clusterTitleNode(cluster));
+  header.title = clusterHeaderTitle(cluster);
+  const blocks = blocksWithin(cluster);
+  let summary = this.options.clusterSummary?.(cluster, blocks);
+  if (!summary) {
+    summary = document.createElement("div");
+    summary.classList.add("interactive-graph-cluster-summary");
+    const classes = [...new Set(blocks.map(block => {
+      const parts = block.pretty.split("::");
+      return parts.length > 1 ? parts[parts.length - 2] : null;
+    }).filter(Boolean))];
+    summary.textContent = `${blocks.length} function${blocks.length == 1 ? "" : "s"}` +
+      (classes.length ? `: ${classes.slice(0, 4).join(", ")}${classes.length > 4 ? ", …" : ""}` : "");
+  }
+  box.append(header, summary);
+  this.graphContainer.append(box);
+  cluster.width = Math.max(box.offsetWidth, 120);
+  cluster.height = box.offsetHeight;
+  box.style.width = cluster.width + "px";
+  box.style.height = cluster.height + "px";
+  return box;
+};
+
+/**
+ * `points` (an edge's route, of horizontal and vertical segments) moved `d`
+ * to their left (as they go), for one of an edge's parallel lines (see
+ * `edgeColors`): each point by its segments' normals, both at a corner.
+ */
+function offsetPoints(points, d) {
+  const route = points.filter((point, i) => i === 0 ||
+    point.x !== points[i - 1].x || point.y !== points[i - 1].y);
+  if (!d || route.length < 2) {
+    return points;
+  }
+  const normal = (a, b) => {
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    return { x: -(b.y - a.y) / length, y: (b.x - a.x) / length };
+  };
+  return route.map((point, i) => {
+    const before = i > 0 ? normal(route[i - 1], point) : null;
+    const after = i < route.length - 1 ? normal(point, route[i + 1]) : null;
+    let n = before || after;
+    if (before && after && Math.abs(before.x * after.x + before.y * after.y) < 0.5) {
+      n = { x: before.x + after.x, y: before.y + after.y };
+    }
+    return { x: point.x + d * n.x, y: point.y + d * n.y };
+  });
+}
+
+// How far apart an edge's parallel lines are (see `edgeColors`).
+const EDGE_LINE_GAP = 3.5;
 
 /**
  * Draw each level's edges, recursively: those laid out along their routes
@@ -759,11 +949,19 @@ Graph.prototype.drawClusterEdges = function (root) {
     }
     return groups.get(edge);
   };
-  const stub = (edge, block, side, title) => {
-    pending.push({ edge, block, side, title });
+  // (A stub is on the block's item that's shown, its collapsed cluster's if
+  // it's in one, and none if that's the drawn edge's end there.)
+  const stub = (edge, block, side, title, end = null) => {
+    const item = shownItemOf(block);
+    if (item !== end) {
+      pending.push({ edge, block: item, side, title });
+    }
   };
 
   const visit = cluster => {
+    if (cluster.collapsed) {
+      return;
+    }
     const context = cluster.context;
     for (const lifted of cluster.levelEdges) {
       if (lifted.portal) {
@@ -806,17 +1004,37 @@ Graph.prototype.drawClusterEdges = function (root) {
       if (!direct) {
         this.svg.append(g);
       }
-      const path = svgElement("path", { d: roundedPath(points) }, "interactive-graph-edge", `interactive-graph-edge-${lifted.kind}`);
+      this.options.edgeGroup?.(g, lifted.originals);
+      // (As parallel colored lines, if the view colors it; see the module's
+      // comment.)
+      const colors = this.options.edgeColors?.(lifted.originals) || [];
+      const lines = colors.length ? colors : [null];
+      const paths = lines.map((color, k) => {
+        const offset = (k - (lines.length - 1) / 2) * EDGE_LINE_GAP;
+        const path = svgElement("path", { d: roundedPath(offsetPoints(points, offset)) },
+                                "interactive-graph-edge", `interactive-graph-edge-${lifted.kind}`);
+        if (color) {
+          path.classList.add("interactive-graph-edge-colored");
+          path.style.stroke = color.stroke;
+          // (Its own dashes, if it has any, not its kind's.)
+          path.style.strokeDasharray = color.dash || "none";
+        }
+        return path;
+      });
       if (!direct) {
-        path.classList.add("interactive-graph-cluster-edge");
-        path.style.strokeWidth = String(1 + Math.log2(lifted.originals.length));
         const title = svgElement("title");
         title.textContent = `${lifted.originals.length} call${lifted.originals.length == 1 ? "" : "s"}: ` +
           lifted.originals.slice(0, 8).map(edge => `${edge.pred.pretty} → ${edge.succ.pretty}`).join("; ") +
           (lifted.originals.length > 8 ? "; …" : "");
-        path.append(title);
+        for (const path of paths) {
+          path.classList.add("interactive-graph-cluster-edge");
+          if (!colors.length) {
+            path.style.strokeWidth = String(1 + Math.log2(lifted.originals.length));
+          }
+        }
+        paths[0].append(title);
       }
-      g.append(path);
+      g.append(...paths);
       const headAt = upward ? points[0] : points[points.length - 1];
       const before = points.length > 1 ? points[upward ? 1 : points.length - 2] : headAt;
       const dy = before.y > headAt.y ? 1 : -1;
@@ -828,10 +1046,10 @@ Graph.prototype.drawClusterEdges = function (root) {
         for (const edge of lifted.originals) {
           const [from, to] = [fromOf(edge), toOf(edge)];
           if (from !== lifted.pred) {
-            stub(edge, from, "down", `Calls ${to.pretty}, outside its cluster`);
+            stub(edge, from, "down", `Calls ${to.pretty}, outside its cluster`, lifted.pred);
           }
           if (to !== lifted.succ) {
-            stub(edge, to, "up", `Called by ${from.pretty}, outside its cluster`);
+            stub(edge, to, "up", `Called by ${from.pretty}, outside its cluster`, lifted.succ);
           }
         }
       }
@@ -847,7 +1065,7 @@ Graph.prototype.drawClusterEdges = function (root) {
   // hovering.)
   const sides = new Map();
   for (const { edge, block, side, title } of pending) {
-    const key = `${block.id}:${side}`;
+    const key = `${isBlock(block) ? "b" : "c"}${block.id}:${side}`;
     if (!sides.has(key)) {
       sides.set(key, { block, side, entries: [] });
     }

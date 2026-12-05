@@ -325,6 +325,10 @@ args.include-tests = true
 command = "block-diagram"
 amend = true
 args.include-tests = true
+[[term.include-tests.group.wut]]
+command = "wut"
+amend = true
+args.include-tests = true
 
 [term.path-limit]
 alias = "caller-limit"
@@ -803,6 +807,54 @@ args.report = "$0"
 command = "crash-set"
 args.positional = "$0"
 
+# A "wut" diagram (a prototype; see cmd_wut.rs): what sends an event (ex: an
+# observer topic, by its name, as `calls-to:`'s) and the other events the files
+# sending it send, on which platforms, and what receives them, laid out and
+# drawn in the browser (static/js/wut.js).  `wut-sym:` takes the event's symbol.
+[term.wut]
+[[term.wut.group.wut-symbols]]
+command = "search-identifiers"
+args.positional = "$0"
+args.exact-match = true
+[[term.wut.group.wut-symbols]]
+command = "crossref-lookup"
+args.exact-match = true
+[[term.wut.group.wut]]
+command = "wut"
+
+[term.wut-sym]
+[[term.wut-sym.group.wut-symbols-sym]]
+command = "crossref-lookup"
+args.positional = "$0"
+[[term.wut-sym.group.wut]]
+command = "wut"
+
+# (Its controls, amending it; see `cmd_wut::Wut`.)
+[term.wut-depth]
+[[term.wut-depth.group.wut]]
+command = "wut"
+amend = true
+args.depth = "$0"
+
+[term.wut-receiver-depth]
+[[term.wut-receiver-depth.group.wut]]
+command = "wut"
+amend = true
+args.receiver-depth = "$0"
+
+[term.wut-max-events]
+[[term.wut-max-events.group.wut]]
+command = "wut"
+amend = true
+args.max-events = "$0"
+
+[term.wut-family]
+[[term.wut-family.group.wut]]
+command = "wut"
+amend = true
+when = "false"
+args.no-family = true
+
 # The code that runs with a mutex held (see the tools' `lock_held`), by the
 # mutex's symbol (a field's or a global's).
 [term.lock-held]
@@ -1066,6 +1118,17 @@ output = "result"
 output = "result"
 
 [group.crash-set]
+output = "result"
+
+[group.wut-symbols]
+output = "wut-symbols"
+next = "wut"
+
+[group.wut-symbols-sym]
+output = "wut-symbols-sym"
+next = "wut"
+
+[group.wut]
 output = "result"
 
 [group.lock-held]

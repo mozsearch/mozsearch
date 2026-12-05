@@ -1,0 +1,1 @@
+crossref-lookup OBSTOPIC_test@2Dliteral | wut --include-tests | jq '.graphs[0] | {nodes, edges: [.edges[] | {from, to}], wut}'

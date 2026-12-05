@@ -51,6 +51,7 @@ mod cmd_token_timeline;
 mod cmd_tokenize_source;
 mod cmd_traverse;
 mod cmd_webtest;
+mod cmd_wut;
 
 pub use builder::build_pipeline;
 pub use cmd_augment_results::excerpt_row;

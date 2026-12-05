@@ -39,6 +39,7 @@ use super::cmd_tokenize_source::TokenizeSource;
 use super::cmd_traverse::Traverse;
 use super::cmd_try_review::TryReview;
 use super::cmd_webtest::Webtest;
+use super::cmd_wut::Wut;
 
 #[derive(Clone, Debug, PartialEq, ValueEnum)]
 pub enum OutputFormat {
@@ -121,6 +122,7 @@ pub enum Command {
     TokenTimeline(TokenTimelineArgs),
     Traverse(Traverse),
     Webtest(Webtest),
+    Wut(Wut),
 }
 
 #[derive(Debug, Parser)]

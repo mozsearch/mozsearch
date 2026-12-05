@@ -30,7 +30,7 @@ use super::{
     cmd_render::RenderCommand, cmd_rev_at::RevAtCommand, cmd_token_history::TokenHistoryCommand,
     cmd_token_names::TokenNamesCommand, cmd_token_timeline::TokenTimelineCommand,
     cmd_tokenize_source::TokenizeSourceCommand, cmd_traverse::TraverseCommand,
-    cmd_try_review::TryReviewCommand, cmd_webtest::WebtestCommand,
+    cmd_try_review::TryReviewCommand, cmd_webtest::WebtestCommand, cmd_wut::WutCommand,
 };
 use super::{
     cmd_cat_html::CatHtmlCommand,
@@ -124,6 +124,8 @@ pub fn fab_command_from_opts(
         (Command::TokenTimeline(t), _) => Ok(Box::new(TokenTimelineCommand { args: t })),
 
         (Command::Traverse(t), _) => Ok(Box::new(TraverseCommand { args: t })),
+
+        (Command::Wut(w), _) => Ok(Box::new(WutCommand { args: w })),
 
         (Command::Webtest(t), CommandSafetyLevel::DangerousToolUseAllowed) => {
             Ok(Box::new(WebtestCommand { args: t }))

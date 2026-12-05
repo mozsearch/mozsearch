@@ -1624,9 +1624,16 @@ async fn route_body(
             Ok(Body::json(&serde_json::to_value(rows).unwrap_or_default()))
         }
         "file-info" => {
-            let info = server.file_facet_info(file_path.unwrap_or_default()).map(
-                |(path_kind, subsystem)| json!({ "path_kind": path_kind, "subsystem": subsystem }),
-            );
+            // (And its builds' platform families, if it's platform-specific
+            // or every family's builds have it; see `path_platforms`.)
+            let path = file_path.unwrap_or_default();
+            let info = server.file_facet_info(path).map(|(path_kind, subsystem)| {
+                json!({
+                    "path_kind": path_kind,
+                    "subsystem": subsystem,
+                    "platforms": server.path_platforms(path),
+                })
+            });
             Ok(Body::json(&info.unwrap_or(Value::Null)))
         }
         "file-recency" => {

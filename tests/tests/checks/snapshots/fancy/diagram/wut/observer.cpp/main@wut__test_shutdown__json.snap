@@ -1,0 +1,50 @@
+---
+source: src/bin/test-index.rs
+expression: "&jv.value"
+input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown__json
+---
+{
+  "nodes": [
+    "OBSTOPIC_test@2Dshutdown",
+    "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE",
+    "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"
+  ],
+  "edges": [
+    {
+      "from": "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE",
+      "to": "OBSTOPIC_test@2Dshutdown"
+    },
+    {
+      "from": "OBSTOPIC_test@2Dshutdown",
+      "to": "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"
+    }
+  ],
+  "wut": {
+    "events": [
+      {
+        "sym": "OBSTOPIC_test@2Dshutdown",
+        "pretty": "test-shutdown",
+        "files": [
+          "observer/observer.cpp"
+        ]
+      }
+    ],
+    "files": [
+      "observer/observer.cpp"
+    ],
+    "senders": [
+      "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE"
+    ],
+    "receivers": [
+      "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs"
+    ],
+    "platforms": {
+      "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs": [
+        "all"
+      ],
+      "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE": [
+        "all"
+      ]
+    }
+  }
+}
