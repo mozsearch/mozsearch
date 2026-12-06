@@ -82,11 +82,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1794214740,
-        "narHash": "sha256-ale/pf3xssgFO9sqex1Mlr+dN1LyzYC0YSclsPTomc0=",
+        "lastModified": 1796578269,
+        "narHash": "sha256-JYmdAmuemu5CAp4fH+3mk//3QtMj8McyXMON5Onj/0s=",
         "owner": "mozsearch",
         "repo": "scip-typescript",
-        "rev": "70ca3ceaf872b27df4dfa25ef5e3e0174a4b2bce",
+        "rev": "e756a5fd95e80a38d476db0df572529dc364822c",
         "type": "github"
       },
       "original": {
