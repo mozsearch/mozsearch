@@ -989,6 +989,13 @@ pub trait AbstractServer {
         None
     }
 
+    /// A document's UI screenshots' view (scripts/ui-screenshots.py's
+    /// `ui-screenshots/documents/<path>.json`: its screenshots, and their
+    /// elements), if the tree has one (see cmd_ui_view.rs).
+    async fn ui_screenshots_document(&self, _path: &str) -> Result<Option<Value>> {
+        Ok(None)
+    }
+
     /// Bugzilla's REST API's response for `path` (ex:
     /// "rest/bug/1915788/comment"; see `bug_comment::fetch_bugzilla`), from
     /// bugzilla.mozilla.org, unless the config says where

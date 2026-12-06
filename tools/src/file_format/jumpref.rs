@@ -66,6 +66,11 @@ pub struct JumprefData {
     /// jumps are to (see `TreeJumprefs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<Ustr>,
+    /// A UI element's (a `UI_` symbol's) uses in tests' files, ex: tests'
+    /// clicks of it (see ui_tests.toml), if it has any, so that the context
+    /// menu offers "Tests clicking #id" only with results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_uses: Option<u32>,
 }
 
 /// A tree's jumpref, with its linked trees' (see
@@ -261,6 +266,7 @@ pub fn convert_crossref_value_to_sym_info_rep(
             recency: None,
             recency_from: None,
             tree: None,
+            test_uses: None,
         };
     };
 
@@ -302,6 +308,17 @@ pub fn convert_crossref_value_to_sym_info_rep(
     .find_map(|hits| hits.as_ref()?.first().map(|hit| hit.tree))
     .flatten();
 
+    let test_uses = match sym.starts_with("UI_") {
+        true => cross_val
+            .uses
+            .iter()
+            .flatten()
+            .filter(|hit| hit.path_kind == "test")
+            .map(|hit| hit.lines.len() as u32)
+            .sum::<u32>(),
+        false => 0,
+    };
+
     JumprefData {
         sym: *sym,
         pretty,
@@ -312,6 +329,7 @@ pub fn convert_crossref_value_to_sym_info_rep(
         recency: cross_val.recency,
         recency_from: cross_val.recency_from,
         tree,
+        test_uses: (test_uses > 0).then_some(test_uses),
     }
 }
 

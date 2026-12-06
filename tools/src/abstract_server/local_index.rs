@@ -609,6 +609,19 @@ impl AbstractServer for LocalIndex {
         crate::cmd_pipeline::diagram_mapping::DiagramMapping::cached(&text)
     }
 
+    async fn ui_screenshots_document(&self, path: &str) -> Result<Option<Value>> {
+        if path.split('/').any(|part| part == ".." || part.is_empty()) {
+            return Ok(None);
+        }
+        let file = format!(
+            "{}/ui-screenshots/documents/{}.json",
+            self.config_paths.index_path, path
+        );
+        Ok(std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok()))
+    }
+
     async fn bugzilla_json(&self, path: &str) -> Result<std::sync::Arc<Value>> {
         // (Not holding the config, which isn't Send, while fetching.)
         let base = self

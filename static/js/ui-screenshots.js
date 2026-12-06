@@ -198,18 +198,34 @@ var UIScreenshots = new (class UIScreenshots {
       }
       span.classList.add("ui-shot-has");
       span.addEventListener("mouseenter", () => this.hoverSoon(span, id, data));
-      span.addEventListener("mouseleave", () => this.unhoverSoon());
+      span.addEventListener("mouseleave", () => {
+        this.dismissed = null;
+        this.unhoverSoon();
+      });
+      // (A click opens the context menu, which the crop would cover: it goes
+      // at once, and stays gone until the pointer leaves the id.)
+      span.addEventListener("click", () => this.dismissHover(span));
     }
   }
 
   hoverSoon(span, id, data) {
     clearTimeout(this.hoverTimer);
+    if (this.dismissed === span) {
+      return;
+    }
     this.hoverTimer = setTimeout(() => this.hover(span, id, data), 350);
   }
 
   unhoverSoon() {
     clearTimeout(this.hoverTimer);
     this.hoverTimer = setTimeout(() => this.hoverCard?.remove(), 300);
+  }
+
+  dismissHover(span) {
+    clearTimeout(this.hoverTimer);
+    this.hoverCard?.remove();
+    this.hoverCard = null;
+    this.dismissed = span;
   }
 
   hover(span, id, data) {
@@ -274,17 +290,18 @@ var UIScreenshots = new (class UIScreenshots {
 /**
  * A UI view (the `ui-view:` query term's; see cmd_ui_view.rs): a document's
  * screenshots (`/<tree>/ui-screenshots/documents/<path>.json`), as
- * thumbnails, and the one selected, with its elements' boxes, whose menus go
- * to an element's definition, the code it runs (a calls-from diagram, from
- * its handlers' code), what activates it (a calls-to diagram), and the tests
- * clicking it.
+ * thumbnails, and the one selected, with its elements' boxes, which are their
+ * `UI_` symbols, whose clicks show the context menu (see context-menu.js),
+ * with the elements' symbols' information (`symbols`, which the view merges
+ * into SYM_INFO): their definitions, uses, diagrams (the code they run, what
+ * activates them), the tests clicking them, and their screenshots.
  */
 class UIView {
-  constructor(container, { tree, path }) {
+  constructor(container, { tree, path, symbols }) {
     this.container = container;
     this.tree = tree;
     this.path = path;
-    this.menu = null;
+    window.SYM_INFO = Object.assign(window.SYM_INFO || {}, symbols || {});
   }
 
   async render() {
@@ -299,6 +316,17 @@ class UIView {
       return;
     }
     this.data = data;
+    // (The view's screenshots of each element, as a file's data, for the
+    // context menu's "Show #id in a screenshot"; see `entriesFor`.)
+    const elements = {};
+    for (const [shot, shotElements] of Object.entries(data.elements)) {
+      for (const element of shotElements) {
+        if (element.id) {
+          (elements[element.id] ||= []).push({ shot, rect: element.rect, tag: element.tag, popup: element.popup });
+        }
+      }
+    }
+    UIScreenshots.loadedPageData = { meta: data.meta, shots: data.shots, elements };
     const note = this.container.appendChild(document.createElement("p"));
     note.className = "ui-view-note";
     note.textContent =
@@ -327,12 +355,6 @@ class UIView {
     const wanted = new URLSearchParams(location.search).get("shot");
     const first = names.includes(wanted) ? wanted : names[0];
     this.select(first, this.strip.children[names.indexOf(first)]);
-    document.addEventListener("click", event => {
-      if (this.menu && !this.menu.contains(event.target)) {
-        this.menu.remove();
-        this.menu = null;
-      }
-    });
   }
 
   select(name, thumb) {
@@ -361,52 +383,17 @@ class UIView {
       const [x, y, w, h] = element.rect;
       const box = frame.appendChild(document.createElement("button"));
       box.type = "button";
-      box.className = "ui-view-box";
-      box.title = `#${element.id}${element.tag ? ` <${element.tag}>` : ""}`;
+      // (A symbol, whose click is the context menu's; see context-menu.js's
+      // `tryShowOnClick`.)
+      box.className = "ui-view-box symbol";
+      box.dataset.symbols = `UI_${element.id}`;
+      box.title = `#${element.id}${element.tag ? ` <${element.tag}>` : ""}` +
+        (element.popup ? ` in #${element.popup}` : "");
       box.style.left = `${Math.round(x * scale)}px`;
       box.style.top = `${Math.round(y * scale)}px`;
       box.style.width = `${Math.max(4, Math.round(w * scale))}px`;
       box.style.height = `${Math.max(4, Math.round(h * scale))}px`;
-      box.addEventListener("click", event => {
-        event.stopPropagation();
-        this.showMenu(element, box);
-      });
     }
-  }
-
-  query(q) {
-    return `/${this.tree}/query/default?q=${encodeURIComponent(q)}`;
-  }
-
-  showMenu(element, box) {
-    this.menu?.remove();
-    const menu = document.body.appendChild(document.createElement("ul"));
-    menu.className = "ui-view-menu";
-    const sym = `UI_${element.id}`;
-    const item = (text, href) => {
-      const li = menu.appendChild(document.createElement("li"));
-      const a = li.appendChild(document.createElement("a"));
-      a.href = href;
-      a.textContent = text;
-    };
-    const header = menu.appendChild(document.createElement("li"));
-    header.className = "ui-view-menu-header";
-    header.textContent = `#${element.id}${element.tag ? ` <${element.tag}>` : ""}` +
-      (element.popup ? ` in #${element.popup}` : "");
-    for (const [file, line] of element.defs || []) {
-      item(`Go to its definition in ${file.split("/").pop()}`,
-           `/${this.tree}/source/${file}${line ? `#${line}` : ""}`);
-    }
-    item("Its definitions and uses", this.query(`symbol:${sym}`));
-    item("The code it runs (calls from it)", this.query(`calls-from-sym:'${sym}' depth:4`));
-    item("What activates it (calls to it)", this.query(`calls-to-sym:'${sym}' depth:6`));
-    item("Tests clicking it", this.query(`symbol:${sym} path:test context:4`));
-    item("Tests clicking it, as a diagram",
-         this.query(`calls-to-sym:'${sym}' include-tests:true depth:2`));
-    const rect = box.getBoundingClientRect();
-    menu.style.left = `${Math.round(window.scrollX + rect.left)}px`;
-    menu.style.top = `${Math.round(window.scrollY + rect.bottom + 2)}px`;
-    this.menu = menu;
   }
 }
 

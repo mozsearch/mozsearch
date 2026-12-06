@@ -9379,26 +9379,6 @@ mark.tr-indent-added {
   border: 2px solid #0060df;
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
 }
-.ui-view-menu {
-  position: absolute;
-  z-index: 1000;
-  margin: 0;
-  padding: 4px 0;
-  list-style: none;
-  background: var(--color-bg, #fff);
-  border: 1px solid #8f8f9d;
-  border-radius: 4px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
-  font-size: 13px;
-}
-.ui-view-menu li a {
-  display: block;
-  padding: 3px 12px;
-}
-.ui-view-menu-header {
-  padding: 3px 12px;
-  font-weight: bold;
-}
 .wut-ui-shot .wut-ui-tag::after {
   content: " · screenshot";
   color: #0060df;

@@ -1905,10 +1905,11 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
         }
 
         // A UI element's tests' clicks, with the test code around them (see
-        // ui_tests.toml).
-        if (sym.startsWith("UI_")) {
+        // ui_tests.toml), if tests use it (see the jumpref's `test_uses`).
+        if (sym.startsWith("UI_") && symInfo.test_uses > 0) {
           jumpMenuItems.push(new MenuItem({
-            html: this.fmt("Tests clicking <strong>_</strong>", `#${sym.slice(3)}`),
+            html: this.fmt("Tests clicking <strong>_</strong>", `#${sym.slice(3)}`) +
+              ` (${symInfo.test_uses})`,
             href: queryUrl(tree, `symbol:${sym} path:test context:4`),
             icon: "search",
             section: "jumps",
@@ -2300,7 +2301,10 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
         // if they're few, and they're not searches; see `AnalysisTarget::slot`
         // and `MAX_EVENT_SLOT_LINKS` in jumpref.rs.)
         const MAX_EVENT_SLOT_LINKS = 10;
-        const isEvent = symInfo.meta?.kind === "event";
+        // (A UI element's slots are an event's: the code activating it, ex:
+        // a test's clicks, and its handlers; see ui_js.toml.)
+        const isUI = symInfo.meta?.kind === "ui";
+        const isEvent = symInfo.meta?.kind === "event" || isUI;
         if (symInfo.meta?.bindingSlots &&
             (!isEvent || symInfo.meta.bindingSlots.length <= MAX_EVENT_SLOT_LINKS)) {
           let implKind = symInfo.meta.implKind || "impl";
@@ -2339,7 +2343,9 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
               maybeSlotImplKind = ` ${slot.implKind}`;
             }
             if (isEvent) {
-              const role = slot.slotKind === "send" ? "sender" : "receiver";
+              const role = isUI
+                ? (slot.slotKind === "send" ? "activator" : "handler")
+                : (slot.slotKind === "send" ? "sender" : "receiver");
               jumpify(slotJumpref, `${role} ${effectivePretty}`);
               continue;
             }
@@ -2392,6 +2398,26 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
           for (const idlSym of symInfo.idl_syms) {
             const idlInfo = SYM_INFO[idlSym];
             if (!idlInfo) {
+              continue;
+            }
+            // (An event's slots aren't an IDL's: their symbols are its uses'
+            // contexts, ex: a function notifying observers of a topic, which
+            // its diagrams show.  But a document which the symbol opens (a
+            // `send` to the document's file, see ui_documents.toml) is a
+            // jump to it.)
+            const eventSlots = (idlInfo.meta?.bindingSlots || [])
+              .filter(slot => slot.sym === sym && slot.ownerLang === "event");
+            if (eventSlots.length) {
+              if (idlInfo.meta.kind === "ui" && idlSym.startsWith("FILE_") &&
+                  eventSlots.some(slot => slot.slotKind === "send")) {
+                jumpMenuItems.push(new GotoMenuItem({
+                  html: this.fmt("Opens <strong>_</strong>", idlInfo.pretty),
+                  href: sourceUrl(tree, idlInfo.pretty),
+                  icon: "export-alt",
+                  section: "jumps",
+                  confidence,
+                }));
+              }
               continue;
             }
             let prefix = "";

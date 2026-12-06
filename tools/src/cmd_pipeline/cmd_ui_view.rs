@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use clap::Args;
 use serde_json::json;
+use ustr::{Ustr, ustr};
 
 use super::interface::{PipelineCommand, PipelineValues, TextFile};
 use crate::abstract_server::{AbstractServer, Result};
@@ -34,9 +35,31 @@ impl PipelineCommand for UIViewCommand {
     ) -> Result<PipelineValues> {
         let tree = server.tree_info()?.name;
         let path = self.args.path.trim_matches('/');
+        // (The elements' symbols' information, for their boxes' context
+        // menus, which are the symbols' (see ui-screenshots.js's `UIView`).)
+        let mut syms: Vec<Ustr> = server
+            .ui_screenshots_document(path)
+            .await?
+            .iter()
+            .flat_map(|document| document["elements"].as_object())
+            .flat_map(|shots| shots.values())
+            .flat_map(|elements| elements.as_array())
+            .flatten()
+            .filter_map(|element| element["id"].as_str())
+            .map(|id| ustr(&format!("UI_{}", id)))
+            .collect();
+        syms.sort();
+        syms.dedup();
+        server.prefetch_jumpref(&syms).await;
+        let mut symbols = serde_json::Map::new();
+        for sym in syms {
+            if let Some(jumpref) = server.jumpref_lookup(&sym).await? {
+                symbols.insert(sym.to_string(), serde_json::to_value(jumpref)?);
+            }
+        }
         Ok(PipelineValues::TextFile(TextFile {
             mime_type: UI_VIEW_MIME.to_string(),
-            contents: json!({ "tree": tree, "path": path }).to_string(),
+            contents: json!({ "tree": tree, "path": path, "symbols": symbols }).to_string(),
             transient: false,
             facets: None,
         }))

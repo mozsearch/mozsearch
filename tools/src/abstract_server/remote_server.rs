@@ -176,6 +176,10 @@ fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     serde_json::from_slice(bytes).map_err(ServerError::from)
 }
 
+/// The kinds of symbols (by prefix) which only an overlay has, which the
+/// remote tree isn't asked about (see `RemoteServer::jumpref_lookup`).
+const OVERLAY_ONLY_PREFIXES: &[&str] = &["UI_"];
+
 /// Data made locally, from `SEARCHFOX_REMOTE_OVERLAY`, a directory, which the
 /// remote server's lookups prefer to the remote index's, for trying out
 /// changes to indexing against a server which doesn't have them yet (ex: a
@@ -815,16 +819,75 @@ impl AbstractServer for RemoteServer {
     }
 
     async fn jumpref_lookup(&self, symbol: &str) -> Result<Option<JumprefData>> {
-        // (An overlay's symbol's, from its crossref data's structured record.)
-        if let Some(value) = overlay().and_then(|overlay| overlay.crossref.get(symbol)) {
-            let meta = &value["meta"];
-            return Ok(Some(serde_json::from_value(serde_json::json!({
-                "sym": symbol,
-                "pretty": meta["pretty"].as_str().unwrap_or(symbol),
-                "meta": meta,
-            }))?));
+        // (An overlay's symbol's, from its crossref data's structured record,
+        // and a UI element's uses in tests; see `JumprefData::test_uses`.)
+        if let Some(overlay) = overlay() {
+            if let Some(value) = overlay.crossref.get(symbol) {
+                let meta = &value["meta"];
+                let test_uses: u64 = value["uses"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|hit| hit["path_kind"] == "test")
+                    .map(|hit| {
+                        hit["lines"]
+                            .as_array()
+                            .map_or(0, |lines| lines.len() as u64)
+                    })
+                    .sum();
+                // (Its definition, if it has one, as crossref's jumps.)
+                let def = match value["defs"].as_array().map(Vec::as_slice) {
+                    Some([hit]) => match hit["lines"].as_array().map(Vec::as_slice) {
+                        Some([line]) => Some(format!(
+                            "{}#{}",
+                            hit["path"].as_str().unwrap_or_default(),
+                            line["lno"]
+                        )),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                return Ok(Some(serde_json::from_value(serde_json::json!({
+                    "sym": symbol,
+                    "pretty": meta["pretty"].as_str().unwrap_or(symbol),
+                    "meta": meta,
+                    "jumps": { "def": def },
+                    "test_uses": (symbol.starts_with("UI_") && test_uses > 0).then_some(test_uses),
+                }))?));
+            }
+            // (The remote tree has none of the overlay's kinds of symbols, ex:
+            // a UI view's elements', which needn't be asked for one by one.)
+            if OVERLAY_ONLY_PREFIXES
+                .iter()
+                .any(|prefix| symbol.starts_with(prefix))
+            {
+                return Ok(None);
+            }
         }
         parse(&self.api("jumpref", None, &[("sym", symbol)]).await?)
+    }
+
+    async fn ui_screenshots_document(&self, path: &str) -> Result<Option<Value>> {
+        if path.split('/').any(|part| part == ".." || part.is_empty()) {
+            return Ok(None);
+        }
+        let rel = format!("documents/{}.json", path);
+        // (A local ingestion's, ex: a prototype's, from
+        // `SEARCHFOX_REMOTE_UI_SCREENSHOTS`, else the server's, which nginx
+        // serves beside its pages.)
+        if let Ok(dir) = std::env::var("SEARCHFOX_REMOTE_UI_SCREENSHOTS") {
+            return Ok(std::fs::read_to_string(PathBuf::from(dir).join(rel))
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok()));
+        }
+        let url = self
+            .source_base_url
+            .join("../ui-screenshots/")?
+            .join(&rel)?;
+        Ok(get_bytes(url, None)
+            .await
+            .ok()
+            .and_then(|body| serde_json::from_slice(&body).ok()))
     }
 
     async fn prefetch_crossref(&self, syms: &[Ustr]) {
