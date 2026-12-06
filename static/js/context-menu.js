@@ -1917,8 +1917,10 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
         }
 
         // A UI element's screenshots, the whole screenshot with it outlined
-        // (see ui-screenshots.js).
-        const uiShots = window.UIScreenshots?.entriesFor(sym);
+        // (see ui-screenshots.js), but not for its box in a screenshot (a UI
+        // view's), as its definition isn't offered from itself.
+        const uiShots = !event.target.closest(".ui-view-box") &&
+          window.UIScreenshots?.entriesFor(sym);
         if (uiShots) {
           jumpMenuItems.push(new MenuItem({
             html: this.fmt("Show <strong>_</strong> in a screenshot", UIScreenshots.label(uiShots.id)),
