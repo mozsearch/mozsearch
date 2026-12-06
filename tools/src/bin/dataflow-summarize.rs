@@ -44,7 +44,7 @@ use std::time::Instant;
 use clap::Parser;
 
 use tools::budget_queue::{BudgetQueue, release_freed_memory};
-use tools::dataflow::frontend::{build_file_ir, lang_for_path};
+use tools::dataflow::frontend::{build_file_ir, lang_for_path, set_walk_stack_budget};
 use tools::dataflow::locks::{FileLocks, file_locks};
 use tools::dataflow::records::FileRecords;
 use tools::dataflow::summary::{
@@ -215,6 +215,11 @@ fn write_timings(index_path: &str, files: &[String], timings: &mut [FileTiming])
     let _ = out.flush();
 }
 
+/// The workers' stacks, and how much of them a file's functions' walks can
+/// use (see `set_walk_stack_budget`).
+const WORKER_STACK: usize = 64 << 20;
+const WORKER_STACK_WALK_BUDGET: usize = 48 << 20;
+
 fn main() {
     env_logger::init();
     let cli = DataflowSummarizeCli::parse();
@@ -237,6 +242,11 @@ fn main() {
         .map(|path| analysis_file(&paths.index_path, path))
         .collect();
     let thread_count = cli.thread_count.max(1);
+    // (The workers' stacks, deeper than threads' 2 MiB, for files nested
+    // deeply enough to overflow those (ex: a generated script's long
+    // concatenation, see `WALK_STACK_BUDGET`), whose walks can use most of
+    // them.)
+    set_walk_stack_budget(WORKER_STACK_WALK_BUDGET);
     let queue = BudgetQueue::new(
         analyses
             .iter()
@@ -260,58 +270,61 @@ fn main() {
             .map(|_| {
                 let (paths, files, analyses, queue, ipdl) =
                     (&paths, &files, &analyses, &queue, &ipdl);
-                s.spawn(move || {
-                    // (Serialized, a line each, so that what summarizing a
-                    // file allocates is freed in whole pages, which
-                    // `release_freed_memory` can give back, rather than
-                    // pinned by the summaries kept between them.)
-                    let mut out: Vec<u8> = vec![];
-                    let mut locks: Vec<FileLocks> = vec![];
-                    let mut failed = 0;
-                    let mut timings = vec![];
-                    let mut waited = std::time::Duration::ZERO;
-                    loop {
-                        let wait_start = Instant::now();
-                        let Some((i, taken)) = queue.take() else {
-                            break;
-                        };
-                        waited += wait_start.elapsed();
-                        let path = &files[i];
-                        let (analysis, size) = analyses[i].as_ref().unwrap();
-                        let file_start = Instant::now();
-                        let functions = match summarize_file(
-                            &paths.files_path,
-                            &paths.objdir_path,
-                            path,
-                            analysis,
-                            ipdl,
-                        ) {
-                            Ok((file_summaries, file_locks)) => {
-                                for summary in &file_summaries {
-                                    serde_json::to_writer(&mut out, summary).unwrap();
-                                    out.push(b'\n');
+                std::thread::Builder::new()
+                    .stack_size(WORKER_STACK)
+                    .spawn_scoped(s, move || {
+                        // (Serialized, a line each, so that what summarizing a
+                        // file allocates is freed in whole pages, which
+                        // `release_freed_memory` can give back, rather than
+                        // pinned by the summaries kept between them.)
+                        let mut out: Vec<u8> = vec![];
+                        let mut locks: Vec<FileLocks> = vec![];
+                        let mut failed = 0;
+                        let mut timings = vec![];
+                        let mut waited = std::time::Duration::ZERO;
+                        loop {
+                            let wait_start = Instant::now();
+                            let Some((i, taken)) = queue.take() else {
+                                break;
+                            };
+                            waited += wait_start.elapsed();
+                            let path = &files[i];
+                            let (analysis, size) = analyses[i].as_ref().unwrap();
+                            let file_start = Instant::now();
+                            let functions = match summarize_file(
+                                &paths.files_path,
+                                &paths.objdir_path,
+                                path,
+                                analysis,
+                                ipdl,
+                            ) {
+                                Ok((file_summaries, file_locks)) => {
+                                    for summary in &file_summaries {
+                                        serde_json::to_writer(&mut out, summary).unwrap();
+                                        out.push(b'\n');
+                                    }
+                                    locks.extend(file_locks);
+                                    Some(file_summaries.len())
                                 }
-                                locks.extend(file_locks);
-                                Some(file_summaries.len())
+                                Err(_) => {
+                                    failed += 1;
+                                    None
+                                }
+                            };
+                            if *size >= RELEASE_AFTER_BYTES {
+                                release_freed_memory();
                             }
-                            Err(_) => {
-                                failed += 1;
-                                None
-                            }
-                        };
-                        if *size >= RELEASE_AFTER_BYTES {
-                            release_freed_memory();
+                            queue.release(taken);
+                            timings.push(FileTiming {
+                                path: i,
+                                bytes: *size,
+                                elapsed: file_start.elapsed(),
+                                functions,
+                            });
                         }
-                        queue.release(taken);
-                        timings.push(FileTiming {
-                            path: i,
-                            bytes: *size,
-                            elapsed: file_start.elapsed(),
-                            functions,
-                        });
-                    }
-                    (out, locks, failed, timings, waited)
-                })
+                        (out, locks, failed, timings, waited)
+                    })
+                    .unwrap()
             })
             .collect();
         for handle in handles {

@@ -633,6 +633,34 @@ struct Builder<'c, 'a> {
     open_locks: Vec<(LockRegion, usize, u32)>,
     proof_params: Vec<(usize, String)>,
     lambda_ranges: Vec<(usize, usize)>,
+    /// Where the stack was when the function's walk began (see
+    /// `WALK_STACK_BUDGET`).
+    stack_base: usize,
+}
+
+/// How much stack a function's walk can use (its recursion's, by nesting:
+/// ex: a generated script's concatenation of thousands of strings,
+/// `a + b + c + ...`, whose syntax tree is as deep as it's long): the
+/// statements and expressions nested past it aren't lowered, their values
+/// unknown.  1 MiB by default, for the threads of 2 MiB stacks walks run on
+/// (ex: the pipeline-server's traces'); dataflow-summarize's workers have
+/// larger stacks, and set more (`set_walk_stack_budget`).  See
+/// `test_deep_nesting`.
+static WALK_STACK_BUDGET: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(1 << 20);
+
+/// Let functions' walks use up to `bytes` of stack (see
+/// `WALK_STACK_BUDGET`), for threads with larger stacks than 2 MiB.
+pub fn set_walk_stack_budget(bytes: usize) {
+    WALK_STACK_BUDGET.store(bytes, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// About where the stack is (a local's address; stacks grow down, on the
+/// platforms the tools run on, wasm32's too).
+#[inline(never)]
+fn stack_position() -> usize {
+    let local = 0u8;
+    std::hint::black_box(&local) as *const u8 as usize
 }
 
 impl<'c, 'a> Builder<'c, 'a> {
@@ -674,7 +702,14 @@ impl<'c, 'a> Builder<'c, 'a> {
             open_locks: vec![],
             proof_params: vec![],
             lambda_ranges: vec![],
+            stack_base: stack_position(),
         }
+    }
+
+    /// Whether the walk has used its stack (see `WALK_STACK_BUDGET`).
+    fn out_of_stack(&self) -> bool {
+        self.stack_base.saturating_sub(stack_position())
+            > WALK_STACK_BUDGET.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn t(&self, node: Node) -> &str {
@@ -1126,6 +1161,10 @@ impl<'c, 'a> Builder<'c, 'a> {
     }
 
     fn stmt(&mut self, node: Node<'c>) {
+        // (Not past `WALK_STACK_BUDGET`.)
+        if self.out_of_stack() {
+            return;
+        }
         match self.cx.lang {
             Lang::Cpp => self.cpp_stmt(node),
             Lang::Js => self.js_stmt(node),
@@ -1134,6 +1173,10 @@ impl<'c, 'a> Builder<'c, 'a> {
     }
 
     fn eval(&mut self, node: Node<'c>) -> Ev {
+        // (Not past `WALK_STACK_BUDGET`: an unknown value.)
+        if self.out_of_stack() {
+            return Ev::default();
+        }
         match self.cx.lang {
             Lang::Cpp => self.cpp_eval(node),
             Lang::Js => self.js_eval(node),
@@ -2518,6 +2561,7 @@ impl<'c, 'a> Builder<'c, 'a> {
             open_locks: std::mem::take(&mut self.open_locks),
             proof_params: vec![],
             lambda_ranges: std::mem::take(&mut self.lambda_ranges),
+            stack_base: self.stack_base,
         };
         let vals = if is_stmt {
             sub.stmt(body);
@@ -4588,5 +4632,74 @@ mod tests {
         assert_eq!(region.fields[0].name, "mCount");
         assert_eq!(region.fields[0].writes, vec![2]);
         assert!(region.held_lines.contains(&2) && region.held_lines.contains(&4));
+    }
+
+    // (Code nested far deeper than its stack lets a walk lower (see
+    // `WALK_STACK_BUDGET`), ex: a generated script's
+    // concatenation of thousands of strings, is built on a thread with a
+    // 2 MiB stack, as dataflow-summarize's workers are, rather than
+    // overflowing it, and code nested less deeply is lowered as before.)
+    #[test]
+    fn test_deep_nesting() {
+        const DEPTH: usize = 20_000;
+        let join = |item: &str, sep: &str| vec![item; DEPTH].join(sep);
+        let js = format!(
+            "function concat(a) {{ return {}; }}\n\
+             function tern(a) {{ return {}a; }}\n\
+             function chain(p) {{ return p{}; }}\n\
+             function arr() {{ return {}{}; }}\n\
+             function elseIf(a) {{ if (a == 0) {{}}{} }}\n\
+             function blocks() {{ {}{} }}\n\
+             function parens(a) {{ return {}a{}; }}\n\
+             function shallow(a) {{ return g({}); }}\n",
+            join("a", " + "),
+            "a ? a : ".repeat(DEPTH),
+            ".then(f)".repeat(DEPTH),
+            "[".repeat(DEPTH),
+            "]".repeat(DEPTH),
+            " else if (a == 1) {}".repeat(DEPTH),
+            "{".repeat(DEPTH),
+            "}".repeat(DEPTH),
+            "(".repeat(DEPTH),
+            ")".repeat(DEPTH),
+            vec!["a"; 100].join(" + "),
+        );
+        let cpp = format!(
+            "int concat(int a) {{ return {}; }}\nint parens(int a) {{ return {}a{}; }}\n",
+            join("a", " + "),
+            "(".repeat(DEPTH),
+            ")".repeat(DEPTH),
+        );
+        let funcs = std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || {
+                let js = build_file_ir("a.js", &js, &FileRecords::default()).unwrap();
+                let cpp = build_file_ir("a.cpp", &cpp, &FileRecords::default()).unwrap();
+                let names = |file: &FileIr| -> Vec<(String, usize)> {
+                    file.funcs
+                        .iter()
+                        .map(|f| (f.pretty.clone(), f.calls.len()))
+                        .collect()
+                };
+                (names(&js), names(&cpp))
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        let (js, cpp) = funcs;
+        let js_names: Vec<&str> = js.iter().map(|(name, _)| name.as_str()).collect();
+        for name in [
+            "concat", "tern", "chain", "arr", "elseIf", "blocks", "parens", "shallow",
+        ] {
+            assert!(js_names.contains(&name), "{:?}", js_names);
+        }
+        assert_eq!(cpp.len(), 2, "{:?}", cpp);
+        // (The shallow function's call is lowered.)
+        assert_eq!(
+            js.iter().find(|(name, _)| name == "shallow").unwrap().1,
+            1,
+            "{:?}",
+            js
+        );
     }
 }
