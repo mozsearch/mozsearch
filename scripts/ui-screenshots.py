@@ -6,12 +6,17 @@ prototype try push's patch, so far), for source listings and diagrams to show
 an element in its surroundings (see static/js/ui-screenshots.js).
 
 Usage:
-  ui-screenshots.py --task TASK_ID --revision REV --url-map URL_MAP
-      (--analysis ANALYSIS_ROOT | --files-root FILES_ROOT) --out OUT
-      [--git-root GIT_ROOT] [--cache CACHE]
+  ui-screenshots.py --task TASK_ID [--bundle BUNDLE] --revision REV
+      --url-map URL_MAP (--analysis ANALYSIS_ROOT | --files-root FILES_ROOT)
+      --out OUT [--git-root GIT_ROOT] [--cache CACHE]
+  ui-screenshots.py --task TASK_ID --make-bundle BUNDLE [--cache CACHE]
 
 - TASK_ID: the task whose artifacts (public/test_info/*.png and *.json) are
   the screenshots and their annotations.
+- BUNDLE: a .tar.lz4 of the task's artifacts (their paths, public/test_info/
+  ...), a path or a URL, which is read instead of the task's artifacts (which
+  try's tasks keep for weeks), ex: searchfox.repositories's copy in S3; and
+  which --make-bundle writes (see ui-screenshots-bundle.sh).
 - REV: the revision the screenshots are of (the try push's base), for the
   staleness warning: the documents' files and those defining their elements
   which changed since then (in GIT_ROOT, at its HEAD).
@@ -20,7 +25,9 @@ Usage:
 - ANALYSIS_ROOT: the analysis, whose markup's (and JS template strings')
   `UI_<id>` definitions say which file defines an element; or FILES_ROOT, the
   sources, whose markup's `id="..."` attributes do (for a prototype without
-  an index).
+  an index).  An element without an id (annotations' version 4) is its Fluent
+  id's (`l10n:<id>`, see `element_key`), defined where its message is used
+  (`FTL_<id>` uses, or `data-l10n-id="..."`/`l10nId: "..."`), but in tests.
 
 Writes OUT/images/<name>.png, OUT/shots.json (each screenshot's size,
 configurations, the parts of it which are the screen's, and documents), and
@@ -37,6 +44,8 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 
 QUEUE = "https://firefox-ci-tc.services.mozilla.com/api/queue/v1"
@@ -49,9 +58,16 @@ MAX_VIEW_SHOTS = 96
 
 
 def fetch(url):
+    """URL's body, retried a few times (ex: Taskcluster's occasional 503s)."""
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        return response.read()
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return response.read()
+        except (urllib.error.URLError, TimeoutError) as e:
+            if attempt == 3 or getattr(e, "code", 500) < 500:
+                raise
+            time.sleep(5 * (attempt + 1))
 
 
 def artifacts(task):
@@ -85,6 +101,51 @@ def download(task, names, cache):
         return dict(zip(names, pool.map(one, names)))
 
 
+def bundle_artifacts(bundle, cache):
+    """A bundle's artifacts (see the usage), extracted in CACHE/bundle, by
+    their names: a local .tar.lz4, or a URL's (downloaded to CACHE)."""
+    os.makedirs(cache, exist_ok=True)
+    if re.match(r"https?://", bundle):
+        local = os.path.join(cache, os.path.basename(bundle))
+        if not os.path.exists(local):
+            data = fetch(bundle)
+            with open(local + ".part", "wb") as f:
+                f.write(data)
+            os.replace(local + ".part", local)
+        bundle = local
+    root = os.path.join(cache, "bundle")
+    shutil.rmtree(root, ignore_errors=True)
+    os.makedirs(root)
+    subprocess.run(["tar", "-I", "lz4", "-xf", bundle, "-C", root], check=True)
+    found = {}
+    for dirpath, _, filenames in os.walk(root):
+        for name in filenames:
+            path = os.path.join(dirpath, name)
+            found[os.path.relpath(path, root)] = path
+    return found
+
+
+def make_bundle(task, out, cache):
+    """A bundle of the task's screenshots and annotations (see the usage)."""
+    names = [
+        n
+        for n in artifacts(task)
+        if n.startswith("public/test_info/") and n.endswith((".png", ".json"))
+    ]
+    local = download(task, names, cache)
+    root = os.path.join(cache, "bundle-out")
+    shutil.rmtree(root, ignore_errors=True)
+    for name, path in local.items():
+        dest = os.path.join(root, name)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        os.link(path, dest)
+    subprocess.run(
+        ["tar", "-I", "lz4", "-cf", os.path.abspath(out), "-C", root, "public"], check=True
+    )
+    shutil.rmtree(root)
+    print(f"ui-screenshots: bundled {len(names)} artifacts of task {task} in {out}")
+
+
 def at_escape(text):
     return re.sub(r"[^A-Za-z0-9_/]", lambda m: "@{:02X}".format(ord(m.group(0))), text)
 
@@ -114,11 +175,25 @@ def url_files(url_map_path):
 
 
 UI_DEF = re.compile(r'"sym":"UI_([^"]+)"')
+FTL_USE = re.compile(r'"sym":"FTL_([^"]+)"')
 LOC = re.compile(r'"loc":"0*(\d+):')
+TEST_DIRS = re.compile(r"(^|/)tests?/")
+
+
+def element_key(el):
+    """An annotation's element's key: its id, or, without one, its Fluent
+    id's (`l10n:<id>`), or None."""
+    if el.get("id"):
+        return el["id"]
+    if el.get("l10n"):
+        return "l10n:" + el["l10n"]
+    return None
 
 
 def analysis_definers(root):
-    """Each element id's defining files, by the analysis's `UI_` definitions."""
+    """Each element id's defining files, by the analysis's `UI_` definitions,
+    and each Fluent id's (`l10n:<id>`), by its message's uses (markup's
+    `data-l10n-id`, JS's `l10nId`s), but tests'."""
     definers = {}
     for dirpath, _, filenames in os.walk(root):
         for name in filenames:
@@ -126,22 +201,31 @@ def analysis_definers(root):
                 continue
             path = os.path.join(dirpath, name)
             rel = os.path.relpath(path, root)
+            test = TEST_DIRS.search(rel)
             try:
                 with open(path, errors="replace") as f:
                     for line in f:
-                        if '"kind":"def"' in line and '"target"' in line and '"sym":"UI_' in line:
+                        if '"target"' not in line:
+                            continue
+                        m = None
+                        if '"kind":"def"' in line and '"sym":"UI_' in line:
                             m = UI_DEF.search(line)
+                            key = m and m.group(1)
+                        elif not test and '"kind":"use"' in line and '"sym":"FTL_' in line:
+                            m = FTL_USE.search(line)
+                            key = m and "l10n:" + m.group(1)
+                        if m:
                             loc = LOC.search(line)
-                            if m:
-                                definers.setdefault(m.group(1), set()).add(
-                                    (rel, int(loc.group(1)) if loc else 0)
-                                )
+                            definers.setdefault(key, set()).add(
+                                (rel, int(loc.group(1)) if loc else 0)
+                            )
             except OSError:
                 pass
     return definers
 
 
 ID_ATTR = re.compile(r'\bid\s*=\s*"([A-Za-z_][-A-Za-z0-9_:.]*)"')
+L10N_ATTR = re.compile(r'\b(?:data-l10n-id\s*=\s*|l10nId:\s*)"([-A-Za-z0-9_.]+)"')
 
 
 def source_definers(files_root, ids):
@@ -163,9 +247,11 @@ def source_definers(files_root, ids):
                         text = f.read()
                 except OSError:
                     continue
-                for m in ID_ATTR.finditer(text):
-                    if m.group(1) in wanted:
-                        definers.setdefault(m.group(1), set()).add(
+                for key, m in [(m.group(1), m) for m in ID_ATTR.finditer(text)] + [
+                    ("l10n:" + m.group(1), m) for m in L10N_ATTR.finditer(text)
+                ]:
+                    if key in wanted:
+                        definers.setdefault(key, set()).add(
                             (os.path.relpath(path, files_root), text.count("\n", 0, m.start()) + 1)
                         )
     return definers
@@ -270,24 +356,41 @@ def uncovered_elements(note):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--task", required=True)
-    parser.add_argument("--revision", required=True)
-    parser.add_argument("--url-map", required=True)
+    parser.add_argument("--bundle")
+    parser.add_argument("--make-bundle")
+    parser.add_argument("--revision")
+    parser.add_argument("--url-map")
     parser.add_argument("--analysis")
     parser.add_argument("--files-root")
-    parser.add_argument("--out", required=True)
+    parser.add_argument("--out")
     parser.add_argument("--git-root")
     parser.add_argument("--cache")
     args = parser.parse_args()
 
+    if args.make_bundle:
+        make_bundle(args.task, args.make_bundle, args.cache or args.make_bundle + ".cache")
+        return
+    if not (args.revision and args.url_map and args.out):
+        parser.error("--revision, --url-map and --out are required")
+
+    cache = args.cache or os.path.join(args.out, "cache")
+    # (The artifacts: a bundle's, or the task's, downloaded as needed.)
+    if args.bundle:
+        extracted = bundle_artifacts(args.bundle, cache)
+        names = sorted(extracted)
+
+        def fetch_artifacts(_task, wanted, _cache):
+            return {name: extracted[name] for name in wanted}
+
+    else:
+        names = artifacts(args.task)
+        fetch_artifacts = download
     names = [
-        n
-        for n in artifacts(args.task)
-        if n.startswith("public/test_info/") and n.endswith((".png", ".json"))
+        n for n in names if n.startswith("public/test_info/") and n.endswith((".png", ".json"))
     ]
     jsons = [n for n in names if n.endswith(".json")]
     pngs = {n[: -len(".png")]: n for n in names if n.endswith(".png")}
-    cache = args.cache or os.path.join(args.out, "cache")
-    local = download(args.task, [n for n in jsons if n[: -len(".json")] in pngs], cache)
+    local = fetch_artifacts(args.task, [n for n in jsons if n[: -len(".json")] in pngs], cache)
     file_of = url_files(args.url_map)
 
     images = os.path.join(args.out, "images")
@@ -300,7 +403,7 @@ def main():
     for name, path in sorted(local.items()):
         with open(path) as f:
             note = json.load(f)
-        if note.get("version") not in (1, 2, 3):
+        if note.get("version") not in (1, 2, 3, 4):
             continue
         if note["version"] == 1:
             note["elements"] = uncovered_elements(note)
@@ -323,12 +426,15 @@ def main():
         }
         area = size[0] * size[1]
         regions = note.get("regions", [])
+        # (Elements with ids, or Fluent ids; see `element_key`.)
         by_shot[base] = [
-            el for el in note.get("elements", []) if shown(el["rect"], size, regions) >= MIN_SHOWN
+            el
+            for el in note.get("elements", [])
+            if element_key(el) and shown(el["rect"], size, regions) >= MIN_SHOWN
         ]
         for el in by_shot[base]:
             doc = docs[el["doc"]] if el.get("doc") is not None and el["doc"] < len(docs) else {}
-            candidates.setdefault(el["id"], []).append(
+            candidates.setdefault(element_key(el), []).append(
                 (
                     # (Wholly shown first, then the crops most the screen's,
                     # then the smallest.)
@@ -386,7 +492,7 @@ def main():
 
     # (The screenshots elements use, copied from the cache.)
     to_fetch = [shots[b]["png"] for b in used]
-    fetched = download(args.task, to_fetch, cache)
+    fetched = fetch_artifacts(args.task, to_fetch, cache)
     for base in used:
         dest = os.path.join(images, base + ".png")
         if not os.path.exists(dest):
@@ -420,7 +526,7 @@ def main():
             {
                 element_id: sorted(file for file, _ in definers[element_id])[0]
                 for element_id in candidates
-                if definers.get(element_id)
+                if definers.get(element_id) and not element_id.startswith("l10n:")
             },
             f,
         )
@@ -436,11 +542,18 @@ def main():
                     "elements": {
                         b: [
                             {
-                                "id": el["id"],
-                                "rect": el["rect"],
-                                "tag": el.get("tag"),
-                                "popup": el.get("popup"),
-                                "defs": sorted(definers.get(el["id"], ()))[:4],
+                                k: v
+                                for k, v in {
+                                    "id": el.get("id"),
+                                    "l10n": el.get("l10n"),
+                                    "anchor": el.get("anchor"),
+                                    "path": el.get("path"),
+                                    "rect": el["rect"],
+                                    "tag": el.get("tag"),
+                                    "popup": el.get("popup"),
+                                    "defs": sorted(definers.get(element_key(el), ()))[:4],
+                                }.items()
+                                if v is not None
                             }
                             for el in by_shot[b]
                         ]

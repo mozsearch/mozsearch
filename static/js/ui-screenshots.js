@@ -53,13 +53,22 @@ var UIScreenshots = new (class UIScreenshots {
     return `${this.base(tree)}/${data.shots[shot].image}`;
   }
 
+  /**
+   * An element's name, by its key: `#id`, or, for an element without an id,
+   * its Fluent id (`l10n:<id>`, see scripts/ui-screenshots.py's
+   * `element_key`), quoted.
+   */
+  label(key) {
+    return key.startsWith("l10n:") ? `"${key.slice(5)}"` : `#${key}`;
+  }
+
   describe(id, entry, data) {
     const shot = data.shots[entry.shot];
     const where = [
       entry.popup ? `in #${entry.popup}` : null,
       entry.doc ? `in ${entry.doc}` : null,
     ].filter(Boolean);
-    return `#${id}${entry.tag ? ` <${entry.tag}>` : ""} ${where.join(" ")} — ${shot.combo.join(", ")}`;
+    return `${this.label(id)}${entry.tag ? ` <${entry.tag}>` : ""} ${where.join(" ")} — ${shot.combo.join(", ")}`;
   }
 
   /**
@@ -105,7 +114,7 @@ var UIScreenshots = new (class UIScreenshots {
     const overlay = document.body.appendChild(document.createElement("div"));
     overlay.className = "ui-shot-lightbox";
     overlay.setAttribute("role", "dialog");
-    overlay.setAttribute("aria-label", `#${id} in a screenshot`);
+    overlay.setAttribute("aria-label", `${this.label(id)} in a screenshot`);
     const show = i => {
       overlay.textContent = "";
       const entry = entries[i];
@@ -166,9 +175,16 @@ var UIScreenshots = new (class UIScreenshots {
     }
   }
 
-  /** An element's id's (by its `UI_` symbol). */
+  /**
+   * An element's key, by its symbol: its id, by its `UI_` symbol, or, for
+   * an element without an id, its Fluent id's (`l10n:<id>`), by its message's
+   * `FTL_` symbol (ex: markup's `data-l10n-id`).
+   */
   idOf(sym) {
-    return sym?.startsWith("UI_") ? sym.slice(3) : null;
+    if (sym?.startsWith("UI_")) {
+      return sym.slice(3);
+    }
+    return sym?.startsWith("FTL_") ? `l10n:${sym.slice(4)}` : null;
   }
 
   /**
@@ -190,7 +206,7 @@ var UIScreenshots = new (class UIScreenshots {
       return;
     }
     this.loadedPageData = data;
-    for (const span of document.querySelectorAll("[data-symbols*='UI_']")) {
+    for (const span of document.querySelectorAll("[data-symbols*='UI_'], [data-symbols*='FTL_']")) {
       const ids = span.dataset.symbols.split(",").map(s => this.idOf(s)).filter(Boolean);
       const id = ids.find(i => data.elements[i]?.length);
       if (!id) {
@@ -321,9 +337,7 @@ class UIView {
     const elements = {};
     for (const [shot, shotElements] of Object.entries(data.elements)) {
       for (const element of shotElements) {
-        if (element.id) {
-          (elements[element.id] ||= []).push({ shot, rect: element.rect, tag: element.tag, popup: element.popup });
-        }
+        (elements[this.keyOf(element)] ||= []).push({ shot, rect: element.rect, tag: element.tag, popup: element.popup });
       }
     }
     UIScreenshots.loadedPageData = { meta: data.meta, shots: data.shots, elements };
@@ -357,6 +371,11 @@ class UIView {
     this.select(first, this.strip.children[names.indexOf(first)]);
   }
 
+  /** An element's key (see `UIScreenshots.label`). */
+  keyOf(element) {
+    return element.id || `l10n:${element.l10n}`;
+  }
+
   select(name, thumb) {
     for (const other of this.strip.children) {
       other.classList.toggle("selected", other === thumb);
@@ -385,10 +404,14 @@ class UIView {
       box.type = "button";
       // (A symbol, whose click is the context menu's; see context-menu.js's
       // `tryShowOnClick`.)
+      // (An element without an id is its Fluent message's, by its path
+      // from its nearest ancestor with an id.)
       box.className = "ui-view-box symbol";
-      box.dataset.symbols = `UI_${element.id}`;
-      box.title = `#${element.id}${element.tag ? ` <${element.tag}>` : ""}` +
-        (element.popup ? ` in #${element.popup}` : "");
+      box.dataset.symbols = element.id ? `UI_${element.id}` : `FTL_${element.l10n}`;
+      box.title = element.id
+        ? `#${element.id}${element.tag ? ` <${element.tag}>` : ""}`
+        : `${element.anchor ? `#${element.anchor} > ` : ""}${element.path} ("${element.l10n}")`;
+      box.title += element.popup ? ` in #${element.popup}` : "";
       box.style.left = `${Math.round(x * scale)}px`;
       box.style.top = `${Math.round(y * scale)}px`;
       box.style.width = `${Math.max(4, Math.round(w * scale))}px`;

@@ -1921,7 +1921,7 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
         const uiShots = window.UIScreenshots?.entriesFor(sym);
         if (uiShots) {
           jumpMenuItems.push(new MenuItem({
-            html: this.fmt("Show <strong>_</strong> in a screenshot", `#${uiShots.id}`),
+            html: this.fmt("Show <strong>_</strong> in a screenshot", UIScreenshots.label(uiShots.id)),
             action: () => {
               this.hide();
               UIScreenshots.lightbox(uiShots.id, uiShots.entries, uiShots.data, 0);

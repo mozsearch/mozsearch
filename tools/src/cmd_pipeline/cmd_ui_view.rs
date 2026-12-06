@@ -45,8 +45,15 @@ impl PipelineCommand for UIViewCommand {
             .flat_map(|shots| shots.values())
             .flat_map(|elements| elements.as_array())
             .flatten()
-            .filter_map(|element| element["id"].as_str())
-            .map(|id| ustr(&format!("UI_{}", id)))
+            // (An element's `UI_` symbol, or, without an id, its Fluent
+            // message's.)
+            .filter_map(
+                |element| match (element["id"].as_str(), element["l10n"].as_str()) {
+                    (Some(id), _) => Some(ustr(&format!("UI_{}", id))),
+                    (None, Some(l10n)) => Some(ustr(&format!("FTL_{}", l10n))),
+                    _ => None,
+                },
+            )
             .collect();
         syms.sort();
         syms.dedup();
