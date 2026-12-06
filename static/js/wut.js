@@ -574,6 +574,7 @@ class WutView {
       node.classList.add("wut-ui-shot");
       node.addEventListener("mouseenter", () => UIScreenshots.hoverSoon(node, id, found.data));
       node.addEventListener("mouseleave", () => UIScreenshots.unhoverSoon());
+      node.addEventListener("click", () => UIScreenshots.dismissHover());
     });
   }
 

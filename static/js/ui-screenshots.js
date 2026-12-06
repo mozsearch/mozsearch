@@ -214,22 +214,27 @@ var UIScreenshots = new (class UIScreenshots {
       }
       span.classList.add("ui-shot-has");
       span.addEventListener("mouseenter", () => this.hoverSoon(span, id, data));
-      span.addEventListener("mouseleave", () => {
-        this.dismissed = null;
-        this.unhoverSoon();
-      });
-      // (A click opens the context menu, which the crop would cover: it goes
-      // at once, and stays gone until the pointer leaves the id.)
-      span.addEventListener("click", () => this.dismissHover(span));
+      span.addEventListener("mouseleave", () => this.unhoverSoon());
+      // (A click opens the context menu, which the crop would cover.)
+      span.addEventListener("click", () => this.dismissHover());
     }
+  }
+
+  /**
+   * Whether the context menu is shown: crops aren't, while it is (ex: when
+   * the pointer goes from the menu back over the id it's for).
+   */
+  menuShown() {
+    return !!(window.ContextMenu?.menu && ContextMenu.active);
   }
 
   hoverSoon(span, id, data) {
     clearTimeout(this.hoverTimer);
-    if (this.dismissed === span) {
-      return;
-    }
-    this.hoverTimer = setTimeout(() => this.hover(span, id, data), 350);
+    this.hoverTimer = setTimeout(() => {
+      if (!this.menuShown()) {
+        this.hover(span, id, data);
+      }
+    }, 350);
   }
 
   unhoverSoon() {
@@ -237,11 +242,10 @@ var UIScreenshots = new (class UIScreenshots {
     this.hoverTimer = setTimeout(() => this.hoverCard?.remove(), 300);
   }
 
-  dismissHover(span) {
+  dismissHover() {
     clearTimeout(this.hoverTimer);
     this.hoverCard?.remove();
     this.hoverCard = null;
-    this.dismissed = span;
   }
 
   hover(span, id, data) {
