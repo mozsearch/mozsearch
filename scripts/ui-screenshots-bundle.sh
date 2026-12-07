@@ -27,7 +27,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 "$(dirname "$0")/ui-screenshots.py" --task "$TASK" --make-bundle "$WORK/bundle.tar.lz4" \
     --cache "$WORK/cache"
-aws s3 cp "$WORK/bundle.tar.lz4" "s3://searchfox.repositories/$KEY" --acl public-read
+aws s3 cp "$WORK/bundle.tar.lz4" "s3://searchfox.repositories/$KEY" --acl public-read --only-show-errors
 jq -n --arg task "$TASK" --arg revision "$REVISION" --arg bundle "$KEY" \
     '{task: $task, revision: $revision, bundle: $bundle}' \
     > "$CONFIG_REPO/$TREE/ui-screenshots.json"

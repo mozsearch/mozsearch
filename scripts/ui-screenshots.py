@@ -18,7 +18,7 @@ Usage:
   try's tasks keep for weeks), ex: searchfox.repositories's copy in S3; and
   which --make-bundle writes (see ui-screenshots-bundle.sh).
 - REV: the revision the screenshots are of (the try push's base), for the
-  staleness warning: the documents' files and those defining their elements
+  staleness note: the documents' files and those defining their elements
   which changed since then (in GIT_ROOT, at its HEAD).
 - URL_MAP: the tree's aliases/url-map.json (chrome:// and resource:// URLs'
   files; an about: page's underlying URL is in its annotation).
@@ -583,9 +583,12 @@ def main():
         except subprocess.CalledProcessError as e:
             print(f"WARNING: ui-screenshots: couldn't compare with {args.revision}: {e.stderr.strip()}")
             changed = []
+        # (A note, not a warning: the files change often enough that it
+        # would be in every run's warnings; see ui-screenshots-bundle.sh for
+        # refreshing the screenshots.)
         if changed:
             print(
-                f"WARNING: ui-screenshots: {len(changed)} of the screenshots' {len(watched)} "
+                f"ui-screenshots: note: {len(changed)} of the screenshots' {len(watched)} "
                 f"files changed since their revision {args.revision[:12]}, so they may show "
                 f"an older UI (a new try push of mozscreenshots would update them):"
             )
