@@ -1516,6 +1516,84 @@ impl PipelineCommand for TraverseCommand {
                 }
             }
 
+            // A root's events it receives, ex:
+            // ScreenshotsComponentChild::handleEvent's `case`s' DOM events,
+            // which a `switch` multiplexes: those of its crossref's
+            // `idl_syms` (the owners of the JS binding slots it fills) and its
+            // record's "receives" (see crossref.rs's) whose recv slots it is.
+            // In a callees traversal, the events, as leaves (their calls in
+            // its cases are theirs, which their own diagrams have); in a uses
+            // traversal, what calls it, the events, from their senders.  Only
+            // a root's, so that a diagram through such a function (ex: the
+            // callers of a call in its code which isn't in a `case`) doesn't
+            // fan out to all of its events.
+            if depth == 0 && matches!(self.args.edge.as_str(), "callees" | "uses") {
+                let sym_info = sym_node_set.get(&sym_id);
+                let mut candidates: Vec<Ustr> = sym_info
+                    .crossref_info
+                    .as_ref()
+                    .and_then(|ci| ci.idl_syms.clone())
+                    .unwrap_or_default();
+                candidates.extend(
+                    sym_info
+                        .get_structured()
+                        .and_then(|meta| meta.extra.get("receives"))
+                        .and_then(|events| events.as_array())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|event| event.as_str())
+                        .map(ustr),
+                );
+                let mut seen = HashSet::new();
+                candidates.retain(|event| seen.insert(*event));
+                for event in candidates {
+                    let (event_id, event_info) = sym_node_set
+                        .ensure_symbol(&event, server, next_depth)
+                        .await?;
+                    let receives = event_info.get_structured().is_some_and(|meta| {
+                        meta.kind == "event"
+                            && meta.binding_slots.iter().any(|slot| {
+                                slot.sym == sym
+                                    && slot.props.owner_lang == BindingOwnerLang::Event
+                                    && slot.props.slot_kind == BindingSlotKind::Recv
+                            })
+                    });
+                    let event_pretty = event_info
+                        .get_structured()
+                        .map(|meta| meta.pretty)
+                        .unwrap_or_else(|| ustr(""));
+                    if !receives || ignore_node_set.contains(&*event_pretty) {
+                        continue;
+                    }
+                    if self.args.edge == "callees" {
+                        sym_edge_set.ensure_edge_in_graph(
+                            sym_id.clone(),
+                            event_id,
+                            EdgeKind::IPC,
+                            vec![],
+                            &mut graph,
+                        );
+                        considered.insert(event);
+                        continue;
+                    }
+                    sym_edge_set.ensure_edge_in_graph(
+                        event_id,
+                        sym_id.clone(),
+                        EdgeKind::IPC,
+                        vec![],
+                        &mut graph,
+                    );
+                    if considered.insert(event) && next_depth < max_depth {
+                        to_traverse.push_back((
+                            event,
+                            event_pretty,
+                            next_depth,
+                            all_traversals_valid,
+                        ));
+                    }
+                }
+            }
+
             // Check whether we have any ontology shortcuts to handle.
             let sym_info = sym_node_set.get(&sym_id);
             if let Some(slots) = sym_info

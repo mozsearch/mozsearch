@@ -1,0 +1,13 @@
+---
+source: src/bin/test-index.rs
+expression: "&fb.contents"
+input_file: inputs/fancy/diagram/ui/calls_to__request_download__dot
+---
+digraph g {
+  node[shape=box fontname="Courier New" fontsize=10]
+  "DOMEVENT_Test:Download"[label="Test:Download"]
+  "TestSnapshotChild#requestDownload"[label="TestSnapshotChild#requestDownload"]
+  "DOMEVENT_Test:Download" -> "TestSnapshotChild#requestDownload"
+  "TestOverlay#downloadRegion"[label="TestOverlay#downloadRegion"]
+  "TestOverlay#downloadRegion" -> "DOMEVENT_Test:Download"
+}

@@ -1,0 +1,17 @@
+---
+source: src/bin/test-index.rs
+expression: "&fb.contents"
+input_file: inputs/fancy/diagram/ui/calls_to__handle_event__dot
+---
+digraph g {
+  node[shape=box fontname="Courier New" fontsize=10]
+  "DOMEVENT_Test:Cancel"[label="Test:Cancel"]
+  "TestSnapshotChild#handleEvent"[label="TestSnapshotChild#handleEvent"]
+  "DOMEVENT_Test:Cancel" -> "TestSnapshotChild#handleEvent"
+  "DOMEVENT_Test:Download"[label="Test:Download"]
+  "DOMEVENT_Test:Download" -> "TestSnapshotChild#handleEvent"
+  "TestOverlay#cancel"[label="TestOverlay#cancel"]
+  "TestOverlay#cancel" -> "DOMEVENT_Test:Cancel"
+  "TestOverlay#downloadRegion"[label="TestOverlay#downloadRegion"]
+  "TestOverlay#downloadRegion" -> "DOMEVENT_Test:Download"
+}

@@ -14,7 +14,7 @@ input_file: inputs/crossref/ui/messages__json
             "path_kind": "normal",
             "lines": [
               {
-                "lno": 28,
+                "lno": 39,
                 "bounds": [
                   23,
                   44
@@ -24,7 +24,7 @@ input_file: inputs/crossref/ui/messages__json
                 "contextsym": "TestSnapshotChild#requestDownload"
               },
               {
-                "lno": 35,
+                "lno": 50,
                 "bounds": [
                   6,
                   27
@@ -86,7 +86,7 @@ input_file: inputs/crossref/ui/messages__json
             "path_kind": "normal",
             "lines": [
               {
-                "lno": 14,
+                "lno": 18,
                 "bounds": [
                   45,
                   58
@@ -96,7 +96,7 @@ input_file: inputs/crossref/ui/messages__json
                 "contextsym": "TestOverlay#downloadRegion"
               },
               {
-                "lno": 21,
+                "lno": 29,
                 "bounds": [
                   6,
                   19

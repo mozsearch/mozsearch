@@ -1633,6 +1633,11 @@ fn read_analysis_files(
     // many symbols (ex: a function notifying observers of several topics).
     all_use_slots.sort();
     all_use_slots.dedup();
+    // (And the events each receives, by its record's "receives", ex: a
+    // `handleEvent`'s `case`s' DOM events, an observer's topics, which aren't
+    // its callees (see `callees_items`), for diagrams of what it multiplexes;
+    // see cmd_traverse.rs's.)
+    let mut receives: BTreeMap<Ustr, BTreeSet<Ustr>> = BTreeMap::new();
     for (sym, pretty, slotted_sym, slot_kind, slot_lang) in all_use_slots {
         let owner = meta_table
             .entry(sym)
@@ -1647,6 +1652,14 @@ fn read_analysis_files(
             },
             pretty: None,
         });
+        if slot_kind == BindingSlotKind::Recv {
+            receives.entry(slotted_sym).or_default().insert(sym);
+        }
+    }
+    for (slotted_sym, events) in receives {
+        if let Some(meta) = meta_table.get_mut(&slotted_sym) {
+            meta.extra.insert("receives".to_string(), serde_json::json!(events));
+        }
     }
 
     // C++ namespaces' structured records (the clang plugin's would be one for
