@@ -22,6 +22,7 @@ use crate::{
     dataflow::summary::Category,
     file_format::{
         analysis::{BindingOwnerLang, BindingSlotKind, OntologySlotKind, PathSearchResult},
+        crossref::Callee,
         ontology_mapping::{label_to_badge_info, pointer_kind_to_badge_info},
     },
 };
@@ -1305,6 +1306,9 @@ impl PipelineCommand for TraverseCommand {
                         .is_some_and(|meta| meta.kind == "ui");
                 let ui_symbol = sym_info.symbol;
                 let mut skip_after_slots = is_ui_element && self.args.edge == "uses";
+                // (An event's receivers the diagram has, for its calls in
+                // their cases; see `case_callees`.)
+                let mut receivers: HashSet<Ustr> = HashSet::new();
                 for slot in &slots {
                     if is_ui_element
                         && (self.args.edge != "uses"
@@ -1378,6 +1382,9 @@ impl PipelineCommand for TraverseCommand {
                     }
 
                     if outbound_edge {
+                        if slot.props.slot_kind == BindingSlotKind::Recv {
+                            receivers.insert(slot.sym);
+                        }
                         sym_edge_set.ensure_edge_in_graph(
                             sym_id.clone(),
                             rel_id,
@@ -1439,6 +1446,68 @@ impl PipelineCommand for TraverseCommand {
                             next_depth,
                             all_traversals_valid,
                         ));
+                    }
+                }
+                // (An event's calls in its receivers' cases are theirs, ex:
+                // ScreenshotsComponentChild::handleEvent's `case
+                // "Screenshots:Download": this.requestDownloadScreenshot(...)`,
+                // whose use's context is the event (see the claims' case
+                // regions), rather than its own callees, which are its
+                // receivers.  And they're at the receivers' depth, as their
+                // handling of it, so that a diagram of only its receivers,
+                // ex: a wut diagram's, has them too.)
+                if self.args.edge == "callees" && !receivers.is_empty() {
+                    let sym_info = sym_node_set.get(&sym_id);
+                    let uses: Vec<(Ustr, u32, Ustr)> = sym_info
+                        .crossref_info
+                        .as_ref()
+                        .and_then(|ci| ci.uses.as_ref())
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|hits| {
+                            hits.lines
+                                .iter()
+                                .map(move |line| (hits.path, line.lineno, line.contextsym))
+                        })
+                        .collect();
+                    let callees = sym_info
+                        .crossref_info
+                        .as_ref()
+                        .and_then(|ci| ci.callees.clone())
+                        .unwrap_or_default();
+                    for (receiver, callee, jump) in case_callees(&uses, &receivers, &callees) {
+                        let (callee_id, callee_info) = sym_node_set
+                            .ensure_symbol(&callee, server, next_depth)
+                            .await?;
+                        if !callee_info.is_callable() || callee_info.has_label("calls-diagram:skip")
+                        {
+                            continue;
+                        }
+                        let callee_pretty = callee_info
+                            .get_structured()
+                            .map(|meta| meta.pretty)
+                            .unwrap_or_else(|| ustr(""));
+                        if ignore_node_set.contains(&*callee_pretty) {
+                            continue;
+                        }
+                        let (receiver_id, _) = sym_node_set
+                            .ensure_symbol(&receiver, server, next_depth)
+                            .await?;
+                        sym_edge_set.ensure_edge_in_graph(
+                            receiver_id,
+                            callee_id,
+                            EdgeKind::Default,
+                            vec![EdgeDetail::Jump(jump)],
+                            &mut graph,
+                        );
+                        if considered.insert(callee) && next_depth < max_depth {
+                            to_traverse.push_back((
+                                callee,
+                                callee_pretty,
+                                next_depth,
+                                all_traversals_valid,
+                            ));
+                        }
                     }
                 }
                 if skip_after_slots {
@@ -2542,6 +2611,40 @@ async fn ui_container(server: &(dyn AbstractServer + Send + Sync), sym: Ustr) ->
     None
 }
 
+/// An event's calls in its receivers' cases (see the traversal's), as each's
+/// receiver, callee and jump: its callees (crossref's, whose uses' contexts
+/// are the event, ex: `case "Screenshots:Download":
+/// this.requestDownloadScreenshot(...)`'s), each by the receiver whose use of
+/// the event (its `case`'s, or its test's, `uses`: path, line and context) is
+/// the last before the call in the call's file; none for a call no receiver
+/// has a use before (ex: a receiver the diagram left out, as test code).
+fn case_callees(
+    uses: &[(Ustr, u32, Ustr)],
+    receivers: &HashSet<Ustr>,
+    callees: &[Callee],
+) -> Vec<(Ustr, Ustr, String)> {
+    let mut found = vec![];
+    for callee in callees {
+        let Some((path, lines)) = callee.jump.rsplit_once('#') else {
+            continue;
+        };
+        let Some(line) = lines.split(',').filter_map(|l| l.parse::<u32>().ok()).min() else {
+            continue;
+        };
+        let receiver = uses
+            .iter()
+            .filter(|(p, l, context)| {
+                p.as_str() == path && *l < line && receivers.contains(context)
+            })
+            .max_by_key(|(_, l, _)| *l)
+            .map(|(_, _, context)| *context);
+        if let Some(receiver) = receiver {
+            found.push((receiver, callee.sym, callee.jump.clone()));
+        }
+    }
+    found
+}
+
 /// Whether a symbol is js-analyze's bare name's (`#name`: every `.name`'s,
 /// in any file), not a function's.
 fn is_js_analyze_name(sym: &str) -> bool {
@@ -2693,6 +2796,58 @@ async fn js_name_callers(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
+    use ustr::ustr;
+
+    use crate::file_format::crossref::Callee;
+
+    #[test]
+    fn test_case_callees() {
+        // ScreenshotsComponentChild::handleEvent's `case
+        // "Screenshots:Download":` (line 147, its use of the event) and its
+        // `this.requestDownloadScreenshot(event.detail.region);` (148, whose
+        // context is the event): the receiver's call.  Another file's call,
+        // whose receiver's use is after it, and one whose receiver the
+        // diagram left out, have none.
+        let path = ustr("browser/actors/ScreenshotsComponentChild.sys.mjs");
+        let other = ustr("browser/actors/Other.sys.mjs");
+        let receiver = ustr("S_js_typescript_ScreenshotsComponentChild#handleEvent().");
+        let test = ustr("S_js_typescript_test#handleEvent().");
+        let uses = [
+            (path, 147, receiver),
+            (
+                ustr("browser/components/screenshots/Overlay.sys.mjs"),
+                1394,
+                ustr("send"),
+            ),
+            (other, 30, receiver),
+            (ustr("test.js"), 5, test),
+        ];
+        let callee = |sym: &str, jump: &str| Callee {
+            jump: jump.to_string(),
+            kind: ustr("method"),
+            pretty: None,
+            sym: ustr(sym),
+            tree: None,
+            implements: false,
+        };
+        let callees = [
+            callee("requestDownloadScreenshot", &format!("{}#148", path)),
+            callee("early", &format!("{}#10", other)),
+            callee("tested", "test.js#6"),
+        ];
+        let receivers: HashSet<_> = [receiver].into_iter().collect();
+        assert_eq!(
+            super::case_callees(&uses, &receivers, &callees),
+            vec![(
+                receiver,
+                ustr("requestDownloadScreenshot"),
+                format!("{}#148", path)
+            )]
+        );
+    }
+
     #[test]
     fn test_js_receiver_names() {
         // A JS use's receiver, and whether it names an owner, as Gecko names

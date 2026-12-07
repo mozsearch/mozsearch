@@ -581,6 +581,10 @@ class DiagramMenuSection extends MenuItem {
     // The test whose JS environments the page is about, which its calls
     // diagrams are of (their `test:` terms; see `testContext`).
     this.test = options.test;
+    // An event (ex: an observer topic, a DOM event, an actor message), which
+    // has a wut diagram: what sends it, on which platforms, and what
+    // receives it (see wut.js).
+    this.isEvent = options.isEvent;
 
     this.links = [];
 
@@ -730,6 +734,23 @@ class DiagramMenuSection extends MenuItem {
       link.append("Calls from");
       link.title = `Calls diagram from ${this.pretty}`;
       link.setAttribute("aria-label", `Calls diagram from ${this.pretty}`);
+      buttons.append(link);
+
+      this.links.push(link);
+    }
+    if (this.isEvent) {
+      const quote = value => `'${value.replace(/[\\']/g, c => `\\${c}`)}'`;
+      const link = document.createElement("a");
+      link.classList.add("contextmenu-button");
+      link.setAttribute("role", "menuitem");
+      link.href = queryUrl(this.tree, `wut-sym:${quote(this.sym)}`);
+      link.addEventListener("keydown", event => {
+        this.onKeyDown(event, menu, link, pos);
+      });
+      link.append("Wut");
+      const title = `Wut diagram of ${this.pretty}: what sends it, on which platforms, and what receives it`;
+      link.title = title;
+      link.setAttribute("aria-label", title);
       buttons.append(link);
 
       this.links.push(link);
@@ -2578,6 +2599,7 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
               // a test's functions', ex: run_test, its other tests'.)
               bySym: jumpref?.meta?.implKind === "spec" || !!testContext(),
               test: testContext(),
+              isEvent: jumpref?.meta?.kind === "event",
               confidence,
             }));
 
