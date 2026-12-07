@@ -86,7 +86,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown__json
     "uses": {
       "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs": [
         {
-          "follow": null,
+          "follows": [],
           "event": "test-shutdown",
           "slot": "recv",
           "how": "observer topic",
@@ -101,7 +101,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown__json
       ],
       "_ZN13observer_test8ShutdownEPNS_15ObserverServiceE": [
         {
-          "follow": null,
+          "follows": [],
           "event": "test-shutdown",
           "slot": "send",
           "how": "observer topic",
@@ -116,7 +116,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_shutdown__json
       ],
       "_ZZN13observer_test12ShutdownSoonEPNS_15ObserverServiceEENK3$_0clES1_": [
         {
-          "follow": null,
+          "follows": [],
           "event": "test-shutdown",
           "slot": "send",
           "how": "observer topic",

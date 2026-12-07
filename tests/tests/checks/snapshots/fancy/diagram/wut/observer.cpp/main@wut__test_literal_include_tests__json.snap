@@ -82,7 +82,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
     "uses": {
       "Observer#notify": [
         {
-          "follow": null,
+          "follows": [],
           "event": "test-literal",
           "slot": "send",
           "how": "observer topic",
@@ -97,7 +97,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
       ],
       "Observer#observe": [
         {
-          "follow": null,
+          "follows": [],
           "event": "test-literal",
           "slot": "recv",
           "how": "observer topic",
@@ -112,7 +112,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
       ],
       "_ZN13observer_test25NotifyTestLiteralFromTestEPNS_15ObserverServiceE": [
         {
-          "follow": null,
+          "follows": [],
           "event": "test-literal",
           "slot": "send",
           "how": "observer topic",
@@ -127,7 +127,7 @@ input_file: inputs/fancy/diagram/wut/observer.cpp/wut__test_literal_include_test
       ],
       "_ZN13observer_test8Observer7ObserveEPNS_8SupportsEPKcPKDs": [
         {
-          "follow": null,
+          "follows": [],
           "event": "test-literal",
           "slot": "recv",
           "how": "observer topic",

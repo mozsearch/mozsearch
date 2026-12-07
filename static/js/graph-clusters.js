@@ -970,11 +970,13 @@ Graph.prototype.drawClusterEdges = function (root) {
     return groups.get(edge);
   };
   // (A stub is on the block's item that's shown, its collapsed cluster's if
-  // it's in one, and none if that's the drawn edge's end there.)
+  // it's in one, and none if that's the drawn edge's end there; its tooltip
+  // says what the edge carries, if the view says, ex: wut.js's events.)
   const stub = (edge, block, side, title, end = null) => {
     const item = shownItemOf(block);
     if (item !== end) {
-      pending.push({ edge, block: item, side, title });
+      const carries = this.options.edgeLabel?.(edge);
+      pending.push({ edge, block: item, side, title: carries ? `${title}: ${carries}` : title });
     }
   };
 
@@ -1082,7 +1084,11 @@ Graph.prototype.drawClusterEdges = function (root) {
 
   // (One stub for each block's side, with how many edges it stands for and
   // their ends in its tooltip; each edge's group has its own copy, for
-  // hovering.)
+  // hovering.  As the edges' parallel colored lines, if the view colors
+  // them (see `edgeColors`): each color's line in its place among the
+  // side's, an edge's copy only its own colors', and its end as wide as
+  // they are.)
+  const colorKey = color => `${color.stroke}|${color.dash || ""}`;
   const sides = new Map();
   for (const { edge, block, side, title } of pending) {
     const key = `${isBlock(block) ? "b" : "c"}${block.id}:${side}`;
@@ -1097,18 +1103,39 @@ Graph.prototype.drawClusterEdges = function (root) {
     const y1 = side === "down" ? y0 + STUB_LENGTH : y0 - STUB_LENGTH;
     const titles = [...new Set(entries.map(entry => entry.title))];
     const tooltip = titles.slice(0, 12).join("\n") + (titles.length > 12 ? `\n… and ${titles.length - 12} more` : "");
+    const sideColors = this.options.edgeColors?.(entries.map(entry => entry.edge)) || [];
+    const offsets = new Map(sideColors.map((color, k) =>
+      [colorKey(color), (k - (sideColors.length - 1) / 2) * EDGE_LINE_GAP]));
+    const half = sideColors.length > 1 ? ((sideColors.length - 1) / 2) * EDGE_LINE_GAP : 0;
     for (const { edge } of entries) {
       const g = groupOf(edge);
-      const line = svgElement("path", { d: `M ${x} ${y0} L ${x} ${y1}` }, "interactive-graph-edge", "interactive-graph-stub");
-      const tip = svgElement("circle", { cx: x, cy: y1, r: 2.5 }, "interactive-graph-stub-end");
+      const colors = sideColors.length ? this.options.edgeColors([edge]) : [];
+      for (const color of colors.length ? colors : [null]) {
+        const dx = color ? offsets.get(colorKey(color)) ?? 0 : 0;
+        const line = svgElement("path", { d: `M ${x + dx} ${y0} L ${x + dx} ${y1}` },
+                                "interactive-graph-edge", "interactive-graph-stub");
+        if (color) {
+          line.classList.add("interactive-graph-edge-colored");
+          line.style.stroke = color.stroke;
+          line.style.strokeDasharray = color.dash || "none";
+        }
+        g.append(line);
+      }
+      // (A circle, or a pill across its lines.)
+      const tip = svgElement("rect", {
+        x: x - half - 2.5, y: y1 - 2.5, width: 2 * half + 5, height: 5, rx: 2.5,
+      }, "interactive-graph-stub-end");
+      if (sideColors.length === 1) {
+        tip.style.stroke = sideColors[0].stroke;
+      }
       const titleNode = svgElement("title");
       titleNode.textContent = tooltip;
       tip.append(titleNode);
-      g.append(line, tip);
+      g.append(tip);
     }
     if (entries.length > 1) {
       const count = svgElement("text", {
-        x: x + 5,
+        x: x + half + 5,
         y: side === "down" ? y1 + 4 : y1 - 1,
       }, "interactive-graph-stub-count");
       count.textContent = String(entries.length);

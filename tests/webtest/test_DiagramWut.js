@@ -42,6 +42,11 @@ add_task(async function test_DiagramWut() {
   ok(!block("Shutdown").hidden, "until the box's toggle opens it");
   ok(!doc.querySelector(".interactive-graph-cluster-lane.interactive-graph-cluster-collapsed"),
      "and the box isn't collapsed");
+  // (Its notifications' data is nullptr, which there's no trace of, so its
+  // code is its notifying lines.)
+  const code = doc.querySelector(".interactive-graph-cluster-lane .wut-trace-link");
+  ok(/\/source\/observer\/observer\.cpp#(40|52)$/.test(code?.getAttribute("href") || ""),
+     "whose header links to its code, its notifying lines");
 });
 
 // A wut diagram's node's context menu goes to its uses of the events; and

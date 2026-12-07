@@ -98,10 +98,12 @@ input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
     "uses": {
       "#leakedURL": [
         {
-          "follow": {
-            "sym": "#URL",
-            "direction": "backward"
-          },
+          "follows": [
+            {
+              "sym": "#URL",
+              "direction": "backward"
+            }
+          ],
           "event": "blob URL",
           "slot": "use",
           "how": "return",
@@ -114,7 +116,7 @@ input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
           ]
         },
         {
-          "follow": null,
+          "follows": [],
           "event": "blob URL",
           "slot": "send",
           "how": "new",
@@ -129,10 +131,12 @@ input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
       ],
       "Thumbnail#hide": [
         {
-          "follow": {
-            "sym": "#url",
-            "direction": "backward"
-          },
+          "follows": [
+            {
+              "sym": "#url",
+              "direction": "backward"
+            }
+          ],
           "event": "blob URL",
           "slot": "recv",
           "how": "revokes",
@@ -147,10 +151,12 @@ input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
       ],
       "Thumbnail#show": [
         {
-          "follow": {
-            "sym": "#url",
-            "direction": "forward"
-          },
+          "follows": [
+            {
+              "sym": "#url",
+              "direction": "forward"
+            }
+          ],
           "event": "blob URL",
           "slot": "send",
           "how": "new",
@@ -165,10 +171,12 @@ input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
       ],
       "Thumbnail#showIcon": [
         {
-          "follow": {
-            "sym": "3-4",
-            "direction": "forward"
-          },
+          "follows": [
+            {
+              "sym": "3-4",
+              "direction": "forward"
+            }
+          ],
           "event": "blob URL",
           "slot": "send",
           "how": "new",
@@ -181,10 +189,12 @@ input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
           ]
         },
         {
-          "follow": {
-            "sym": "3-4",
-            "direction": "backward"
-          },
+          "follows": [
+            {
+              "sym": "3-4",
+              "direction": "backward"
+            }
+          ],
           "event": "blob URL",
           "slot": "use",
           "how": "img.src =",
@@ -197,10 +207,12 @@ input_file: inputs/fancy/diagram/wut/blob/wut__blob_split__json
           ]
         },
         {
-          "follow": {
-            "sym": "3-4",
-            "direction": "backward"
-          },
+          "follows": [
+            {
+              "sym": "3-4",
+              "direction": "backward"
+            }
+          ],
           "event": "blob URL",
           "slot": "recv",
           "how": "img's load listener revokes",

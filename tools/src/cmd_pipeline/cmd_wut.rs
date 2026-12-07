@@ -38,6 +38,7 @@ use crate::{
     file_format::{
         analysis::{BindingOwnerLang, BindingSlotKind},
         crossref::CrossrefData,
+        local_symbols::parameter_symbol,
         repo_data_ingestion::ALL_PLATFORMS,
     },
 };
@@ -161,14 +162,17 @@ fn carried_events(
 }
 
 /// A source record of a value (a local's, argument's, field's or
-/// property's, by its syntax), or of an event's use: its line, columns and
-/// symbol (the first of its symbols).
+/// property's, by its syntax, or a C++ local's or parameter's, whose syntax
+/// is empty, by its pretty name, "variable data"), or of an event's use: its
+/// line, columns, symbol (the first of its symbols) and name (its pretty
+/// name's last part, ex: "mLinkUp", of "field nsNetworkLinkService::mLinkUp").
 struct SourceValue {
     lno: u32,
     start: u32,
     end: u32,
     sym: Ustr,
     value: bool,
+    name: String,
 }
 
 impl SourceValue {
@@ -178,18 +182,22 @@ impl SourceValue {
         let (start, end) = cols.split_once('-')?;
         let sym = record["sym"].as_str()?.split(',').next()?;
         let syntax = record["syntax"].as_str().unwrap_or_default();
+        let pretty = record["pretty"].as_str().unwrap_or_default();
         let value = syntax.split(',').any(|kind| {
             matches!(
                 kind,
                 "field" | "var" | "variable" | "local" | "arg" | "prop" | "param"
             )
-        });
+        }) || (syntax.is_empty() && pretty.starts_with("variable "));
+        let name = pretty.split_once(' ').map_or(pretty, |(_, name)| name);
+        let name = name.rsplit("::").next().unwrap_or(name);
         Some(SourceValue {
             lno: lno.parse().ok()?,
             start: start.parse().ok()?,
             end: end.parse().ok()?,
             sym: ustr(sym),
             value,
+            name: name.rsplit('.').next().unwrap_or(name).to_string(),
         })
     }
 }
@@ -288,6 +296,148 @@ fn value_place(
             between.contains('=') && !between.contains("==") && !between.contains("=>")
         })
         .map(|value| (value.sym, "forward"))
+}
+
+/// Where an observer notification's payload is, to follow in its code (see
+/// wut.js's trace links), as its values' symbols, directions and names:
+/// - a sender's (a notifying call's) arguments after the topic (its data),
+///   on the line, to the call's closing parenthesis, or on the next line if
+///   it's still open (ex: `NotifyObservers(NS_NETWORK_LINK_TOPIC, event)`'s
+///   `event`, `mLinkUp ? NS_NETWORK_LINK_DATA_UP : ...`'s `mLinkUp`), and
+///   the argument before it (its subject, ex: `notifyObservers(window,
+///   "topic")`'s `window`), backward, where they come from;
+/// - a receiver's (an observing function's, `func`'s) data and subject
+///   parameters, which are those after and before its topic's (the topic
+///   test's, ex: `!strcmp(aTopic, NS_NETWORK_LINK_TOPIC)`'s `aTopic`), or,
+///   in a JS `switch`'s `case`, the third and first, as `observe(subject,
+///   topic, data)`'s, forward from the line, where they go, if the topic's
+///   branch uses them (after the line, before the next topic's test, ex:
+///   not DoHController's `data`, which only its pref topic's `case` uses):
+///   C++'s parameters by their symbols (see
+///   `parameter_symbol`), scip's (JS's in TypeScript's analysis) by theirs,
+///   `<function>(<name>)`.
+/// Not a constant's (ex: `NS_NETWORK_LINK_DATA_CHANGED`), which its line
+/// shows, nor JS's without TypeScript's analysis (ex: js-analyze's locals),
+/// which dataflow doesn't follow.
+fn observer_follows(
+    values: &[SourceValue],
+    event: Ustr,
+    func: Ustr,
+    lno: u32,
+    line: &str,
+    bounds: (u32, u32),
+    received: bool,
+) -> Vec<(Ustr, &'static str, String)> {
+    let on_line: Vec<&SourceValue> = values.iter().filter(|value| value.lno == lno).collect();
+    let Some(use_) = on_line.iter().find(|value| value.sym == event) else {
+        return vec![];
+    };
+    let Some(indent) = use_.start.checked_sub(bounds.0) else {
+        return vec![];
+    };
+    let text = |from: u32, to: u32| {
+        line.get(from.saturating_sub(indent) as usize..to.saturating_sub(indent) as usize)
+            .unwrap_or_default()
+    };
+    if received {
+        let params: Vec<Ustr> = if func.starts_with("S_") {
+            // (scip's, in the order they're defined.)
+            let mut params: Vec<&SourceValue> = values
+                .iter()
+                .filter(|value| {
+                    value.sym.strip_prefix(func.as_str()).is_some_and(|rest| {
+                        rest.starts_with('(') && rest.ends_with(')') && !rest.contains("().")
+                    })
+                })
+                .collect();
+            params.sort_by_key(|value| (value.lno, value.start));
+            let mut seen = HashSet::new();
+            params
+                .into_iter()
+                .filter(|value| seen.insert(value.sym))
+                .map(|value| value.sym)
+                .collect()
+        } else {
+            (0..8).map(|i| ustr(&parameter_symbol(&func, i))).collect()
+        };
+        let topic = params
+            .iter()
+            .position(|param| {
+                on_line
+                    .iter()
+                    .any(|value| value.sym == *param && value.end <= use_.start)
+            })
+            .or_else(|| (line.trim_start().starts_with("case ") && params.len() >= 3).then_some(1));
+        let Some(topic) = topic else {
+            return vec![];
+        };
+        // (Its branch: to the next topic's test, an `else if`'s or a
+        // `case`'s, but the next line's, as a condition's second line, or
+        // a `case` falling through to the next.)
+        let branch_end = values
+            .iter()
+            .filter(|value| value.sym.starts_with("OBSTOPIC_") && value.lno >= lno + 2)
+            .map(|value| value.lno)
+            .min()
+            .unwrap_or(u32::MAX);
+        return [topic + 1, topic.wrapping_sub(1)]
+            .into_iter()
+            .filter_map(|i| params.get(i))
+            .filter_map(|param| {
+                values
+                    .iter()
+                    .find(|value| {
+                        value.sym == *param
+                            && value.lno < branch_end
+                            && (value.lno > lno || (value.lno == lno && value.start >= use_.end))
+                    })
+                    .map(|value| (*param, "forward", value.name.clone()))
+            })
+            .collect();
+    }
+    // (The call's arguments after the topic, to its closing parenthesis.)
+    let after = line
+        .get(use_.end.saturating_sub(indent) as usize..)
+        .unwrap_or_default();
+    let mut depth = 1;
+    let mut close = None;
+    for (i, c) in after.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(use_.end + i as u32);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut args: Vec<&SourceValue> = values
+        .iter()
+        .filter(|value| value.value && value.sym != event)
+        .filter(|value| match close {
+            Some(close) => value.lno == lno && value.start >= use_.end && value.end <= close,
+            None => (value.lno == lno && value.start >= use_.end) || value.lno == lno + 1,
+        })
+        .collect();
+    args.sort_by_key(|value| (value.lno, value.start));
+    // (Its subject: the value before it with only a comma between.)
+    let subject = on_line
+        .iter()
+        .filter(|value| value.value && value.end <= use_.start)
+        .max_by_key(|value| value.end)
+        .filter(|value| {
+            let between = text(value.end, use_.start);
+            between.contains(',') && between.chars().all(|c| c == ',' || c.is_whitespace())
+        });
+    let mut seen = HashSet::new();
+    args.into_iter()
+        .chain(subject.copied())
+        .filter(|value| seen.insert(value.sym))
+        .map(|value| (value.sym, "backward", value.name.clone()))
+        .collect()
 }
 
 /// A UI element's (`UI_<id>`'s; see ui_markup.toml) tag, label, container and
@@ -1058,28 +1208,45 @@ impl PipelineCommand for WutCommand {
             output.graphs[0]["nodes"] = json!(nodes);
             split_json = Some(json_splits);
         }
-        // (And where each use's value is, for following it in its code; see
-        // `value_place`.)
+        // (And where each use's values are, for following them in its code:
+        // an observer notification's payload, see `observer_follows`, or a
+        // made value, see `value_place`.)
         let mut uses_json: BTreeMap<Ustr, Vec<Value>> = BTreeMap::new();
         for use_ in &uses {
             let event_sym = events[use_.event].symbol;
             // (A used value's comes from what's used, ex: `img.src = url`'s
             // `url`, as a revoked one's.)
-            let follow = file_values
-                .get(&use_.path)
-                .and_then(|values| {
-                    value_place(
-                        values,
-                        event_sym,
-                        use_.lno,
-                        &use_.line,
-                        use_.bounds,
-                        matches!(use_.stage(), "recv" | "use"),
-                    )
+            let received = matches!(use_.stage(), "recv" | "use");
+            let follows: Vec<Value> = match file_values.get(&use_.path) {
+                None => vec![],
+                Some(values) if event_kind(&event_sym) == "OBSTOPIC" => observer_follows(
+                    values,
+                    event_sym,
+                    use_.sym,
+                    use_.lno,
+                    &use_.line,
+                    use_.bounds,
+                    received,
+                )
+                .into_iter()
+                .map(|(sym, direction, name)| {
+                    json!({ "sym": sym, "direction": direction, "name": name })
                 })
-                .map(|(sym, direction)| json!({ "sym": sym, "direction": direction }));
+                .collect(),
+                Some(values) => value_place(
+                    values,
+                    event_sym,
+                    use_.lno,
+                    &use_.line,
+                    use_.bounds,
+                    received,
+                )
+                .into_iter()
+                .map(|(sym, direction)| json!({ "sym": sym, "direction": direction }))
+                .collect(),
+            };
             uses_json.entry(use_.sym).or_default().push(json!({
-                "follow": follow,
+                "follows": follows,
                 "event": events[use_.event].get_pretty(),
                 "slot": use_.stage(),
                 "how": use_.how,
@@ -1306,13 +1473,244 @@ mod tests {
     use super::*;
 
     fn value(lno: u32, start: u32, end: u32, sym: &str, value: bool) -> SourceValue {
+        named(lno, start, end, sym, value, sym)
+    }
+
+    fn named(lno: u32, start: u32, end: u32, sym: &str, value: bool, name: &str) -> SourceValue {
         SourceValue {
             lno,
             start,
             end,
             sym: ustr(sym),
             value,
+            name: name.to_string(),
         }
+    }
+
+    #[test]
+    fn test_source_value_names() {
+        // C++'s locals and parameters (whose syntax is empty) are values, by
+        // their pretty names; fields and scip's arguments are by their
+        // syntax; their names are their pretty names' last parts.
+        let of = |record: Value| {
+            let value = SourceValue::of(&record).unwrap();
+            (value.value, value.name)
+        };
+        assert_eq!(
+            of(json!({"loc": "01481:37-41", "source": 1, "syntax": "",
+                      "pretty": "variable data", "sym": "V_2dfd14c6f8615baf_2"})),
+            (true, "data".to_string())
+        );
+        assert_eq!(
+            of(
+                json!({"loc": "01039:41-48", "source": 1, "syntax": "field,use",
+                      "pretty": "field nsNetworkLinkService::mLinkUp",
+                      "sym": "F_<T_nsNetworkLinkService>_mLinkUp"})
+            ),
+            (true, "mLinkUp".to_string())
+        );
+        assert_eq!(
+            of(
+                json!({"loc": "00830:26-30", "source": 1, "syntax": "def,arg", "pretty": "arg data",
+                      "sym": "S_js_typescript_a.sys.mjs/DoHController.observe().(data)"})
+            ),
+            (true, "data".to_string())
+        );
+        assert_eq!(
+            of(
+                json!({"loc": "01536:28-49", "source": 1, "syntax": "macro,use",
+                      "pretty": "macro NS_NETWORK_LINK_TOPIC", "sym": "M_cabd191effc93b6"})
+            ),
+            (false, "NS_NETWORK_LINK_TOPIC".to_string())
+        );
+    }
+
+    #[test]
+    fn test_observer_follows() {
+        let event = ustr("OBSTOPIC_network@3Alink@2Dstatus@2Dchanged");
+        let topic = "OBSTOPIC_network@3Alink@2Dstatus@2Dchanged";
+        // nsIOService::Observe's `  } else if (!strcmp(topic,
+        // NS_NETWORK_LINK_TOPIC)) {` and `    OnNetworkLinkEvent(
+        // NS_ConvertUTF16toUTF8(data).get());`: its data parameter (the one
+        // after its topic's), forward; not its subject, which it doesn't use
+        // after the line.  (The parameters' symbols are the indexer's, ex:
+        // `V_2dfd14c6f8615baf_2`.)
+        let observe = ustr("_ZN7mozilla3net11nsIOService7ObserveEP11nsISupportsPKcPKDs");
+        assert_eq!(parameter_symbol(&observe, 2), "V_2dfd14c6f8615baf_2");
+        let observing = [
+            named(1480, 34, 41, "V_2dfd14c6f8615baf_0", true, "subject"),
+            named(1480, 55, 60, "V_2dfd14c6f8615baf_1", true, "topic"),
+            named(1481, 37, 41, "V_2dfd14c6f8615baf_2", true, "data"),
+            named(1536, 21, 26, "V_2dfd14c6f8615baf_1", true, "topic"),
+            value(1536, 28, 49, topic, false),
+            named(1537, 45, 49, "V_2dfd14c6f8615baf_2", true, "data"),
+        ];
+        assert_eq!(
+            observer_follows(
+                &observing,
+                event,
+                observe,
+                1536,
+                "} else if (!strcmp(topic, NS_NETWORK_LINK_TOPIC)) {",
+                (26, 47),
+                true
+            ),
+            vec![(ustr("V_2dfd14c6f8615baf_2"), "forward", "data".to_string())]
+        );
+        // `  if (!strcmp(aTopic, NS_NETWORK_LINK_TOPIC) && mSettings) {`, of
+        // an observer which doesn't use its data: nothing (not `mSettings`).
+        let proxy = ustr("_ZN19NetworkLinkObserver7ObserveEP11nsISupportsPKcPKDs");
+        let settings = [
+            named(98, 15, 21, &parameter_symbol(&proxy, 1), true, "aTopic"),
+            value(98, 23, 44, topic, false),
+            named(
+                98,
+                49,
+                58,
+                "F_<T_NetworkLinkObserver>_mSettings",
+                true,
+                "mSettings",
+            ),
+        ];
+        assert_eq!(
+            observer_follows(
+                &settings,
+                event,
+                proxy,
+                98,
+                "if (!strcmp(aTopic, NS_NETWORK_LINK_TOPIC) && mSettings) {",
+                (21, 42),
+                true
+            ),
+            vec![]
+        );
+        // `  NotifyObservers(NS_NETWORK_LINK_TOPIC, mLinkUp ?
+        // NS_NETWORK_LINK_DATA_UP` (its call open to the next line): its
+        // data's `mLinkUp`, backward.
+        let sender = ustr("_ZN20nsNetworkLinkService19UpdateReachabilityEv");
+        let link_up = "F_<T_nsNetworkLinkService>_mLinkUp";
+        let notifying = [
+            value(
+                1039,
+                2,
+                17,
+                "_ZN20nsNetworkLinkService15NotifyObserversEPKcS1_",
+                false,
+            ),
+            value(1039, 18, 39, topic, false),
+            named(1039, 41, 48, link_up, true, "mLinkUp"),
+        ];
+        assert_eq!(
+            observer_follows(
+                &notifying,
+                event,
+                sender,
+                1039,
+                "NotifyObservers(NS_NETWORK_LINK_TOPIC, mLinkUp ? NS_NETWORK_LINK_DATA_UP",
+                (16, 37),
+                false
+            ),
+            vec![(ustr(link_up), "backward", "mLinkUp".to_string())]
+        );
+        // `      os->NotifyObservers(nullptr, NS_NETWORK_LINK_TOPIC,` and
+        // `                          aStatus->ToString().get());`: the next
+        // line's `aStatus`; not `os`, the call's object.
+        let status = "V_aaaaaaaaaaaaaaaa_0";
+        let android = [
+            named(36, 6, 8, "V_bbbbbbbbbbbbbbbb_0", true, "os"),
+            value(36, 35, 56, topic, false),
+            named(37, 26, 33, status, true, "aStatus"),
+        ];
+        assert_eq!(
+            observer_follows(
+                &android,
+                event,
+                sender,
+                36,
+                "os->NotifyObservers(nullptr, NS_NETWORK_LINK_TOPIC,",
+                (29, 50),
+                false
+            ),
+            vec![(ustr(status), "backward", "aStatus".to_string())]
+        );
+        // `    NotifyObservers(NS_NETWORK_LINK_TOPIC, NS_NETWORK_LINK_DATA_CHANGED);`
+        // and a value on the next line, after the call's closed: nothing.
+        let constant = [
+            value(311, 20, 41, topic, false),
+            value(312, 4, 9, "V_cccccccccccccccc_0", true),
+        ];
+        assert_eq!(
+            observer_follows(
+                &constant,
+                event,
+                sender,
+                311,
+                "NotifyObservers(NS_NETWORK_LINK_TOPIC, NS_NETWORK_LINK_DATA_CHANGED);",
+                (16, 37),
+                false
+            ),
+            vec![]
+        );
+        // `    Services.obs.notifyObservers(win, "topic");`: its subject.
+        let js_sender = ustr("S_js_typescript_a.sys.mjs/f().");
+        let with_subject = [
+            named(9, 4, 12, "S_js_typescript_Services.", true, "Services"),
+            named(
+                9,
+                33,
+                36,
+                "S_js_typescript_a.sys.mjs/f().(win)",
+                true,
+                "win",
+            ),
+            value(9, 38, 45, topic, false),
+        ];
+        assert_eq!(
+            observer_follows(
+                &with_subject,
+                event,
+                js_sender,
+                9,
+                "Services.obs.notifyObservers(win, \"topic\");",
+                (34, 41),
+                false
+            ),
+            vec![(
+                ustr("S_js_typescript_a.sys.mjs/f().(win)"),
+                "backward",
+                "win".to_string()
+            )]
+        );
+        // DoHController's `  observe(subject, topic, data) {`, `    switch
+        // (topic) {` and `      case kLinkStatusChangedTopic:`: its data (the
+        // third parameter) if it uses it after the case, else nothing.
+        let doh = ustr("S_js_typescript_d.sys.mjs/DoHController.observe().");
+        let param = |name: &str| format!("{}({})", doh, name);
+        let mut cases = vec![
+            named(830, 10, 17, &param("subject"), true, "subject"),
+            named(830, 19, 24, &param("topic"), true, "topic"),
+            named(830, 26, 30, &param("data"), true, "data"),
+            named(831, 12, 17, &param("topic"), true, "topic"),
+            value(832, 11, 34, topic, false),
+        ];
+        let case_line = "case kLinkStatusChangedTopic:";
+        assert_eq!(
+            observer_follows(&cases, event, doh, 832, case_line, (5, 28), true),
+            vec![]
+        );
+        // (Nor if only another topic's `case` uses it, ex: `      case
+        // kPrefChangedTopic:` and `        this.onPrefChanged(data);`.)
+        cases.push(value(841, 11, 28, "OBSTOPIC_doh-pref-changed", false));
+        cases.push(named(842, 27, 31, &param("data"), true, "data"));
+        assert_eq!(
+            observer_follows(&cases, event, doh, 832, case_line, (5, 28), true),
+            vec![]
+        );
+        cases.push(named(833, 30, 34, &param("data"), true, "data"));
+        assert_eq!(
+            observer_follows(&cases, event, doh, 832, case_line, (5, 28), true),
+            vec![(ustr(&param("data")), "forward", "data".to_string())]
+        );
     }
 
     #[test]

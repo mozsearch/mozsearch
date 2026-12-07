@@ -274,30 +274,65 @@ class WutView {
     return { stroke: `var(--wut-line-${(c % WUT_COLORS) + 1})`, dash: WUT_DASHES[c] || null };
   }
 
-  // The traces of an expanded box's blocks' uses' values (see cmd_wut.rs's
-  // `value_place`), as dataflow subway maps' queries: forward from where a
-  // made (sent) value goes, backward from where a revoked (received) one
-  // comes from.
+  // An expanded box's blocks' uses' code: the traces of their values (see
+  // cmd_wut.rs's `observer_follows` and `value_place`), as dataflow subway
+  // maps' queries (forward from where a made (sent) value goes, or where a
+  // received notification's payload goes; backward from where a revoked
+  // (received) one, or a sent notification's payload, comes from), and then
+  // the uses' lines, as their source pages, so that every box has its code,
+  // whether or not dataflow follows its values (ex: an observer's which
+  // doesn't use the notification's data, or JS without TypeScript's
+  // analysis): a block without uses (ex: a sender's caller, as Linux's
+  // NetlinkService's) by its definition.
   traces(blocks) {
     const tree = document.getElementById("data")?.getAttribute("data-tree") || "";
     const quote = value => `'${value.replace(/[\\']/g, c => `\\${c}`)}'`;
     const traces = [];
+    const lines = [];
+    const definitions = [];
     for (const block of blocks) {
-      for (const use of block.syms.flatMap(sym => this.wut.uses?.[sym] || [])) {
-        if (!use.follow) {
-          continue;
+      const uses = block.syms.flatMap(sym => this.wut.uses?.[sym] || []);
+      const def = (typeof SYM_INFO !== "undefined" && SYM_INFO[block.syms[0]]?.jumps?.def) || null;
+      const name = block.pretty.split("::").pop();
+      if (!uses.length && def) {
+        const [path, lno] = def.split("#");
+        definitions.push({
+          label: `${name}'s definition (${path.split("/").pop()}:${lno})`,
+          href: `/${tree}/source/${def}`,
+        });
+      } else if (!uses.length) {
+        // (Its definitions, if it has several, ex: each platform's
+        // nsNetworkLinkService::Init.)
+        definitions.push({
+          label: `${name}'s definitions`,
+          href: searchUrl(tree, `symbol:${encodeURIComponent(block.syms.join(","))}`),
+        });
+      }
+      for (const use of uses) {
+        const where = `${block.pretty.split("::").pop()} (${use.path.split("/").pop()}:${use.lno})`;
+        for (const follow of use.follows || []) {
+          const forward = follow.direction === "forward";
+          const query = `follow-${follow.direction}:${quote(follow.sym)} ` +
+            `follow-at:${quote(`${use.path}#${use.lno}`)} follow-hops:2`;
+          // (A notification's payload by its name in the code, a blob URL by
+          // what's done with it.)
+          const what = follow.name
+            ? `Where ${follow.name} ${forward ? "goes" : "comes from"}`
+            : `${forward ? "Where" : "What"} ${wutUseName(use)}'s ` +
+              `${forward ? "value goes" : "argument comes from"}`;
+          traces.push({
+            label: `${what}: ${where}`,
+            href: `/${tree}/query/default?q=${encodeURIComponent(query)}`,
+            trace: true,
+          });
         }
-        const query = `follow-${use.follow.direction}:${quote(use.follow.sym)} ` +
-          `follow-at:${quote(`${use.path}#${use.lno}`)} follow-hops:2`;
-        traces.push({
-          label: `${use.follow.direction === "forward" ? "Where" : "What"} ${wutUseName(use)}'s ` +
-            `${use.follow.direction === "forward" ? "value goes" : "argument comes from"}: ` +
-            `${block.pretty.split("::").pop()} (${use.path.split("/").pop()}:${use.lno})`,
-          href: `/${tree}/query/default?q=${encodeURIComponent(query)}`,
+        lines.push({
+          label: `${wutUseName(use)}: ${where}`,
+          href: `/${tree}/source/${use.path}#${use.lno}`,
         });
       }
     }
-    return traces;
+    return [...traces, ...lines, ...definitions];
   }
 
   /**
@@ -318,7 +353,7 @@ class WutView {
     link.classList.add("wut-trace-link");
     link.href = traces[0].href;
     link.textContent = "⤢ in its code";
-    link.title = `Its code, as the subway map of a trace: ${traces[0].label}` +
+    link.title = `Its code${traces[0].trace ? ", as the subway map of a trace" : ""}: ${traces[0].label}` +
       (traces.length > 1 ? ` (and ${traces.length - 1} more)` : "");
     // (Not the viewport's panning.)
     link.addEventListener("pointerdown", event => event.stopPropagation());
@@ -722,6 +757,10 @@ class WutView {
         }
         return [...events].sort((a, b) => a - b).map(i => this.color(i));
       },
+      // (A stub's tooltip names the events its edge carries, as its colors
+      // show them.)
+      edgeLabel: edge => [...this.edgeCarries(edge)].sort((a, b) => a - b)
+        .map(i => this.wut.events[i].pretty).join(", "),
       edgeGroup: (g, originals) => {
         const on = new Set();
         for (const edge of originals) {
