@@ -1004,6 +1004,16 @@ impl PipelineCommand for WutCommand {
                 }
                 on
             };
+            // (Owners' names which several splits have, ex: pdf.js's
+            // viewer.mjs's and viewer-geckoview.mjs's `BaseDownloadManager`s,
+            // whose stations' pretty names get their files' names, since
+            // graph.js makes one block of the symbols of a pretty name.)
+            let mut name_counts: HashMap<(usize, &str), usize> = HashMap::new();
+            for split in &splits {
+                *name_counts
+                    .entry((split.event, split.name.as_str()))
+                    .or_default() += 1;
+            }
             for (j, split) in splits.iter().enumerate() {
                 let Split {
                     event,
@@ -1014,6 +1024,10 @@ impl PipelineCommand for WutCommand {
                     receivers,
                     users,
                 } = split;
+                let station_name = match name_counts[&(*event, name.as_str())] {
+                    1 => name.clone(),
+                    _ => format!("{} ({})", name, path.rsplit('/').next().unwrap_or(path)),
+                };
                 let sym = split_sym(j);
                 nodes.push(json!(sym));
                 let first = uses
@@ -1023,7 +1037,7 @@ impl PipelineCommand for WutCommand {
                 let pretty = events[*event].get_pretty();
                 if let Ok(jumpref) = serde_json::from_value(json!({
                     "sym": sym,
-                    "pretty": format!("{} · {}", pretty, name),
+                    "pretty": format!("{} · {}", pretty, station_name),
                     "jumps": { "def": first },
                 })) {
                     output.symbols.insert(sym, jumpref);

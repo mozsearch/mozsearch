@@ -1163,7 +1163,7 @@ class Graph {
       this.pruneUnreachableNodes();
     }
     this.render();
-    this.fitToViewport(1);
+    this.initialView();
   }
 
   resetBlockAndEdgeState() {
@@ -2175,7 +2175,25 @@ class Graph {
       return;
     }
     this.needInitialFitToViewport = false;
-    this.fitToViewport(1);
+    this.initialView();
+  }
+
+  // The view a layout starts with: the whole graph, fit to the viewport, or,
+  // with the `naturalSize` option, its top at its own size (ex: wut.js's
+  // split diagrams, rows of them as wide as the viewport, which scrolling
+  // goes down; see graph-clusters.js's `finishCluster`).
+  initialView() {
+    if (!this.options.naturalSize) {
+      this.fitToViewport(1);
+      return;
+    }
+    this.zoom = 1;
+    this.translation.x = Math.max(0, (this.viewportSize.x - this.size.x) / 2);
+    this.translation.y = 0;
+    const clampedT = this.clampTranslation(this.translation, this.zoom);
+    this.translation.x = clampedT.x;
+    this.translation.y = clampedT.y;
+    this.updatePanAndZoom();
   }
 
   // Apply pan and zoom, to make the graph fit to the viewport.

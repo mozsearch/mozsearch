@@ -693,6 +693,9 @@ class WutView {
     const currentTree = document.getElementById("data")?.getAttribute("data-tree") || "";
     return {
       clusterBy: () => block => this.clusterPath(block, currentTree),
+      // (Split, each owner's diagram at its size, rows of them as wide as
+      // the viewport, down the page, rather than all of them fit to it.)
+      naturalSize: this.split,
       hubPortals: false,
       // (Each receiver's own lines, not one to a group of them.)
       fans: false,

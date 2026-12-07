@@ -567,7 +567,7 @@ function layoutCluster(cluster, layout, settings = {}) {
         item.relTop = item.layoutTop;
       }
     }
-    return finishCluster(cluster, loose, gridWidth, gridHeight);
+    return finishCluster(cluster, loose, gridWidth, gridHeight, settings);
   }
 
   // (graph.js's layout steps, over a context whose blocks are the items and
@@ -630,16 +630,26 @@ function layoutCluster(cluster, layout, settings = {}) {
     gridHeight = context.layout.getHeight();
   }
   cluster.context = context;
-  finishCluster(cluster, loose, gridWidth, gridHeight);
+  finishCluster(cluster, loose, gridWidth, gridHeight, settings);
 }
 
 // The rest of `layoutCluster`: the `loose` items, in rows under its layout
-// (of `gridWidth` and `gridHeight`), and the cluster's size.
-function finishCluster(cluster, loose, gridWidth, gridHeight) {
+// (of `gridWidth` and `gridHeight`), and the cluster's size.  The root's rows
+// are `settings.rootRowWidth` wide, if the view says (ex: wut.js's split
+// diagrams, a row of them as wide as the viewport, read at their size, down
+// the page), else about twice as wide as they're tall.
+function finishCluster(cluster, loose, gridWidth, gridHeight, settings = {}) {
   // The loose items, in rows under the grid.
   const area = loose.reduce((sum, item) => sum + (item.width + LOOSE_GAP) * (item.height + LOOSE_GAP), 0);
-  const rowWidth = Math.max(gridWidth, LOOSE_ROW_MIN_WIDTH, Math.sqrt(area * 2),
+  const fixed = cluster.kind === "root" ? settings.rootRowWidth : null;
+  const rowWidth = Math.max(gridWidth, fixed || Math.max(LOOSE_ROW_MIN_WIDTH, Math.sqrt(area * 2)),
                             ...loose.map(item => item.width + 2 * LOOSE_GAP));
+  // (In rows of the viewport's width, the tallest first, so that a row's
+  // items are about as tall as each other, rather than short ones beside a
+  // tall one, over the gap under them.)
+  if (fixed) {
+    loose = [...loose].sort((a, b) => b.height - a.height || b.width - a.width);
+  }
   let x = LOOSE_GAP;
   let y = gridHeight + (gridHeight ? 0 : LOOSE_GAP);
   let rowHeight = 0;
@@ -850,6 +860,10 @@ Graph.prototype.renderClustered = function () {
     hubPortals: this.options.hubPortals,
     fans: this.options.fans,
     isRoot: this.options.clusterRoots,
+    // (Less the navigation panel's, which is over the viewport's right.)
+    rootRowWidth: this.options.naturalSize
+      ? this.viewportSize.x - (document.getElementById("panel")?.getBoundingClientRect().width || 0)
+      : null,
   });
   placeCluster(root, 0, 0);
   this.size = { x: root.width, y: root.height };

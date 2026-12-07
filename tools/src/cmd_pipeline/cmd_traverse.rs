@@ -2026,6 +2026,23 @@ impl PipelineCommand for TraverseCommand {
                     (false, Some(v)) => core::mem::take(v),
                     _ => vec![],
                 };
+                // (A js-analyze name's own symbol, `#name`, is every `.name`
+                // in the tree, so its uses are its callers only if the tree
+                // defines it once (ex: `#onSaveJson`, `#fontAdded`), not
+                // otherwise (ex: a minified file's method `name`, a blob
+                // URL's sender, whose "callers" were every function using any
+                // of `#name`'s 10,411 definitions); see `is_js_analyze_name`.)
+                let defined_once = sym_info
+                    .crossref_info
+                    .as_ref()
+                    .and_then(|ci| ci.definitions.as_ref())
+                    .is_some_and(|defs| {
+                        defs.iter().map(|hits| hits.lines.len()).sum::<usize>() == 1
+                    });
+                let uses = match is_js_analyze_name(&sym_info.symbol) && !defined_once {
+                    true => vec![],
+                    false => uses,
+                };
                 // A callable symbol's citations (ex: a web spec's algorithm's,
                 // by the Gecko functions implementing it, in a linked tree)
                 // are implementations of it (see `Callee::implements`).
@@ -2525,6 +2542,12 @@ async fn ui_container(server: &(dyn AbstractServer + Send + Sync), sym: Ustr) ->
     None
 }
 
+/// Whether a symbol is js-analyze's bare name's (`#name`: every `.name`'s,
+/// in any file), not a function's.
+fn is_js_analyze_name(sym: &str) -> bool {
+    sym.len() > 1 && sym.starts_with('#') && !sym.contains('/')
+}
+
 /// Whether a symbol is js-analyze's method's (`Owner#name`, ex:
 /// `gIdentityHandler#clearSiteData`), which has no structured record.
 fn is_js_analyze_method(sym: &str) -> bool {
@@ -2627,8 +2650,20 @@ async fn js_name_callers(
             .sum::<usize>()
             == 1
     };
+    // (A file defining the name itself calls its own, not this one, ex: pdf.js's
+    // viewer.mjs's `this.downloadManager.download()`, of its own
+    // BaseDownloadManager, not viewer-geckoview.mjs's.)
+    let defining: HashSet<Ustr> = info
+        .definitions
+        .iter()
+        .flatten()
+        .map(|hits| hits.path)
+        .collect();
     let mut callers: Vec<(Ustr, Vec<String>)> = vec![];
     for hits in info.uses.iter().flatten() {
+        if !def_paths.contains(&hits.path) && defining.contains(&hits.path) {
+            continue;
+        }
         for line in &hits.lines {
             if line.contextsym.is_empty() || line.contextsym == sym {
                 continue;
@@ -2689,6 +2724,9 @@ mod tests {
         ));
         assert!(!super::is_js_analyze_method("#clearSiteData"));
         assert!(!super::is_js_analyze_method("UI_cmd#x"));
+        assert!(super::is_js_analyze_name("#name"));
+        assert!(!super::is_js_analyze_name("MenuItem#root"));
+        assert!(!super::is_js_analyze_name("#web/lib/wasm/proxy-wrapper.ts"));
     }
 
     use clap::Parser;
