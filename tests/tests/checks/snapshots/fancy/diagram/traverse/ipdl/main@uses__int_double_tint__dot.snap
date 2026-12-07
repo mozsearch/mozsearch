@@ -1,0 +1,31 @@
+---
+source: src/bin/test-index.rs
+expression: "&fb.contents"
+input_file: inputs/fancy/diagram/traverse/ipdl/uses__int_double_tint__dot
+---
+digraph g {
+  node[shape=box fontname="Courier New" fontsize=10]
+  "_ZN7mozilla4_foo9IntDoubleC1EOi"[label="mozilla::_foo::IntDouble::IntDouble"]
+  "E_<T_mozilla::_foo::IntDouble::Type>_Tint"[label="mozilla::_foo::IntDouble::Type::Tint"]
+  "_ZN7mozilla4_foo9IntDoubleC1EOi" -> "E_<T_mozilla::_foo::IntDouble::Type>_Tint"
+  "_ZN7mozilla4_foo9IntDoubleC1ERKi"[label="mozilla::_foo::IntDouble::IntDouble"]
+  "_ZN7mozilla4_foo9IntDoubleC1ERKi" -> "E_<T_mozilla::_foo::IntDouble::Type>_Tint"
+  "IPDL_mozilla__foo_IntDouble_int"[label="mozilla::_foo::IntDouble::int"]
+  "IPDL_mozilla__foo_IntDouble_int" -> "_ZN7mozilla4_foo9IntDoubleC1EOi"
+  "_ZN7mozilla9_ipdltest23TestDataStructuresChild16TestArrayOfUnionEv"[label="mozilla::_ipdltest::TestDataStructuresChild::TestArrayOfUnion"]
+  "_ZN7mozilla9_ipdltest23TestDataStructuresChild16TestArrayOfUnionEv" -> "_ZN7mozilla4_foo9IntDoubleC1EOi"
+  "IPDL_mozilla__foo_IntDouble_int" -> "_ZN7mozilla4_foo9IntDoubleC1ERKi"
+  "_ZN7mozilla9_ipdltest23TestDataStructuresChild9TestUnionEv"[label="mozilla::_ipdltest::TestDataStructuresChild::TestUnion"]
+  "_ZN7mozilla9_ipdltest23TestDataStructuresChild9TestUnionEv" -> "_ZN7mozilla4_foo9IntDoubleC1ERKi"
+  "_ZN7mozilla9_ipdltest23TestDataStructuresChild9RecvStartEv"[label="mozilla::_ipdltest::TestDataStructuresChild::RecvStart"]
+  "_ZN7mozilla9_ipdltest23TestDataStructuresChild9RecvStartEv" -> "_ZN7mozilla9_ipdltest23TestDataStructuresChild16TestArrayOfUnionEv"
+  "_ZN7mozilla9_ipdltest23TestDataStructuresChild9RecvStartEv" -> "_ZN7mozilla9_ipdltest23TestDataStructuresChild9TestUnionEv"
+  "_ZN7mozilla9_ipdltest24PTestDataStructuresChild9RecvStartEv"[label="mozilla::_ipdltest::PTestDataStructuresChild::RecvStart"]
+  "_ZN7mozilla9_ipdltest24PTestDataStructuresChild9RecvStartEv" -> "_ZN7mozilla9_ipdltest23TestDataStructuresChild9RecvStartEv"
+  "_ZN7mozilla9_ipdltest25PTestDataStructuresParent9SendStartEv"[label="mozilla::_ipdltest::PTestDataStructuresParent::SendStart"]
+  "_ZN7mozilla9_ipdltest25PTestDataStructuresParent9SendStartEv" -> "_ZN7mozilla9_ipdltest24PTestDataStructuresChild9RecvStartEv"
+  "_ZN7mozilla9_ipdltest28IPDL_TEST_TestDataStructures8TestBodyEv"[label="mozilla::_ipdltest::IPDL_TEST_TestDataStructures::TestBody"]
+  "_ZN7mozilla9_ipdltest28IPDL_TEST_TestDataStructures8TestBodyEv" -> "_ZN7mozilla9_ipdltest25PTestDataStructuresParent9SendStartEv"
+  "_ZN7mozilla9_ipdltest14IPDLTestHelper8TestBodyEv"[label="_ZN7mozilla9_ipdltest14IPDLTestHelper8TestBodyEv"]
+  "_ZN7mozilla9_ipdltest14IPDLTestHelper8TestBodyEv" -> "_ZN7mozilla9_ipdltest28IPDL_TEST_TestDataStructures8TestBodyEv"
+}

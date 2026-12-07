@@ -298,6 +298,23 @@ impl DerivedSymbolInfo {
         }
     }
 
+    /// Whether it's an IPDL union's variant's enumerator (its `Type`'s
+    /// `T<variant>`, the variant's `const` slot; ex:
+    /// `CacheOpArgs::TCacheMatchArgs`), which is control flow: the code
+    /// handling the variant (its `case`s; see ipdl_unions_cpp.toml) is its
+    /// calls, and what makes the union from the variant calls it (see
+    /// cmd_traverse.rs's, which has it as a caller, and as a function's
+    /// callee with that function's cases' calls).
+    pub fn is_ipdl_variant_enumerator(&self) -> bool {
+        self.get_structured()
+            .and_then(|meta| meta.slot_owner.as_ref())
+            .is_some_and(|owner| {
+                owner.props.owner_lang == crate::file_format::analysis::BindingOwnerLang::Idl
+                    && owner.props.slot_kind == crate::file_format::analysis::BindingSlotKind::Const
+                    && owner.sym.starts_with("IPDL_")
+            })
+    }
+
     /// Whether citing the symbol implements it (see `is_implementable`).
     pub fn is_implementable(&self) -> bool {
         self.get_structured().is_some_and(is_implementable)

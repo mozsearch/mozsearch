@@ -1082,6 +1082,28 @@ impl PipelineCommand for TraverseCommand {
                 // that reference it.)
                 let (should_traverse, skip_remainder, traverse_slot, outbound_edge, edge_kind) =
                     match (slot_owner.props.owner_lang, slot_owner.props.slot_kind) {
+                        // An IPDL union's variant's enumerator (its `Type`'s
+                        // `T<variant>`, ex: `CacheOpArgs::TCacheMatchArgs`),
+                        // which the code handling the variant's (a `case` of
+                        // a `switch` on the union's type) calls are in (see
+                        // ipdl_unions_cpp.toml): for uses, an inbound edge
+                        // from what makes the union from the variant, its
+                        // `constructor` slots (ex: `CacheOpArgs(CacheMatchArgs&&)`,
+                        // which Cache::Match calls), via the variant, rather
+                        // than its own uses (the union's generated code, and
+                        // the cases' labels); for callees, its calls in those
+                        // cases (its crossref callees).
+                        (BindingOwnerLang::Idl, BindingSlotKind::Const)
+                            if slot_owner.sym.starts_with("IPDL_") =>
+                        {
+                            (
+                                self.args.edge == "uses",
+                                true,
+                                Some(BindingSlotKind::Constructor),
+                                false,
+                                EdgeKind::IPC,
+                            )
+                        }
                         // Enabling funcs and constants don't count as interesting
                         // uses in either direction; they are support.
                         (
@@ -2037,6 +2059,79 @@ impl PipelineCommand for TraverseCommand {
                         continue;
                     }
 
+                    // (An IPDL union's variant's enumerator, which the function
+                    // switches on or tests, ex: HttpChannelParent::Init's `case
+                    // HttpChannelCreationArgs::THttpChannelOpenArgs:`: the
+                    // variant, with the calls in the function's own cases of
+                    // it (see `case_callees`; ex: DoAsyncOpen), rather than
+                    // those in all of its cases, anywhere; at the function's
+                    // callees' depth, as its own code; and none for a function
+                    // with no cases of it, ex: an assertion's comparison.  See
+                    // ipdl_unions_cpp.toml.)
+                    if target_info.is_ipdl_variant_enumerator() {
+                        let target_sym = target_info.symbol;
+                        let uses: Vec<(Ustr, u32, Ustr)> = target_info
+                            .crossref_info
+                            .as_ref()
+                            .and_then(|ci| ci.uses.as_ref())
+                            .into_iter()
+                            .flatten()
+                            .flat_map(|hits| {
+                                hits.lines
+                                    .iter()
+                                    .map(move |line| (hits.path, line.lineno, line.contextsym))
+                            })
+                            .collect();
+                        let variant_callees = target_info
+                            .crossref_info
+                            .as_ref()
+                            .and_then(|ci| ci.callees.clone())
+                            .unwrap_or_default();
+                        let receivers: HashSet<Ustr> = [sym].into_iter().collect();
+                        let calls = case_callees(&uses, &receivers, &variant_callees);
+                        if calls.is_empty() {
+                            continue;
+                        }
+                        sym_edge_set.ensure_edge_in_graph(
+                            sym_id.clone(),
+                            target_id.clone(),
+                            EdgeKind::Default,
+                            edge_info,
+                            &mut graph,
+                        );
+                        considered.insert(target_sym);
+                        for (_, callee, jump) in calls {
+                            let (callee_id, callee_info) = sym_node_set
+                                .ensure_symbol(&callee, server, next_depth)
+                                .await?;
+                            let callee_pretty = callee_info
+                                .get_structured()
+                                .map(|meta| meta.pretty)
+                                .unwrap_or_else(|| ustr(""));
+                            if !callee_info.is_callable()
+                                || callee_info.has_label("calls-diagram:skip")
+                                || ignore_node_set.contains(&*callee_pretty)
+                            {
+                                continue;
+                            }
+                            sym_edge_set.ensure_edge_in_graph(
+                                target_id.clone(),
+                                callee_id,
+                                EdgeKind::Default,
+                                vec![EdgeDetail::Jump(jump)],
+                                &mut graph,
+                            );
+                            if considered.insert(callee) && next_depth < max_depth {
+                                to_traverse.push_back((
+                                    callee,
+                                    callee_pretty,
+                                    next_depth,
+                                    all_traversals_valid,
+                                ));
+                            }
+                        }
+                        continue;
+                    }
                     if !target_info.is_callable() {
                         continue;
                     }
@@ -2326,8 +2421,12 @@ impl PipelineCommand for TraverseCommand {
                     // (With `--js-names`, js-analyze's methods, which have no
                     // structured records, are callable; see `js_name_callers`.)
                     let js_method = self.args.js_names && is_js_analyze_method(caller_sym);
+                    // (And an IPDL union's variant's enumerator, the context
+                    // of its cases' calls; see ipdl_unions_cpp.toml.)
                     if ignore_node_set.contains(&*source_pretty)
-                        || !(source_info.is_callable() || js_method)
+                        || !(source_info.is_callable()
+                            || js_method
+                            || source_info.is_ipdl_variant_enumerator())
                     {
                         continue;
                     }
@@ -2694,8 +2793,11 @@ async fn ui_container(server: &(dyn AbstractServer + Send + Sync), sym: Ustr) ->
 /// are the event, ex: `case "Screenshots:Download":
 /// this.requestDownloadScreenshot(...)`'s), each by the receiver whose use of
 /// the event (its `case`'s, or its test's, `uses`: path, line and context) is
-/// the last before the call in the call's file; none for a call no receiver
-/// has a use before (ex: a receiver the diagram left out, as test code).
+/// the last of the event's uses before the call in the call's file; none for
+/// a call whose last use before it isn't a receiver's (ex: a receiver the
+/// diagram left out, as test code, or another function's after the
+/// receiver's, as an IPDL union's variant's `case`s in two functions of a
+/// file are; see ipdl_unions_cpp.toml).
 fn case_callees(
     uses: &[(Ustr, u32, Ustr)],
     receivers: &HashSet<Ustr>,
@@ -2711,11 +2813,10 @@ fn case_callees(
         };
         let receiver = uses
             .iter()
-            .filter(|(p, l, context)| {
-                p.as_str() == path && *l < line && receivers.contains(context)
-            })
+            .filter(|(p, l, _)| p.as_str() == path && *l < line)
             .max_by_key(|(_, l, _)| *l)
-            .map(|(_, _, context)| *context);
+            .map(|(_, _, context)| *context)
+            .filter(|context| receivers.contains(context));
         if let Some(receiver) = receiver {
             found.push((receiver, callee.sym, callee.jump.clone()));
         }

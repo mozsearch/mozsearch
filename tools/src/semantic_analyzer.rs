@@ -273,6 +273,22 @@ pub struct QueryRule {
     /// carry one have no records.)
     #[serde(default)]
     pub flows_from: Option<BindingSlotKind>,
+    /// For a claim, where its context is: the symbol and pretty name of the
+    /// file's other analysis's (ex: the clang plugin's) use at its `capture`
+    /// capture's node whose symbol matches `sym`, a regex, rather than its
+    /// templates' (ex: a `case CacheOpArgs::TCacheMatchArgs:`'s label's
+    /// enumerator, `E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheMatchArgs`,
+    /// an IPDL union's variant's; see ipdl_unions_cpp.toml), which
+    /// `merge_records` finds; without one, it has no claim.
+    #[serde(default)]
+    pub context_from: Option<ContextFrom>,
+}
+
+/// Where a claim's context is (see `QueryRule::context_from`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct ContextFrom {
+    pub capture: String,
+    pub sym: String,
 }
 
 /// How a use names something in any file, which `Resolvables` finds once all
@@ -427,6 +443,8 @@ struct CompiledRule {
     /// Whether its templates use its `@element` capture's element's id (JS's;
     /// see `js_values::element_id_of`), without which it has no records.
     element_id: bool,
+    /// See `QueryRule::context_from`.
+    context_from: Option<ContextFrom>,
 }
 
 impl CompiledRule {
@@ -624,6 +642,13 @@ impl CompiledMapping {
                     {
                         return Err(format!("{}: only JS uses flow from others", name));
                     }
+                    if let Some(from) = &rule.context_from {
+                        if rule.role != Role::Claim {
+                            return Err(format!("{}: only claims have contexts from", name));
+                        }
+                        regex::Regex::new(&from.sym)
+                            .map_err(|e| format!("{}: context_from's sym: {}", name, e))?;
+                    }
                     let is_template = |source: &str| source.contains("{{") || source.contains("{%");
                     Ok(CompiledRule {
                         role: rule.role,
@@ -654,6 +679,7 @@ impl CompiledMapping {
                             .map_err(|e| format!("{}: regex: {}", name, e))?,
                         resolve,
                         slot: rule.slot,
+                        context_from: rule.context_from.clone(),
                         forward_parameters: rule.forward_parameters,
                         structured: match &rule.structured {
                             Some(structured)
@@ -1249,6 +1275,10 @@ pub struct Claim {
     pub end: (u32, u32),
     pub context: String,
     pub contextsym: String,
+    /// Where its context is instead, if it's another analysis's use (see
+    /// `QueryRule::context_from`): the use's line and columns' range, and
+    /// its symbol's regex.
+    pub from: Option<((u32, u32, u32), String)>,
 }
 
 impl Claim {
@@ -1961,12 +1991,28 @@ fn query_records(
                         && !sym.is_empty()
                     {
                         let (start, end) = (scope.node.start_position(), scope.node.end_position());
-                        analysis.records.push(Record::Claim(Claim {
-                            start: (start.row as u32 + 1, start.column as u32),
-                            end: (end.row as u32 + 1, end.column as u32),
-                            context: pretty,
-                            contextsym: sym,
-                        }));
+                        // (Its context from another analysis's use at a
+                        // capture, if it says; see `merge_records`.)
+                        let from = rule.context_from.as_ref().and_then(|from| {
+                            let index = capture_index(&rule.query, &from.capture)?;
+                            let node = m.captures().iter().find(|c| c.index == index)?.node;
+                            let (start, end) = (node.start_position(), node.end_position());
+                            (start.row == end.row).then(|| {
+                                (
+                                    (start.row as u32 + 1, start.column as u32, end.column as u32),
+                                    from.sym.clone(),
+                                )
+                            })
+                        });
+                        if rule.context_from.is_none() || from.is_some() {
+                            analysis.records.push(Record::Claim(Claim {
+                                start: (start.row as u32 + 1, start.column as u32),
+                                end: (end.row as u32 + 1, end.column as u32),
+                                context: pretty,
+                                contextsym: sym,
+                                from,
+                            }));
+                        }
                     }
                     continue;
                 }
@@ -2662,11 +2708,47 @@ pub fn write_records_to(
 
 pub fn merge_records(existing: &str, mut records: Vec<Record>) -> Vec<String> {
     // (The claims of ranges for contexts, which the existing target records
-    // and the new ones in them have, the innermost's; see `Role::Claim`.)
+    // and the new ones in them have, the innermost's; see `Role::Claim`.  A
+    // claim whose context is another analysis's use gets the use's symbol and
+    // pretty name, and without one, isn't; see `QueryRule::context_from`.)
+    let uses: Vec<(Location, String, String)> = records
+        .iter()
+        .any(|record| matches!(record, Record::Claim(Claim { from: Some(_), .. })))
+        .then(|| {
+            existing
+                .lines()
+                .filter(|line| line.contains("\"target\"") && line.contains("\"use\""))
+                .filter_map(|line| {
+                    let value: serde_json::Value = serde_json::from_str(line).ok()?;
+                    Some((
+                        parse_location(value["loc"].as_str()?),
+                        value["sym"].as_str()?.to_string(),
+                        value["pretty"].as_str().unwrap_or_default().to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let claims: Vec<Claim> = records
         .iter()
         .filter_map(|record| match record {
-            Record::Claim(claim) => Some(claim.clone()),
+            Record::Claim(claim) => match &claim.from {
+                None => Some(claim.clone()),
+                Some(((lineno, col_start, col_end), sym)) => {
+                    let sym = regex::Regex::new(sym).ok()?;
+                    let (_, contextsym, context) = uses.iter().find(|(loc, use_sym, _)| {
+                        loc.lineno == *lineno
+                            && *col_start <= loc.col_start
+                            && loc.col_end <= *col_end
+                            && sym.is_match(use_sym)
+                    })?;
+                    Some(Claim {
+                        context: context.clone(),
+                        contextsym: contextsym.clone(),
+                        ..claim.clone()
+                    })
+                }
+            },
             _ => None,
         })
         .collect();
@@ -4135,6 +4217,109 @@ RUN_ON_PROJECT_ALIASES = {
                 "7 UI_key_screenshot <UI_mainPopupSet>",
                 "7 UI_Browser:Screenshot Send <UI_key_screenshot>",
                 "10 UI_Browser:Screenshot <>",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_ipdl_union_claims() {
+        // dom/cache's Manager::ExecuteCacheOp's handling of its CacheOpArgs'
+        // variants: an `if` testing one, and a `switch` on its type, whose
+        // cases' calls are their variants' enumerators' (the clang plugin's
+        // uses at their labels), but its `default`'s, a `MOZ_ASSERT`'s
+        // comparison's, and those of a case of an enumerator which isn't an
+        // IPDL union's variant's (not a nested `Type`'s), which keep the
+        // function's; and the labels' own uses keep it too.
+        let lines = [
+            "void Manager::ExecuteCacheOp(const CacheOpArgs& aOpArgs) {",
+            "  if (CacheOpArgs::TCacheDeleteArgs == aOpArgs.type()) {",
+            "    Delete(aOpArgs.get_CacheDeleteArgs());",
+            "  }",
+            "  switch (aOpArgs.type()) {",
+            "    case CacheOpArgs::TCacheMatchArgs:",
+            "      Match(aOpArgs.get_CacheMatchArgs());",
+            "      break;",
+            "    case CacheOpArgs::TCacheKeysArgs: {",
+            "      Keys();",
+            "      break;",
+            "    }",
+            "    default:",
+            "      Crash();",
+            "  }",
+            "  MOZ_ASSERT(aOpArgs.type() == CacheOpArgs::Tvoid_t);",
+            "  switch (mKind.type()) { case Kind::TOther: Other(); }",
+            "}",
+        ];
+        let source = lines.join("\n") + "\n";
+        let mappings = builtin_mappings().unwrap();
+        let mapping = mappings
+            .iter()
+            .find(|m| m.name == "ipdl_unions_cpp.toml")
+            .unwrap();
+        let analysis = analyze_resolving(&[mapping], "dom/cache/Manager.cpp", &source).unwrap();
+        let function = "_ZN7mozilla3dom5cache7Manager14ExecuteCacheOpERKNS1_11CacheOpArgsE";
+        let enumerator = |name: &str| format!("E_<T_mozilla::dom::cache::CacheOpArgs::Type>_{}", name);
+        // (A use's record, at its text's first column on its line.)
+        let use_at = |lineno: usize, text: &str, sym: &str| {
+            let col = lines[lineno - 1].find(text).unwrap();
+            format!(
+                "{{\"loc\":\"{}:{}-{}\",\"target\":1,\"kind\":\"use\",\"pretty\":\"{}\",\"sym\":\"{}\",\"context\":\"mozilla::dom::cache::Manager::ExecuteCacheOp\",\"contextsym\":\"{}\"}}\n",
+                lineno,
+                col,
+                col + text.len(),
+                sym,
+                sym,
+                function
+            )
+        };
+        let existing: String = [
+            use_at(2, "TCacheDeleteArgs", &enumerator("TCacheDeleteArgs")),
+            use_at(3, "Delete", "Delete"),
+            use_at(3, "get_CacheDeleteArgs", "get_CacheDeleteArgs"),
+            use_at(6, "TCacheMatchArgs", &enumerator("TCacheMatchArgs")),
+            use_at(6, "CacheOpArgs", "T_mozilla::dom::cache::CacheOpArgs"),
+            use_at(7, "Match", "Match"),
+            use_at(9, "TCacheKeysArgs", &enumerator("TCacheKeysArgs")),
+            use_at(10, "Keys", "Keys"),
+            use_at(14, "Crash", "Crash"),
+            use_at(16, "Tvoid_t", &enumerator("Tvoid_t")),
+            use_at(17, "TOther", "E_<T_Kind>_TOther"),
+            use_at(17, "Other(", "Other"),
+        ]
+        .concat();
+        let merged = merge_records(&existing, analysis.records);
+        let contexts: Vec<String> = merged
+            .iter()
+            .filter_map(|line| {
+                let value: serde_json::Value = serde_json::from_str(line).ok()?;
+                value.get("target")?;
+                let contextsym = value["contextsym"].as_str()?;
+                Some(format!(
+                    "{} {} <{}>",
+                    value["loc"].as_str()?.split(':').next()?,
+                    value["sym"].as_str()?,
+                    match contextsym == function {
+                        true => "ExecuteCacheOp",
+                        false => contextsym,
+                    }
+                ))
+            })
+            .collect();
+        assert_eq!(
+            contexts,
+            [
+                "2 E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheDeleteArgs <ExecuteCacheOp>",
+                "3 Delete <E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheDeleteArgs>",
+                "3 get_CacheDeleteArgs <E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheDeleteArgs>",
+                "6 E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheMatchArgs <ExecuteCacheOp>",
+                "6 T_mozilla::dom::cache::CacheOpArgs <E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheMatchArgs>",
+                "7 Match <E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheMatchArgs>",
+                "9 E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheKeysArgs <ExecuteCacheOp>",
+                "10 Keys <E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheKeysArgs>",
+                "14 Crash <ExecuteCacheOp>",
+                "16 E_<T_mozilla::dom::cache::CacheOpArgs::Type>_Tvoid_t <ExecuteCacheOp>",
+                "17 E_<T_Kind>_TOther <ExecuteCacheOp>",
+                "17 Other <ExecuteCacheOp>",
             ]
         );
     }
