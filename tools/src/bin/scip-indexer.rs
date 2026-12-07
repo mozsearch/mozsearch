@@ -1694,6 +1694,7 @@ fn analyze_using_scip(
                 arg_ranges: vec![],
                 slot: None,
                 ctxtra: vec![],
+                also_contextsyms: vec![],
                 nameless: false,
             },
             loc: Location {
@@ -1970,6 +1971,7 @@ fn analyze_using_scip(
                         arg_ranges: vec![],
                         slot: None,
                         ctxtra: vec![],
+                        also_contextsyms: vec![],
                         nameless: false,
                     },
                     loc,
@@ -2173,6 +2175,7 @@ fn write_url_records(
                 arg_ranges: vec![],
                 slot: None,
                 ctxtra: vec![],
+                also_contextsyms: vec![],
                 nameless: false,
             },
             loc,

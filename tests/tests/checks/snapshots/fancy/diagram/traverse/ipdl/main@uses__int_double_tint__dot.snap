@@ -5,11 +5,17 @@ input_file: inputs/fancy/diagram/traverse/ipdl/uses__int_double_tint__dot
 ---
 digraph g {
   node[shape=box fontname="Courier New" fontsize=10]
-  "_ZN7mozilla4_foo9IntDoubleC1EOi"[label="mozilla::_foo::IntDouble::IntDouble"]
+  "IPC_mozilla__ipdltest_PTestDataStructures_TestUnion"[label="mozilla__ipdltest::PTestDataStructures::TestUnion"]
   "E_<T_mozilla::_foo::IntDouble::Type>_Tint"[label="mozilla::_foo::IntDouble::Type::Tint"]
-  "_ZN7mozilla4_foo9IntDoubleC1EOi" -> "E_<T_mozilla::_foo::IntDouble::Type>_Tint"
+  "IPC_mozilla__ipdltest_PTestDataStructures_TestUnion" -> "E_<T_mozilla::_foo::IntDouble::Type>_Tint"
+  "IPC_mozilla__ipdltest_PTestDataStructures_TestArrayOfUnion"[label="mozilla__ipdltest::PTestDataStructures::TestArrayOfUnion"]
+  "IPC_mozilla__ipdltest_PTestDataStructures_TestArrayOfUnion" -> "E_<T_mozilla::_foo::IntDouble::Type>_Tint"
+  "_ZN7mozilla4_foo9IntDoubleC1EOi"[label="mozilla::_foo::IntDouble::IntDouble"]
+  "_ZN7mozilla4_foo9IntDoubleC1EOi" -> "IPC_mozilla__ipdltest_PTestDataStructures_TestUnion"
+  "_ZN7mozilla4_foo9IntDoubleC1EOi" -> "IPC_mozilla__ipdltest_PTestDataStructures_TestArrayOfUnion"
   "_ZN7mozilla4_foo9IntDoubleC1ERKi"[label="mozilla::_foo::IntDouble::IntDouble"]
-  "_ZN7mozilla4_foo9IntDoubleC1ERKi" -> "E_<T_mozilla::_foo::IntDouble::Type>_Tint"
+  "_ZN7mozilla4_foo9IntDoubleC1ERKi" -> "IPC_mozilla__ipdltest_PTestDataStructures_TestUnion"
+  "_ZN7mozilla4_foo9IntDoubleC1ERKi" -> "IPC_mozilla__ipdltest_PTestDataStructures_TestArrayOfUnion"
   "IPDL_mozilla__foo_IntDouble_int"[label="mozilla::_foo::IntDouble::int"]
   "IPDL_mozilla__foo_IntDouble_int" -> "_ZN7mozilla4_foo9IntDoubleC1EOi"
   "_ZN7mozilla9_ipdltest23TestDataStructuresChild16TestArrayOfUnionEv"[label="mozilla::_ipdltest::TestDataStructuresChild::TestArrayOfUnion"]

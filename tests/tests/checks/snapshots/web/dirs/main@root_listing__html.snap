@@ -1065,6 +1065,13 @@ Spread over multiple lines.
         </tr>
 
         <tr>
+          <td class="name"><a href="/tests/source/unions" class="mimetype-fixed-container mimetype-icon-folder">unions</a></td>
+          <td class="description"><a href="/tests/source/unions" title=""></td>
+          <td class="size"><a href="/tests/source/unions"></a></td>
+          <td class="coverage"><a href="/tests/source/unions" class="cov-percentage cov-percentage-none" title="There&#39;s no coverage data available for this folder.">-</a></td>
+        </tr>
+
+        <tr>
           <td class="name"><a href="/tests/source/urlmap" class="mimetype-fixed-container mimetype-icon-folder">urlmap</a></td>
           <td class="description"><a href="/tests/source/urlmap" title=""></td>
           <td class="size"><a href="/tests/source/urlmap"></a></td>

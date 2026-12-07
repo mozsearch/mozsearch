@@ -398,6 +398,11 @@ fn process_analysis_target(
         && !is_local
     {
         callees_items.push((piece.contextsym, piece.sym, *path, loc.lineno, false));
+        // (And its other contexts', ex: an IPDL union's variants' shared
+        // `case`s'.)
+        for context in &piece.also_contextsyms {
+            callees_items.push((*context, piece.sym, *path, loc.lineno, false));
+        }
     }
     // (A citation of a callable symbol, ex: a web spec's algorithm, is an
     // implementation of it; see `CalleesTable`.)
@@ -432,6 +437,14 @@ fn process_analysis_target(
                     .join("\n"),
             ),
             ppx,
+            also_contextsyms: ustr(
+                &piece
+                    .also_contextsyms
+                    .iter()
+                    .map(|sym| sym.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
         },
     ));
 

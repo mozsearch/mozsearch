@@ -1050,6 +1050,127 @@ impl PipelineCommand for TraverseCommand {
                 }
             }
 
+            // An IPDL union's variant's enumerator (its `Type`'s `T<variant>`,
+            // ex: `CacheOpArgs::TCacheMatchArgs`), the context of the calls in
+            // the code handling the variant (see ipdl_unions_cpp.toml), in a
+            // uses traversal: what makes the union from the variant, its
+            // variant's `constructor` slots (ex: `CacheOpArgs(CacheMatchArgs&&)`,
+            // which Cache::Match calls), from their callers, rather than its
+            // own uses (the union's generated code, and the tests' labels);
+            // and between them, the messages whose parameters carry the union
+            // (ex: PCache::PCacheOp's and PCacheStorage::PCacheOp's
+            // `CacheOpArgs aOpArgs`; its uses in IPDL files' contexts), as
+            // leaves, since their other senders send its other variants.
+            if self.args.edge == "uses"
+                && let Some(owner) = slot_owner.as_ref().filter(|owner| {
+                    owner.props.owner_lang == BindingOwnerLang::Idl
+                        && owner.props.slot_kind == BindingSlotKind::Const
+                        && owner.sym.starts_with("IPDL_")
+                })
+            {
+                let (_, variant_info) = sym_node_set
+                    .ensure_symbol(&owner.sym, server, next_depth)
+                    .await?;
+                let constructors = variant_info.get_binding_slot_syms(BindingSlotKind::Constructor);
+                let union = variant_info
+                    .get_structured()
+                    .and_then(|meta| meta.parent_sym);
+                let mut messages: Vec<Ustr> = vec![];
+                if let Some(union) = union {
+                    let (_, union_info) = sym_node_set
+                        .ensure_symbol(&union, server, next_depth)
+                        .await?;
+                    for hits in union_info
+                        .crossref_info
+                        .as_ref()
+                        .and_then(|ci| ci.uses.as_ref())
+                        .into_iter()
+                        .flatten()
+                        .filter(|hits| {
+                            hits.path.ends_with(".ipdl") || hits.path.ends_with(".ipdlh")
+                        })
+                    {
+                        for line in &hits.lines {
+                            // (A message's parameter's symbol is the message's
+                            // and its name: `IPC_<message>__<param>`.)
+                            if let Some((message, _)) = line
+                                .contextsym
+                                .strip_prefix("IPC_")
+                                .and_then(|rest| rest.rsplit_once("__"))
+                            {
+                                let message = ustr(&format!("IPC_{}", message));
+                                if !messages.contains(&message) {
+                                    messages.push(message);
+                                }
+                            }
+                        }
+                    }
+                }
+                let mut message_ids = vec![];
+                for message in &messages {
+                    let (message_id, message_info) = sym_node_set
+                        .ensure_symbol(message, server, next_depth)
+                        .await?;
+                    let message_pretty = message_info
+                        .get_structured()
+                        .map(|meta| meta.pretty)
+                        .unwrap_or_else(|| ustr(""));
+                    if ignore_node_set.contains(&*message_pretty) {
+                        continue;
+                    }
+                    sym_edge_set.ensure_edge_in_graph(
+                        message_id.clone(),
+                        sym_id.clone(),
+                        EdgeKind::IPC,
+                        vec![],
+                        &mut graph,
+                    );
+                    considered.insert(*message);
+                    message_ids.push(message_id);
+                }
+                for constructor in constructors {
+                    let (constructor_id, constructor_info) = sym_node_set
+                        .ensure_symbol(&constructor, server, next_depth)
+                        .await?;
+                    let constructor_pretty = constructor_info
+                        .get_structured()
+                        .map(|meta| meta.pretty)
+                        .unwrap_or_else(|| ustr(""));
+                    if ignore_node_set.contains(&*constructor_pretty) {
+                        continue;
+                    }
+                    match message_ids.is_empty() {
+                        true => sym_edge_set.ensure_edge_in_graph(
+                            constructor_id,
+                            sym_id.clone(),
+                            EdgeKind::IPC,
+                            vec![],
+                            &mut graph,
+                        ),
+                        false => {
+                            for message_id in &message_ids {
+                                sym_edge_set.ensure_edge_in_graph(
+                                    constructor_id.clone(),
+                                    message_id.clone(),
+                                    EdgeKind::Default,
+                                    vec![],
+                                    &mut graph,
+                                );
+                            }
+                        }
+                    }
+                    if considered.insert(constructor) && next_depth < max_depth {
+                        to_traverse.push_back((
+                            constructor,
+                            constructor_pretty,
+                            next_depth,
+                            all_traversals_valid,
+                        ));
+                    }
+                }
+                continue;
+            }
+
             // Check whether to traverse a parent binding slot relationship.
             if let Some(slot_owner) = slot_owner {
                 // There are a few possibilities with a binding slot.  It can be
@@ -1082,28 +1203,6 @@ impl PipelineCommand for TraverseCommand {
                 // that reference it.)
                 let (should_traverse, skip_remainder, traverse_slot, outbound_edge, edge_kind) =
                     match (slot_owner.props.owner_lang, slot_owner.props.slot_kind) {
-                        // An IPDL union's variant's enumerator (its `Type`'s
-                        // `T<variant>`, ex: `CacheOpArgs::TCacheMatchArgs`),
-                        // which the code handling the variant's (a `case` of
-                        // a `switch` on the union's type) calls are in (see
-                        // ipdl_unions_cpp.toml): for uses, an inbound edge
-                        // from what makes the union from the variant, its
-                        // `constructor` slots (ex: `CacheOpArgs(CacheMatchArgs&&)`,
-                        // which Cache::Match calls), via the variant, rather
-                        // than its own uses (the union's generated code, and
-                        // the cases' labels); for callees, its calls in those
-                        // cases (its crossref callees).
-                        (BindingOwnerLang::Idl, BindingSlotKind::Const)
-                            if slot_owner.sym.starts_with("IPDL_") =>
-                        {
-                            (
-                                self.args.edge == "uses",
-                                true,
-                                Some(BindingSlotKind::Constructor),
-                                false,
-                                EdgeKind::IPC,
-                            )
-                        }
                         // Enabling funcs and constants don't count as interesting
                         // uses in either direction; they are support.
                         (
@@ -2365,11 +2464,18 @@ impl PipelineCommand for TraverseCommand {
                     if !self.args.allows_tree(path_hits.tree) {
                         continue;
                     }
-                    for hit in &path_hits.lines {
-                        if hit.contextsym.is_empty() {
+                    // (A hit's callers are its context, and its other
+                    // contexts, ex: an IPDL union's variants' shared `case`s';
+                    // see `SearchResult::also_contextsyms`.)
+                    let hits = path_hits.lines.iter().flat_map(|hit| {
+                        std::iter::once((hit, hit.contextsym))
+                            .chain(hit.also_contexts().map(move |sym| (hit, sym)))
+                    });
+                    for (hit, contextsym) in hits {
+                        if contextsym.is_empty() {
                             continue;
                         }
-                        let key = (hit.contextsym, path_hits.tree, implements);
+                        let key = (contextsym, path_hits.tree, implements);
                         let index = *caller_indices.entry(key).or_insert_with(|| {
                             // (A linked tree's hits' contexts are its symbols.)
                             let details = match path_hits.tree {

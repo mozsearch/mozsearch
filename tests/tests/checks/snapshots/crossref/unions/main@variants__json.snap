@@ -1,0 +1,254 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(scil).unwrap()"
+input_file: inputs/crossref/unions/variants__json
+---
+{
+  "symbol_crossref_infos": [
+    {
+      "symbol": "E_<T_mozilla::_unions::Op::Type>_TSetAttrs",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "unions/switch.cpp",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 26,
+                "bounds": [
+                  9,
+                  18
+                ],
+                "line": "case Op::TSetAttrs:",
+                "context": "mozilla::_unions::Handle",
+                "contextsym": "_ZN7mozilla7_unions6HandleERKNS0_2OpE"
+              },
+              {
+                "lno": 39,
+                "bounds": [
+                  22,
+                  31
+                ],
+                "line": "if (aOp.type() != Op::TSetAttrs) {",
+                "context": "mozilla::_unions::Guard",
+                "contextsym": "_ZN7mozilla7_unions5GuardERKNS0_2OpE"
+              }
+            ]
+          }
+        ],
+        "defs": [
+          {
+            "path": "unions/switch.cpp",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 13,
+                "bounds": [
+                  21,
+                  30
+                ],
+                "line": "enum Type { T__None, TSetAttrs, TGetAttrs, TRemove, T__Last };",
+                "context": "mozilla::_unions::Op::Type",
+                "contextsym": "T_mozilla::_unions::Op::Type"
+              }
+            ]
+          }
+        ],
+        "callees": [
+          {
+            "jump": "unions/switch.cpp#26",
+            "kind": "class",
+            "pretty": "mozilla::_unions::Op",
+            "sym": "T_mozilla::_unions::Op"
+          },
+          {
+            "jump": "unions/switch.cpp#27,42",
+            "kind": "function",
+            "pretty": "mozilla::_unions::SetAttrs",
+            "sym": "_ZN7mozilla7_unions8SetAttrsEv"
+          }
+        ],
+        "meta": {
+          "structured": 1,
+          "pretty": "mozilla::_unions::Op::Type::TSetAttrs",
+          "sym": "E_<T_mozilla::_unions::Op::Type>_TSetAttrs",
+          "type_pretty": null,
+          "kind": "enumConstant",
+          "subsystem": null,
+          "implKind": "",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": []
+        }
+      },
+      "relation": "Queried",
+      "quality": "ExplicitSymbol",
+      "overloads_hit": []
+    },
+    {
+      "symbol": "E_<T_mozilla::_unions::Op::Type>_TGetAttrs",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "unions/switch.cpp",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 29,
+                "bounds": [
+                  9,
+                  18
+                ],
+                "line": "case Op::TGetAttrs:",
+                "context": "mozilla::_unions::Handle",
+                "contextsym": "_ZN7mozilla7_unions6HandleERKNS0_2OpE"
+              }
+            ]
+          }
+        ],
+        "defs": [
+          {
+            "path": "unions/switch.cpp",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 13,
+                "bounds": [
+                  32,
+                  41
+                ],
+                "line": "enum Type { T__None, TSetAttrs, TGetAttrs, TRemove, T__Last };",
+                "context": "mozilla::_unions::Op::Type",
+                "contextsym": "T_mozilla::_unions::Op::Type"
+              }
+            ]
+          }
+        ],
+        "callees": [
+          {
+            "jump": "unions/switch.cpp#30",
+            "kind": "class",
+            "pretty": "mozilla::_unions::Op",
+            "sym": "T_mozilla::_unions::Op"
+          },
+          {
+            "jump": "unions/switch.cpp#31",
+            "kind": "function",
+            "pretty": "mozilla::_unions::GetOrRemove",
+            "sym": "_ZN7mozilla7_unions11GetOrRemoveEv"
+          }
+        ],
+        "meta": {
+          "structured": 1,
+          "pretty": "mozilla::_unions::Op::Type::TGetAttrs",
+          "sym": "E_<T_mozilla::_unions::Op::Type>_TGetAttrs",
+          "type_pretty": null,
+          "kind": "enumConstant",
+          "subsystem": null,
+          "implKind": "",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": []
+        }
+      },
+      "relation": "Queried",
+      "quality": "ExplicitSymbol",
+      "overloads_hit": []
+    },
+    {
+      "symbol": "E_<T_mozilla::_unions::Op::Type>_TRemove",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "unions/switch.cpp",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 30,
+                "bounds": [
+                  9,
+                  16
+                ],
+                "line": "case Op::TRemove:",
+                "context": "mozilla::_unions::Handle",
+                "contextsym": "_ZN7mozilla7_unions6HandleERKNS0_2OpE"
+              }
+            ]
+          }
+        ],
+        "defs": [
+          {
+            "path": "unions/switch.cpp",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 13,
+                "bounds": [
+                  43,
+                  50
+                ],
+                "line": "enum Type { T__None, TSetAttrs, TGetAttrs, TRemove, T__Last };",
+                "context": "mozilla::_unions::Op::Type",
+                "contextsym": "T_mozilla::_unions::Op::Type"
+              }
+            ]
+          }
+        ],
+        "callees": [
+          {
+            "jump": "unions/switch.cpp#30",
+            "kind": "class",
+            "pretty": "mozilla::_unions::Op",
+            "sym": "T_mozilla::_unions::Op"
+          },
+          {
+            "jump": "unions/switch.cpp#31",
+            "kind": "function",
+            "pretty": "mozilla::_unions::GetOrRemove",
+            "sym": "_ZN7mozilla7_unions11GetOrRemoveEv"
+          }
+        ],
+        "meta": {
+          "structured": 1,
+          "pretty": "mozilla::_unions::Op::Type::TRemove",
+          "sym": "E_<T_mozilla::_unions::Op::Type>_TRemove",
+          "type_pretty": null,
+          "kind": "enumConstant",
+          "subsystem": null,
+          "implKind": "",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": []
+        }
+      },
+      "relation": "Queried",
+      "quality": "ExplicitSymbol",
+      "overloads_hit": []
+    }
+  ],
+  "unknown_symbols": []
+}

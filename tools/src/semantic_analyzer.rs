@@ -282,6 +282,41 @@ pub struct QueryRule {
     /// `merge_records` finds; without one, it has no claim.
     #[serde(default)]
     pub context_from: Option<ContextFrom>,
+    /// For a claim, which code its `@scope` capture's node claims (see
+    /// `ClaimRegion`), its node's own by default.
+    #[serde(default)]
+    pub claim_region: ClaimRegion,
+}
+
+/// Which code a claim's `@scope` node claims (of C++, the `mozcpp` grammar's
+/// nodes; see `claim_regions`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClaimRegion {
+    /// The node's.
+    #[default]
+    Scope,
+    /// A `case`'s (its node a `case_statement`): its statements', or, for a
+    /// `case` without any, falling through to the next, the next one's, ex:
+    /// `case A: case B: f();`'s `f();` is both A's and B's (its claims, of the
+    /// same range, are one, whose records have both contexts; see
+    /// `merge_records`).
+    Case,
+    /// Where its node (an expression) is true: the code an `if`'s condition
+    /// implying it runs (its consequence), or which runs if the condition is
+    /// false when that implies it (its `else`, and the rest of the `if`'s
+    /// block if its consequence leaves it, ex: `if (x.type() != U::TFoo) {
+    /// return; }`'s, for `x.type() == U::TFoo`), or after an assertion of it
+    /// (ex: `MOZ_ASSERT`, `NS_ENSURE_TRUE`), through parentheses, `!`, `&&`
+    /// (true if it's true) and `||` (false if it's false), and macros which
+    /// pass their argument on (ex: `NS_WARN_IF`, `MOZ_UNLIKELY`).  For an
+    /// `||` (or a false `&&`) of several such, each one's claim is of the
+    /// same code, which is all of theirs (ex: `if (x.type() == U::TA ||
+    /// x.type() == U::TB) {`).
+    WhereTrue,
+    /// Where its node is false (ex: `x.type() != U::TFoo`'s, for the variant
+    /// `TFoo`); see `WhereTrue`.
+    WhereFalse,
 }
 
 /// Where a claim's context is (see `QueryRule::context_from`).
@@ -445,6 +480,8 @@ struct CompiledRule {
     element_id: bool,
     /// See `QueryRule::context_from`.
     context_from: Option<ContextFrom>,
+    /// See `QueryRule::claim_region`.
+    claim_region: ClaimRegion,
 }
 
 impl CompiledRule {
@@ -642,6 +679,9 @@ impl CompiledMapping {
                     {
                         return Err(format!("{}: only JS uses flow from others", name));
                     }
+                    if rule.claim_region != ClaimRegion::Scope && rule.role != Role::Claim {
+                        return Err(format!("{}: only claims have claim regions", name));
+                    }
                     if let Some(from) = &rule.context_from {
                         if rule.role != Role::Claim {
                             return Err(format!("{}: only claims have contexts from", name));
@@ -680,6 +720,7 @@ impl CompiledMapping {
                         resolve,
                         slot: rule.slot,
                         context_from: rule.context_from.clone(),
+                        claim_region: rule.claim_region,
                         forward_parameters: rule.forward_parameters,
                         structured: match &rule.structured {
                             Some(structured)
@@ -1279,6 +1320,237 @@ pub struct Claim {
     /// `QueryRule::context_from`): the use's line and columns' range, and
     /// its symbol's regex.
     pub from: Option<((u32, u32, u32), String)>,
+    /// Its other contexts' symbols, those of other claims of the same range
+    /// (see `merge_records`).
+    pub also: Vec<String>,
+}
+
+/// The ranges a claim's `@scope` node claims (see `ClaimRegion`).
+fn claim_regions(
+    node: tree_sitter::Node,
+    region: ClaimRegion,
+    source: &str,
+) -> Vec<(tree_sitter::Point, tree_sitter::Point)> {
+    let range = |node: tree_sitter::Node| (node.start_position(), node.end_position());
+    match region {
+        ClaimRegion::Scope => vec![range(node)],
+        ClaimRegion::Case => {
+            // (A `case` without statements falls through to the next one's.)
+            let mut case = node;
+            while case.kind() == "case_statement" && !case_has_statements(case) {
+                match case.next_named_sibling() {
+                    Some(next) if next.kind() == "case_statement" => case = next,
+                    _ => return vec![],
+                }
+            }
+            vec![range(case)]
+        }
+        ClaimRegion::WhereTrue => where_true(node, true, source),
+        ClaimRegion::WhereFalse => where_true(node, false, source),
+    }
+}
+
+/// Whether a `case_statement` has statements (more than its `case`, value and
+/// colon, and comments).
+fn case_has_statements(case: tree_sitter::Node) -> bool {
+    let value = case.child_by_field_name("value").map(|value| value.id());
+    let mut cursor = case.walk();
+    case.named_children(&mut cursor)
+        .any(|child| Some(child.id()) != value && child.kind() != "comment")
+}
+
+/// The macros whose condition argument assertions are (the rest of their
+/// statement's block is where it's true), and those passing their argument on.
+const ASSERTING_MACROS: &[&str] = &[
+    "MOZ_ASSERT",
+    "MOZ_RELEASE_ASSERT",
+    "MOZ_DIAGNOSTIC_ASSERT",
+    "NS_ENSURE_TRUE",
+    "NS_ENSURE_TRUE_VOID",
+];
+const NEGATED_ASSERTING_MACROS: &[&str] = &["NS_ENSURE_FALSE", "NS_ENSURE_FALSE_VOID"];
+const PASSING_MACROS: &[&str] = &["NS_WARN_IF", "MOZ_LIKELY", "MOZ_UNLIKELY"];
+
+/// Where an expression `node` has the value `want` (see
+/// `ClaimRegion::WhereTrue`): the code its enclosing `if`, or assertion, says
+/// it does, by the operators and macros between them.
+fn where_true(
+    node: tree_sitter::Node,
+    want: bool,
+    source: &str,
+) -> Vec<(tree_sitter::Point, tree_sitter::Point)> {
+    let mut node = node;
+    let mut want = want;
+    let operator = |node: tree_sitter::Node| {
+        node.child_by_field_name("operator")
+            .map(|op| op.kind().to_string())
+            .unwrap_or_default()
+    };
+    loop {
+        let Some(parent) = node.parent() else {
+            return vec![];
+        };
+        match parent.kind() {
+            "parenthesized_expression" => {}
+            "unary_expression" if matches!(operator(parent).as_str(), "!" | "not") => {
+                want = !want;
+            }
+            // (`a && b` true is both true, `a || b` false both false.)
+            "binary_expression" => {
+                let other = [
+                    parent.child_by_field_name("left"),
+                    parent.child_by_field_name("right"),
+                ]
+                .into_iter()
+                .flatten()
+                .find(|operand| operand.id() != node.id());
+                match (operator(parent).as_str(), want) {
+                    ("&&" | "and", true) | ("||" | "or", false) => {}
+                    // (Several tests of a type, ex: `x.type() == U::TA ||
+                    // x.type() == U::TB`, each claim the same code, the
+                    // `||`'s, which is all of theirs; but not with other
+                    // conditions, ex: `x.type() == U::TA || aForce`.)
+                    ("||" | "or", true) | ("&&" | "and", false)
+                        if other.is_some_and(|other| type_tests(other, source)) => {}
+                    _ => return vec![],
+                }
+            }
+            "argument_list" => {
+                let Some(call) = parent
+                    .parent()
+                    .filter(|call| call.kind() == "call_expression")
+                else {
+                    return vec![];
+                };
+                let name = call
+                    .child_by_field_name("function")
+                    .filter(|function| function.kind() == "identifier")
+                    .map(|function| node_text(&function, source).to_string())
+                    .unwrap_or_default();
+                // (Its first argument.)
+                if parent.named_child(0).map(|first| first.id()) != Some(node.id()) {
+                    return vec![];
+                }
+                if PASSING_MACROS.contains(&name.as_str()) {
+                    node = call;
+                    continue;
+                }
+                let asserts = match name.as_str() {
+                    name if ASSERTING_MACROS.contains(&name) => want,
+                    name if NEGATED_ASSERTING_MACROS.contains(&name) => !want,
+                    _ => return vec![],
+                };
+                // (The rest of the assertion's statement's block.)
+                return match call.parent() {
+                    Some(statement) if asserts && statement.kind() == "expression_statement" => {
+                        rest_of_block(statement).into_iter().collect()
+                    }
+                    _ => vec![],
+                };
+            }
+            "condition_clause" => {
+                let Some(statement) = parent.parent().filter(|s| s.kind() == "if_statement") else {
+                    return vec![];
+                };
+                let consequence = statement.child_by_field_name("consequence");
+                if want {
+                    return consequence
+                        .map(|c| vec![(c.start_position(), c.end_position())])
+                        .unwrap_or_default();
+                }
+                // (Its `else`, and if its consequence leaves its block, the
+                // rest of it.)
+                let mut regions = vec![];
+                if let Some(alternative) = statement.child_by_field_name("alternative") {
+                    let body = match alternative.kind() {
+                        "else_clause" => alternative.named_child(0).unwrap_or(alternative),
+                        _ => alternative,
+                    };
+                    regions.push((body.start_position(), body.end_position()));
+                }
+                if consequence.is_some_and(|c| exits(c, source)) {
+                    regions.extend(rest_of_block(statement));
+                }
+                return regions;
+            }
+            _ => return vec![],
+        }
+        node = parent;
+    }
+}
+
+/// Whether a statement leaves its block: a `return`, `break`, `continue`,
+/// `goto` or `throw`, a `MOZ_CRASH`, or a block ending with one.
+fn exits(statement: tree_sitter::Node, source: &str) -> bool {
+    match statement.kind() {
+        "return_statement" | "break_statement" | "continue_statement" | "goto_statement"
+        | "throw_statement" => true,
+        "compound_statement" => {
+            let mut cursor = statement.walk();
+            statement
+                .named_children(&mut cursor)
+                .filter(|child| child.kind() != "comment")
+                .last()
+                .is_some_and(|last| exits(last, source))
+        }
+        "expression_statement" => statement
+            .named_child(0)
+            .filter(|call| call.kind() == "call_expression")
+            .and_then(|call| call.child_by_field_name("function"))
+            .is_some_and(|function| {
+                matches!(
+                    node_text(&function, source),
+                    "MOZ_CRASH" | "MOZ_CRASH_UNSAFE" | "MOZ_CRASH_UNSAFE_PRINTF"
+                )
+            }),
+        _ => false,
+    }
+}
+
+/// Whether an expression is only tests of a `type()` (`x.type() == U::TA`,
+/// `x.type() != U::TB`, either way round), joined by `&&`s and `||`s (see
+/// `where_true`).
+fn type_tests(node: tree_sitter::Node, source: &str) -> bool {
+    match node.kind() {
+        "parenthesized_expression" => node
+            .named_child(0)
+            .is_some_and(|inner| type_tests(inner, source)),
+        "binary_expression" => {
+            let op = node
+                .child_by_field_name("operator")
+                .map(|op| op.kind())
+                .unwrap_or_default();
+            let (Some(left), Some(right)) = (
+                node.child_by_field_name("left"),
+                node.child_by_field_name("right"),
+            ) else {
+                return false;
+            };
+            match op {
+                "&&" | "and" | "||" | "or" => type_tests(left, source) && type_tests(right, source),
+                "==" | "!=" => [left, right].iter().any(|side| {
+                    side.kind() == "call_expression"
+                        && side
+                            .child_by_field_name("function")
+                            .filter(|f| f.kind() == "field_expression")
+                            .and_then(|f| f.child_by_field_name("field"))
+                            .is_some_and(|field| node_text(&field, source) == "type")
+                }),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// The rest of a statement's block after it (to its end, a `}` or a
+/// `case`'s), if it's in one.
+fn rest_of_block(statement: tree_sitter::Node) -> Option<(tree_sitter::Point, tree_sitter::Point)> {
+    let block = statement.parent()?;
+    if !matches!(block.kind(), "compound_statement" | "case_statement") {
+        return None;
+    }
+    Some((statement.end_position(), block.end_position()))
 }
 
 impl Claim {
@@ -1368,6 +1640,7 @@ pub(crate) fn target_record(
             arg_ranges: vec![],
             slot: None,
             ctxtra: vec![],
+            also_contextsyms: vec![],
             nameless: false,
         },
     })
@@ -1990,7 +2263,6 @@ fn query_records(
                     if let Some(scope) = scope
                         && !sym.is_empty()
                     {
-                        let (start, end) = (scope.node.start_position(), scope.node.end_position());
                         // (Its context from another analysis's use at a
                         // capture, if it says; see `merge_records`.)
                         let from = rule.context_from.as_ref().and_then(|from| {
@@ -2005,13 +2277,17 @@ fn query_records(
                             })
                         });
                         if rule.context_from.is_none() || from.is_some() {
-                            analysis.records.push(Record::Claim(Claim {
-                                start: (start.row as u32 + 1, start.column as u32),
-                                end: (end.row as u32 + 1, end.column as u32),
-                                context: pretty,
-                                contextsym: sym,
-                                from,
-                            }));
+                            for (start, end) in claim_regions(scope.node, rule.claim_region, source)
+                            {
+                                analysis.records.push(Record::Claim(Claim {
+                                    start: (start.row as u32 + 1, start.column as u32),
+                                    end: (end.row as u32 + 1, end.column as u32),
+                                    context: pretty.clone(),
+                                    contextsym: sym.clone(),
+                                    from: from.clone(),
+                                    also: vec![],
+                                }));
+                            }
                         }
                     }
                     continue;
@@ -2752,6 +3028,23 @@ pub fn merge_records(existing: &str, mut records: Vec<Record>) -> Vec<String> {
             _ => None,
         })
         .collect();
+    // (Claims of the same range are one, with their contexts in their
+    // order, ex: a fallthrough's `case`s'; see `ClaimRegion::Case`.)
+    let mut merged: Vec<Claim> = vec![];
+    for claim in claims {
+        match merged
+            .iter_mut()
+            .find(|other| (other.start, other.end) == (claim.start, claim.end))
+        {
+            Some(other) => {
+                if other.contextsym != claim.contextsym && !other.also.contains(&claim.contextsym) {
+                    other.also.push(claim.contextsym);
+                }
+            }
+            None => merged.push(claim),
+        }
+    }
+    let claims = merged;
     let claim_of = |loc: &Location| {
         claims
             .iter()
@@ -2773,14 +3066,21 @@ pub fn merge_records(existing: &str, mut records: Vec<Record>) -> Vec<String> {
                 .map(parse_location)
                 .filter(|loc| !loc.is_file_target())
                 .and_then(|loc| claim_of(&loc));
-            // (But not the claimed symbol's own records.)
+            // (But not the claimed symbols' own records.  A claim with
+            // several contexts gives the others as `alsocontextsyms`; see
+            // `AnalysisTarget::also_contextsyms`.)
             match claim {
                 Some(claim)
                     if value.get("target").is_some()
-                        && value["sym"].as_str() != Some(claim.contextsym.as_str()) =>
+                        && value["sym"].as_str().is_some_and(|sym| {
+                            sym != claim.contextsym && !claim.also.iter().any(|also| also == sym)
+                        }) =>
                 {
                     value["context"] = json!(claim.context);
                     value["contextsym"] = json!(claim.contextsym);
+                    if !claim.also.is_empty() {
+                        value["alsocontextsyms"] = json!(claim.also);
+                    }
                     serde_json::to_string(&value).unwrap_or_else(|_| line.to_string())
                 }
                 _ => line.to_string(),
@@ -2929,9 +3229,11 @@ pub fn merge_records(existing: &str, mut records: Vec<Record>) -> Vec<String> {
             }
             if let Some(claim) = claim_of(&target.loc)
                 && target.data.sym != claim.contextsym
+                && !claim.also.contains(&target.data.sym)
             {
                 target.data.context = claim.context.clone();
                 target.data.contextsym = claim.contextsym.clone();
+                target.data.also_contextsyms = claim.also.clone();
             }
             if target.data.context.is_empty()
                 && let Some(candidates) = contexts.get(&target.loc.lineno)
@@ -4223,13 +4525,15 @@ RUN_ON_PROJECT_ALIASES = {
 
     #[test]
     fn test_ipdl_union_claims() {
-        // dom/cache's Manager::ExecuteCacheOp's handling of its CacheOpArgs'
-        // variants: an `if` testing one, and a `switch` on its type, whose
-        // cases' calls are their variants' enumerators' (the clang plugin's
-        // uses at their labels), but its `default`'s, a `MOZ_ASSERT`'s
-        // comparison's, and those of a case of an enumerator which isn't an
-        // IPDL union's variant's (not a nested `Type`'s), which keep the
-        // function's; and the labels' own uses keep it too.
+        // dom/cache's Manager::ExecuteCacheOp's and netwerk's URI params'
+        // handling of IPDL unions' variants: whose code is the variants', by
+        // their enumerators (the clang plugin's uses at their tests): an
+        // `if`'s block (with an `&&`, but not its `else`); `case`s, with and
+        // without braces, and a fallthrough (both variants'); an `||` of two
+        // variants' tests (both's), but not one with another condition; the
+        // rest of the block after a guard leaving it (but not after one which
+        // doesn't), and after an assertion; and not a `default`.  The tests'
+        // own uses keep their functions.
         let lines = [
             "void Manager::ExecuteCacheOp(const CacheOpArgs& aOpArgs) {",
             "  if (CacheOpArgs::TCacheDeleteArgs == aOpArgs.type()) {",
@@ -4243,11 +4547,44 @@ RUN_ON_PROJECT_ALIASES = {
             "      Keys();",
             "      break;",
             "    }",
+            "    case CacheOpArgs::TStorageHasArgs:",
+            "    case CacheOpArgs::TStorageOpenArgs:",
+            "      Storage();",
+            "      break;",
             "    default:",
             "      Crash();",
             "  }",
-            "  MOZ_ASSERT(aOpArgs.type() == CacheOpArgs::Tvoid_t);",
-            "  switch (mKind.type()) { case Kind::TOther: Other(); }",
+            "  if (aOpArgs.type() == CacheOpArgs::TCacheMatchAllArgs && mReady) {",
+            "    MatchAll();",
+            "  } else {",
+            "    NotMatchAll();",
+            "  }",
+            "  if (aOpArgs.type() == CacheOpArgs::TStorageKeysArgs || aOpArgs.type() == CacheOpArgs::TStorageDeleteArgs) {",
+            "    StorageKeysOrDelete();",
+            "  }",
+            "  if (aOpArgs.type() == CacheOpArgs::TCachePutAllArgs || mForce) {",
+            "    Forced();",
+            "  }",
+            "  Shared();",
+            "}",
+            "bool Parse(const URIParams& aParams) {",
+            "  if (aParams.type() != URIParams::TSimpleURIParams) {",
+            "    return false;",
+            "  }",
+            "  Simple();",
+            "  return true;",
+            "}",
+            "bool Read(const URIParams& aParams) {",
+            "  if (NS_WARN_IF(aParams.type() != URIParams::TStandardURLParams)) {",
+            "    Warn();",
+            "  }",
+            "  Standard();",
+            "  return true;",
+            "}",
+            "void Assert(const URIParams& aParams) {",
+            "  Before();",
+            "  MOZ_ASSERT(aParams.type() == URIParams::TJARURIParams);",
+            "  After();",
             "}",
         ];
         let source = lines.join("\n") + "\n";
@@ -4257,69 +4594,119 @@ RUN_ON_PROJECT_ALIASES = {
             .find(|m| m.name == "ipdl_unions_cpp.toml")
             .unwrap();
         let analysis = analyze_resolving(&[mapping], "dom/cache/Manager.cpp", &source).unwrap();
-        let function = "_ZN7mozilla3dom5cache7Manager14ExecuteCacheOpERKNS1_11CacheOpArgsE";
-        let enumerator = |name: &str| format!("E_<T_mozilla::dom::cache::CacheOpArgs::Type>_{}", name);
+        let cache = |name: &str| format!("E_<T_mozilla::dom::cache::CacheOpArgs::Type>_{}", name);
+        let uri = |name: &str| format!("E_<T_mozilla::ipc::URIParams::Type>_{}", name);
+        // (Each line's function, by its first line.)
+        let function = |lineno: usize| match lineno {
+            1..=32 => "ExecuteCacheOp",
+            33..=39 => "Parse",
+            40..=46 => "Read",
+            _ => "Assert",
+        };
         // (A use's record, at its text's first column on its line.)
         let use_at = |lineno: usize, text: &str, sym: &str| {
             let col = lines[lineno - 1].find(text).unwrap();
             format!(
-                "{{\"loc\":\"{}:{}-{}\",\"target\":1,\"kind\":\"use\",\"pretty\":\"{}\",\"sym\":\"{}\",\"context\":\"mozilla::dom::cache::Manager::ExecuteCacheOp\",\"contextsym\":\"{}\"}}\n",
+                "{{\"loc\":\"{}:{}-{}\",\"target\":1,\"kind\":\"use\",\"pretty\":\"{}\",\"sym\":\"{}\",\"context\":\"{}\",\"contextsym\":\"{}\"}}\n",
                 lineno,
                 col,
                 col + text.len(),
                 sym,
                 sym,
-                function
+                function(lineno),
+                function(lineno)
             )
         };
         let existing: String = [
-            use_at(2, "TCacheDeleteArgs", &enumerator("TCacheDeleteArgs")),
+            use_at(2, "TCacheDeleteArgs", &cache("TCacheDeleteArgs")),
             use_at(3, "Delete", "Delete"),
-            use_at(3, "get_CacheDeleteArgs", "get_CacheDeleteArgs"),
-            use_at(6, "TCacheMatchArgs", &enumerator("TCacheMatchArgs")),
-            use_at(6, "CacheOpArgs", "T_mozilla::dom::cache::CacheOpArgs"),
+            use_at(6, "TCacheMatchArgs", &cache("TCacheMatchArgs")),
             use_at(7, "Match", "Match"),
-            use_at(9, "TCacheKeysArgs", &enumerator("TCacheKeysArgs")),
+            use_at(9, "TCacheKeysArgs", &cache("TCacheKeysArgs")),
             use_at(10, "Keys", "Keys"),
-            use_at(14, "Crash", "Crash"),
-            use_at(16, "Tvoid_t", &enumerator("Tvoid_t")),
-            use_at(17, "TOther", "E_<T_Kind>_TOther"),
-            use_at(17, "Other(", "Other"),
+            use_at(13, "TStorageHasArgs", &cache("TStorageHasArgs")),
+            use_at(14, "TStorageOpenArgs", &cache("TStorageOpenArgs")),
+            use_at(15, "Storage", "Storage"),
+            use_at(18, "Crash", "Crash"),
+            use_at(20, "TCacheMatchAllArgs", &cache("TCacheMatchAllArgs")),
+            use_at(21, "MatchAll", "MatchAll"),
+            use_at(23, "NotMatchAll", "NotMatchAll"),
+            use_at(25, "TStorageKeysArgs", &cache("TStorageKeysArgs")),
+            use_at(25, "TStorageDeleteArgs", &cache("TStorageDeleteArgs")),
+            use_at(26, "StorageKeysOrDelete", "StorageKeysOrDelete"),
+            use_at(28, "TCachePutAllArgs", &cache("TCachePutAllArgs")),
+            use_at(29, "Forced", "Forced"),
+            use_at(31, "Shared", "Shared"),
+            use_at(34, "TSimpleURIParams", &uri("TSimpleURIParams")),
+            use_at(37, "Simple", "Simple"),
+            use_at(41, "TStandardURLParams", &uri("TStandardURLParams")),
+            use_at(42, "Warn", "Warn"),
+            use_at(44, "Standard", "Standard"),
+            use_at(48, "Before", "Before"),
+            use_at(49, "TJARURIParams", &uri("TJARURIParams")),
+            use_at(50, "After", "After"),
         ]
         .concat();
         let merged = merge_records(&existing, analysis.records);
+        let short = |sym: &str| sym.rsplit('_').next().unwrap_or(sym).to_string();
         let contexts: Vec<String> = merged
             .iter()
             .filter_map(|line| {
                 let value: serde_json::Value = serde_json::from_str(line).ok()?;
                 value.get("target")?;
-                let contextsym = value["contextsym"].as_str()?;
+                let sym = value["sym"].as_str()?;
+                let mut contexts = vec![value["contextsym"].as_str()?.to_string()];
+                for also in value["alsocontextsyms"].as_array().into_iter().flatten() {
+                    contexts.push(also.as_str()?.to_string());
+                }
                 Some(format!(
                     "{} {} <{}>",
                     value["loc"].as_str()?.split(':').next()?,
-                    value["sym"].as_str()?,
-                    match contextsym == function {
-                        true => "ExecuteCacheOp",
-                        false => contextsym,
-                    }
+                    match sym.starts_with("E_") {
+                        true => short(sym),
+                        false => sym.to_string(),
+                    },
+                    contexts
+                        .iter()
+                        .map(|context| match context.starts_with("E_") {
+                            true => short(context),
+                            false => context.clone(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ")
                 ))
             })
             .collect();
         assert_eq!(
             contexts,
             [
-                "2 E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheDeleteArgs <ExecuteCacheOp>",
-                "3 Delete <E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheDeleteArgs>",
-                "3 get_CacheDeleteArgs <E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheDeleteArgs>",
-                "6 E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheMatchArgs <ExecuteCacheOp>",
-                "6 T_mozilla::dom::cache::CacheOpArgs <E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheMatchArgs>",
-                "7 Match <E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheMatchArgs>",
-                "9 E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheKeysArgs <ExecuteCacheOp>",
-                "10 Keys <E_<T_mozilla::dom::cache::CacheOpArgs::Type>_TCacheKeysArgs>",
-                "14 Crash <ExecuteCacheOp>",
-                "16 E_<T_mozilla::dom::cache::CacheOpArgs::Type>_Tvoid_t <ExecuteCacheOp>",
-                "17 E_<T_Kind>_TOther <ExecuteCacheOp>",
-                "17 Other <ExecuteCacheOp>",
+                "2 TCacheDeleteArgs <ExecuteCacheOp>",
+                "3 Delete <TCacheDeleteArgs>",
+                "6 TCacheMatchArgs <ExecuteCacheOp>",
+                "7 Match <TCacheMatchArgs>",
+                "9 TCacheKeysArgs <ExecuteCacheOp>",
+                "10 Keys <TCacheKeysArgs>",
+                "13 TStorageHasArgs <ExecuteCacheOp>",
+                "14 TStorageOpenArgs <ExecuteCacheOp>",
+                "15 Storage <TStorageHasArgs TStorageOpenArgs>",
+                "18 Crash <ExecuteCacheOp>",
+                "20 TCacheMatchAllArgs <ExecuteCacheOp>",
+                "21 MatchAll <TCacheMatchAllArgs>",
+                "23 NotMatchAll <ExecuteCacheOp>",
+                "25 TStorageKeysArgs <ExecuteCacheOp>",
+                "25 TStorageDeleteArgs <ExecuteCacheOp>",
+                "26 StorageKeysOrDelete <TStorageKeysArgs TStorageDeleteArgs>",
+                "28 TCachePutAllArgs <ExecuteCacheOp>",
+                "29 Forced <ExecuteCacheOp>",
+                "31 Shared <ExecuteCacheOp>",
+                "34 TSimpleURIParams <Parse>",
+                "37 Simple <TSimpleURIParams>",
+                "41 TStandardURLParams <Read>",
+                "42 Warn <Read>",
+                "44 Standard <Read>",
+                "48 Before <Assert>",
+                "49 TJARURIParams <Assert>",
+                "50 After <TJARURIParams>",
             ]
         );
     }

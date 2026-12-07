@@ -246,6 +246,16 @@ where
     /// (see semantic_analyzer's data scopes).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ctxtra: Vec<StrT>,
+    /// Its other contexts' symbols, for code that's several contexts' (ex: an
+    /// IPDL union's variants' `case`s' shared statements, `case A: case B:
+    /// f();`; see semantic_analyzer's `ClaimRegion`), which are its symbol's
+    /// callers as its `contextsym` is.
+    #[serde(
+        rename = "alsocontextsyms",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub also_contextsyms: Vec<StrT>,
     /// For a definition, that its symbol has no name of its own: its
     /// pretty's last part is another symbol's name (ex: an IPDL union's
     /// variant's, its type's, whose name there is a use of the type; see
@@ -1636,9 +1646,26 @@ pub struct SearchResult {
     /// each expansion's comma-separated, joined by newlines.)
     #[serde(default, skip_serializing_if = "Ustr::is_empty")]
     pub ppx: Ustr,
+    /// Its other contexts' symbols (see `AnalysisTarget::also_contextsyms`),
+    /// joined by newlines like `pp`; an array in JSON.
+    #[serde(
+        rename = "alsocontextsyms",
+        default,
+        skip_serializing_if = "Ustr::is_empty",
+        with = "pp_stack"
+    )]
+    pub also_contextsyms: Ustr,
 }
 
 impl SearchResult {
+    /// `also_contextsyms`' symbols.
+    pub fn also_contexts(&self) -> impl Iterator<Item = Ustr> + '_ {
+        self.also_contextsyms
+            .split('\n')
+            .filter(|sym| !sym.is_empty())
+            .map(<Ustr as From<&str>>::from)
+    }
+
     /// `ctxtra`'s keys.
     pub fn ctxtra_stack(&self) -> Vec<String> {
         if self.ctxtra.is_empty() {

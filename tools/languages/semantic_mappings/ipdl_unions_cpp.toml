@@ -1,17 +1,28 @@
 # IPDL unions' variants in C++ (see semantic_analyzer.rs's `Role::Claim`):
-# the code handling one of a union's variants, a `case` of a `switch` on its
-# `type()` (ex: dom/cache's `switch (aOpArgs.type()) { case
-# CacheOpArgs::TCacheMatchArgs: ...`), or the block of an `if` testing it
-# (`if (CacheOpArgs::TCacheDeleteArgs == aOpArgs.type()) { ... }`), is the
-# variant's, so that its calls are its variant's rather than the handling
-# function's (which handles all of them, ex: Manager::ExecuteCacheOp's
-# lambda): their contexts are the variant's enumerator (its union's `Type`'s
-# `T<variant>`, which ipdl-analyze makes the variant's `const` slot), the
-# clang plugin's use at the label (see `QueryRule::context_from`), whose
-# callers are what makes the union from the variant (its constructors' callers,
-# ex: Cache::Match; see cmd_traverse.rs's).  Not the unions' own generated code
-# (their constructors, comparisons and serialization switch on their types
-# too), nor their `T__None` and `T__Last`.
+# the code handling one of a union's variants is the variant's, so that its
+# calls are its variant's rather than the handling function's (which handles
+# all of them, ex: dom/cache's Manager::ExecuteCacheOp's lambda): their
+# contexts are the variant's enumerator (its union's `Type`'s `T<variant>`,
+# which ipdl-analyze makes the variant's `const` slot), the clang plugin's
+# use at the test (see `QueryRule::context_from`), whose callers are what
+# makes the union from the variant (its constructors' callers, ex:
+# Cache::Match; see cmd_traverse.rs's).  The code handling a variant is:
+# - a `case` of a `switch` on its `type()` (`switch (aOpArgs.type()) { case
+#   CacheOpArgs::TCacheMatchArgs: ...`), or of several, falling through
+#   (`case A: case B: ...`, both's; see `ClaimRegion::Case`);
+# - where a test of its type is true (`x.type() == U::TFoo`) or one against
+#   it false (`x.type() != U::TFoo`), by the `if` or assertion it's in (see
+#   `ClaimRegion::WhereTrue`): an `if`'s block (`if (CacheOpArgs::TCacheDeleteArgs
+#   == aOpArgs.type()) { ... }`, `if (x.type() == U::TFoo && ...)`), the rest of
+#   the block after a guard leaving it (`if (aParams.type() !=
+#   URIParams::TSimpleURIParams) { return false; }`, `if
+#   (NS_WARN_IF(...)) { return IPC_FAIL(...); }`) or an assertion
+#   (`MOZ_ASSERT(x.type() == U::TFoo);`, `NS_ENSURE_TRUE(...)`), or an
+#   `else`; several variants' (`x.type() == U::TA || x.type() == U::TB`) for
+#   all of them.
+# Not the unions' own generated code (their constructors, comparisons and
+# serialization switch on their types too), nor their `T__None` and
+# `T__Last`.
 grammar = "mozcpp"
 paths = ["**/*.cpp", "**/*.cc", "**/*.h", "**/*.hpp", "**/*.mm"]
 exclude_paths = ["__GENERATED__/**", "**/__GENERATED__/**"]
@@ -28,6 +39,7 @@ query = '''
     (case_statement value: [(qualified_identifier) (identifier)] @label) @scope)
   (#eq? @method "type"))
 '''
+claim_region = "case"
 context_from = { capture = "label", sym = '^E_<T_.+::Type>_T[^_]' }
 sym = "{{ label }}"
 pretty = "{{ label }}"
@@ -35,25 +47,41 @@ pretty = "{{ label }}"
 [[rules]]
 role = "claim"
 query = '''
-(if_statement
-  condition: (condition_clause
-    value: (binary_expression
-      left: (call_expression
-        function: (field_expression field: (field_identifier) @method))
-      operator: "=="
-      right: [(qualified_identifier) (identifier)] @label))
-  consequence: (_) @scope
+((binary_expression
+  left: (call_expression
+    function: (field_expression field: (field_identifier) @method))
+  operator: "=="
+  right: [(qualified_identifier) (identifier)] @label) @scope
   (#eq? @method "type"))
-(if_statement
-  condition: (condition_clause
-    value: (binary_expression
-      left: [(qualified_identifier) (identifier)] @label
-      operator: "=="
-      right: (call_expression
-        function: (field_expression field: (field_identifier) @method))))
-  consequence: (_) @scope
+((binary_expression
+  left: [(qualified_identifier) (identifier)] @label
+  operator: "=="
+  right: (call_expression
+    function: (field_expression field: (field_identifier) @method))) @scope
   (#eq? @method "type"))
 '''
+claim_region = "where-true"
+context_from = { capture = "label", sym = '^E_<T_.+::Type>_T[^_]' }
+sym = "{{ label }}"
+pretty = "{{ label }}"
+
+[[rules]]
+role = "claim"
+query = '''
+((binary_expression
+  left: (call_expression
+    function: (field_expression field: (field_identifier) @method))
+  operator: "!="
+  right: [(qualified_identifier) (identifier)] @label) @scope
+  (#eq? @method "type"))
+((binary_expression
+  left: [(qualified_identifier) (identifier)] @label
+  operator: "!="
+  right: (call_expression
+    function: (field_expression field: (field_identifier) @method))) @scope
+  (#eq? @method "type"))
+'''
+claim_region = "where-false"
 context_from = { capture = "label", sym = '^E_<T_.+::Type>_T[^_]' }
 sym = "{{ label }}"
 pretty = "{{ label }}"

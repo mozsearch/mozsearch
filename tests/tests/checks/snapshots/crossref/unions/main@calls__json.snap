@@ -1,0 +1,175 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(scil).unwrap()"
+input_file: inputs/crossref/unions/calls__json
+---
+{
+  "symbol_crossref_infos": [
+    {
+      "symbol": "_ZN7mozilla7_unions11GetOrRemoveEv",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "unions/switch.cpp",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 31,
+                "bounds": [
+                  0,
+                  11
+                ],
+                "line": "GetOrRemove();",
+                "context": "mozilla::_unions::Op::Type::TGetAttrs",
+                "contextsym": "E_<T_mozilla::_unions::Op::Type>_TGetAttrs",
+                "alsocontextsyms": [
+                  "E_<T_mozilla::_unions::Op::Type>_TRemove"
+                ]
+              }
+            ]
+          }
+        ],
+        "defs": [
+          {
+            "path": "unions/switch.cpp",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 21,
+                "bounds": [
+                  5,
+                  16
+                ],
+                "line": "void GetOrRemove() {}",
+                "context": "",
+                "contextsym": "",
+                "peekRange": "21-21"
+              }
+            ]
+          }
+        ],
+        "meta": {
+          "structured": 1,
+          "pretty": "mozilla::_unions::GetOrRemove",
+          "sym": "_ZN7mozilla7_unions11GetOrRemoveEv",
+          "type_pretty": null,
+          "kind": "function",
+          "subsystem": null,
+          "parentsym": "NS_mozilla::_unions",
+          "implKind": "",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": [],
+          "args": []
+        },
+        "dataflow": {
+          "sym": "_ZN7mozilla7_unions11GetOrRemoveEv",
+          "pretty": "mozilla::_unions::GetOrRemove",
+          "path": "unions/switch.cpp",
+          "line": 21,
+          "category": "trivial",
+          "events": 0,
+          "flows": []
+        }
+      },
+      "relation": "Queried",
+      "quality": "ExplicitIdentifier",
+      "overloads_hit": []
+    },
+    {
+      "symbol": "_ZN7mozilla7_unions8SetAttrsEv",
+      "crossref_info": {
+        "uses": [
+          {
+            "path": "unions/switch.cpp",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 27,
+                "bounds": [
+                  0,
+                  8
+                ],
+                "line": "SetAttrs();",
+                "context": "mozilla::_unions::Op::Type::TSetAttrs",
+                "contextsym": "E_<T_mozilla::_unions::Op::Type>_TSetAttrs"
+              },
+              {
+                "lno": 42,
+                "bounds": [
+                  0,
+                  8
+                ],
+                "line": "SetAttrs();",
+                "context": "mozilla::_unions::Op::Type::TSetAttrs",
+                "contextsym": "E_<T_mozilla::_unions::Op::Type>_TSetAttrs"
+              }
+            ]
+          }
+        ],
+        "defs": [
+          {
+            "path": "unions/switch.cpp",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 20,
+                "bounds": [
+                  5,
+                  13
+                ],
+                "line": "void SetAttrs() {}",
+                "context": "",
+                "contextsym": "",
+                "peekRange": "20-20"
+              }
+            ]
+          }
+        ],
+        "meta": {
+          "structured": 1,
+          "pretty": "mozilla::_unions::SetAttrs",
+          "sym": "_ZN7mozilla7_unions8SetAttrsEv",
+          "type_pretty": null,
+          "kind": "function",
+          "subsystem": null,
+          "parentsym": "NS_mozilla::_unions",
+          "implKind": "",
+          "sizeBytes": null,
+          "alignmentBytes": null,
+          "ownVFPtrBytes": null,
+          "bindingSlots": [],
+          "ontologySlots": [],
+          "supers": [],
+          "methods": [],
+          "fields": [],
+          "overrides": [],
+          "props": [],
+          "variants": [],
+          "args": []
+        },
+        "dataflow": {
+          "sym": "_ZN7mozilla7_unions8SetAttrsEv",
+          "pretty": "mozilla::_unions::SetAttrs",
+          "path": "unions/switch.cpp",
+          "line": 20,
+          "category": "trivial",
+          "events": 0,
+          "flows": []
+        }
+      },
+      "relation": "Queried",
+      "quality": "ExplicitIdentifier",
+      "overloads_hit": []
+    }
+  ],
+  "unknown_symbols": []
+}
