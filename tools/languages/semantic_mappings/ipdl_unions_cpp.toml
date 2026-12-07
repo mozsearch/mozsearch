@@ -8,8 +8,8 @@
 # makes the union from the variant (its constructors' callers, ex:
 # Cache::Match; see cmd_traverse.rs's).  The code handling a variant is:
 # - a `case` of a `switch` on its `type()` (`switch (aOpArgs.type()) { case
-#   CacheOpArgs::TCacheMatchArgs: ...`), or of several, falling through
-#   (`case A: case B: ...`, both's; see `ClaimRegion::Case`);
+#   CacheOpArgs::TCacheMatchArgs: ...`), or on a copy of it, or of several,
+#   falling through (`case A: case B: ...`, both's; see `ClaimRegion::Case`);
 # - where a test of its type is true (`x.type() == U::TFoo`) or one against
 #   it false (`x.type() != U::TFoo`), by the `if` or assertion it's in (see
 #   `ClaimRegion::WhereTrue`): an `if`'s block (`if (CacheOpArgs::TCacheDeleteArgs
@@ -17,9 +17,10 @@
 #   the block after a guard leaving it (`if (aParams.type() !=
 #   URIParams::TSimpleURIParams) { return false; }`, `if
 #   (NS_WARN_IF(...)) { return IPC_FAIL(...); }`) or an assertion
-#   (`MOZ_ASSERT(x.type() == U::TFoo);`, `NS_ENSURE_TRUE(...)`), or an
-#   `else`; several variants' (`x.type() == U::TA || x.type() == U::TB`) for
-#   all of them.
+#   (`MOZ_ASSERT(x.type() == U::TFoo);`, `NS_ENSURE_TRUE(...)`,
+#   `QM_TRY(OkIf(...))`), an `else`, or a conditional expression's branch;
+#   several variants' (`x.type() == U::TA || x.type() == U::TB`) for all of
+#   them.
 # Not the unions' own generated code (their constructors, comparisons and
 # serialization switch on their types too), nor their `T__None` and
 # `T__Last`.
@@ -28,16 +29,15 @@ paths = ["**/*.cpp", "**/*.cc", "**/*.h", "**/*.hpp", "**/*.mm"]
 exclude_paths = ["__GENERATED__/**", "**/__GENERATED__/**"]
 contains = ["type()"]
 
+# (A `switch` on anything whose `case`s are a union's variants' enumerators,
+# the context's regex's, ex: `const auto type = aParams.type(); switch (type)
+# {`, not only on its `type()`.)
 [[rules]]
 role = "claim"
 query = '''
 (switch_statement
-  condition: (condition_clause
-    value: (call_expression
-      function: (field_expression field: (field_identifier) @method)))
   body: (compound_statement
-    (case_statement value: [(qualified_identifier) (identifier)] @label) @scope)
-  (#eq? @method "type"))
+    (case_statement value: [(qualified_identifier) (identifier)] @label) @scope))
 '''
 claim_region = "case"
 context_from = { capture = "label", sym = '^E_<T_.+::Type>_T[^_]' }

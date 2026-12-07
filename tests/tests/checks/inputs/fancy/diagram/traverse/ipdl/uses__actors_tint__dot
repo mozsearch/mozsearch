@@ -1,0 +1,1 @@
+crossref-lookup 'E_<T_mozilla::_foo::Actors::Type>_Tint' | traverse --edge=uses | graph --format=raw-dot --hier=flat

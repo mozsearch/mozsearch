@@ -1367,9 +1367,11 @@ const ASSERTING_MACROS: &[&str] = &[
     "MOZ_DIAGNOSTIC_ASSERT",
     "NS_ENSURE_TRUE",
     "NS_ENSURE_TRUE_VOID",
+    // (`QM_TRY(OkIf(...))`, which returns if it's false; see `PASSING_MACROS`.)
+    "QM_TRY",
 ];
 const NEGATED_ASSERTING_MACROS: &[&str] = &["NS_ENSURE_FALSE", "NS_ENSURE_FALSE_VOID"];
-const PASSING_MACROS: &[&str] = &["NS_WARN_IF", "MOZ_LIKELY", "MOZ_UNLIKELY"];
+const PASSING_MACROS: &[&str] = &["NS_WARN_IF", "MOZ_LIKELY", "MOZ_UNLIKELY", "OkIf"];
 
 /// Where an expression `node` has the value `want` (see
 /// `ClaimRegion::WhereTrue`): the code its enclosing `if`, or assertion, says
@@ -1447,6 +1449,19 @@ fn where_true(
                     }
                     _ => vec![],
                 };
+            }
+            // (A conditional expression's branch, ex: `x.type() == U::TFoo ?
+            // x.get_Foo().count() : 1`'s.)
+            "conditional_expression"
+                if parent.child_by_field_name("condition").map(|c| c.id()) == Some(node.id()) =>
+            {
+                let branch = parent.child_by_field_name(match want {
+                    true => "consequence",
+                    false => "alternative",
+                });
+                return branch
+                    .map(|branch| vec![(branch.start_position(), branch.end_position())])
+                    .unwrap_or_default();
             }
             "condition_clause" => {
                 let Some(statement) = parent.parent().filter(|s| s.kind() == "if_statement") else {
@@ -2987,24 +3002,28 @@ pub fn merge_records(existing: &str, mut records: Vec<Record>) -> Vec<String> {
     // and the new ones in them have, the innermost's; see `Role::Claim`.  A
     // claim whose context is another analysis's use gets the use's symbol and
     // pretty name, and without one, isn't; see `QueryRule::context_from`.)
-    let uses: Vec<(Location, String, String)> = records
+    // (By line, since a file can have many claims to resolve, ex: every
+    // `case` of its `switch`es.)
+    let mut uses: HashMap<u32, Vec<(Location, String, String)>> = HashMap::new();
+    if records
         .iter()
         .any(|record| matches!(record, Record::Claim(Claim { from: Some(_), .. })))
-        .then(|| {
-            existing
-                .lines()
-                .filter(|line| line.contains("\"target\"") && line.contains("\"use\""))
-                .filter_map(|line| {
-                    let value: serde_json::Value = serde_json::from_str(line).ok()?;
-                    Some((
-                        parse_location(value["loc"].as_str()?),
-                        value["sym"].as_str()?.to_string(),
-                        value["pretty"].as_str().unwrap_or_default().to_string(),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    {
+        for (loc, sym, pretty) in existing
+            .lines()
+            .filter(|line| line.contains("\"target\"") && line.contains("\"use\""))
+            .filter_map(|line| {
+                let value: serde_json::Value = serde_json::from_str(line).ok()?;
+                Some((
+                    parse_location(value["loc"].as_str()?),
+                    value["sym"].as_str()?.to_string(),
+                    value["pretty"].as_str().unwrap_or_default().to_string(),
+                ))
+            })
+        {
+            uses.entry(loc.lineno).or_default().push((loc, sym, pretty));
+        }
+    }
     let claims: Vec<Claim> = records
         .iter()
         .filter_map(|record| match record {
@@ -3012,12 +3031,12 @@ pub fn merge_records(existing: &str, mut records: Vec<Record>) -> Vec<String> {
                 None => Some(claim.clone()),
                 Some(((lineno, col_start, col_end), sym)) => {
                     let sym = regex::Regex::new(sym).ok()?;
-                    let (_, contextsym, context) = uses.iter().find(|(loc, use_sym, _)| {
-                        loc.lineno == *lineno
-                            && *col_start <= loc.col_start
-                            && loc.col_end <= *col_end
-                            && sym.is_match(use_sym)
-                    })?;
+                    let (_, contextsym, context) =
+                        uses.get(lineno)?.iter().find(|(loc, use_sym, _)| {
+                            *col_start <= loc.col_start
+                                && loc.col_end <= *col_end
+                                && sym.is_match(use_sym)
+                        })?;
                     Some(Claim {
                         context: context.clone(),
                         contextsym: contextsym.clone(),
@@ -4533,7 +4552,9 @@ RUN_ON_PROJECT_ALIASES = {
         // variants' tests (both's), but not one with another condition; the
         // rest of the block after a guard leaving it (but not after one which
         // doesn't), and after an assertion; and not a `default`.  The tests'
-        // own uses keep their functions.
+        // own uses keep their functions.  And a `switch` on a copy of the type,
+        // a conditional expression's branch, and the rest of a block after a
+        // `QM_TRY(OkIf(...))`.
         let lines = [
             "void Manager::ExecuteCacheOp(const CacheOpArgs& aOpArgs) {",
             "  if (CacheOpArgs::TCacheDeleteArgs == aOpArgs.type()) {",
@@ -4586,6 +4607,16 @@ RUN_ON_PROJECT_ALIASES = {
             "  MOZ_ASSERT(aParams.type() == URIParams::TJARURIParams);",
             "  After();",
             "}",
+            "void Local(const CursorRequestParams& aParams) {",
+            "  const auto type = aParams.type();",
+            "  switch (type) {",
+            "    case CursorRequestParams::TContinueParams:",
+            "      Continue();",
+            "  }",
+            "  Count(aParams.type() == CursorRequestParams::TAdvanceParams ? Advance() : 1);",
+            "  QM_TRY(OkIf(aParams.type() == CursorRequestParams::TContinueParams));",
+            "  Tried();",
+            "}",
         ];
         let source = lines.join("\n") + "\n";
         let mappings = builtin_mappings().unwrap();
@@ -4596,12 +4627,19 @@ RUN_ON_PROJECT_ALIASES = {
         let analysis = analyze_resolving(&[mapping], "dom/cache/Manager.cpp", &source).unwrap();
         let cache = |name: &str| format!("E_<T_mozilla::dom::cache::CacheOpArgs::Type>_{}", name);
         let uri = |name: &str| format!("E_<T_mozilla::ipc::URIParams::Type>_{}", name);
+        let cursor = |name: &str| {
+            format!(
+                "E_<T_mozilla::dom::indexedDB::CursorRequestParams::Type>_{}",
+                name
+            )
+        };
         // (Each line's function, by its first line.)
         let function = |lineno: usize| match lineno {
             1..=32 => "ExecuteCacheOp",
             33..=39 => "Parse",
             40..=46 => "Read",
-            _ => "Assert",
+            47..=51 => "Assert",
+            _ => "Local",
         };
         // (A use's record, at its text's first column on its line.)
         let use_at = |lineno: usize, text: &str, sym: &str| {
@@ -4645,6 +4683,13 @@ RUN_ON_PROJECT_ALIASES = {
             use_at(48, "Before", "Before"),
             use_at(49, "TJARURIParams", &uri("TJARURIParams")),
             use_at(50, "After", "After"),
+            use_at(55, "TContinueParams", &cursor("TContinueParams")),
+            use_at(56, "Continue", "Continue"),
+            use_at(58, "Count", "Count"),
+            use_at(58, "TAdvanceParams", &cursor("TAdvanceParams")),
+            use_at(58, "Advance(", "Advance"),
+            use_at(59, "TContinueParams", &cursor("TContinueParams")),
+            use_at(60, "Tried", "Tried"),
         ]
         .concat();
         let merged = merge_records(&existing, analysis.records);
@@ -4707,6 +4752,13 @@ RUN_ON_PROJECT_ALIASES = {
                 "48 Before <Assert>",
                 "49 TJARURIParams <Assert>",
                 "50 After <TJARURIParams>",
+                "55 TContinueParams <Local>",
+                "56 Continue <TContinueParams>",
+                "58 Count <Local>",
+                "58 TAdvanceParams <Local>",
+                "58 Advance <TAdvanceParams>",
+                "59 TContinueParams <Local>",
+                "60 Tried <TContinueParams>",
             ]
         );
     }

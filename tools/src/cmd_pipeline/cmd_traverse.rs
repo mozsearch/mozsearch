@@ -1075,12 +1075,26 @@ impl PipelineCommand for TraverseCommand {
                 let union = variant_info
                     .get_structured()
                     .and_then(|meta| meta.parent_sym);
-                let mut messages: Vec<Ustr> = vec![];
-                if let Some(union) = union {
-                    let (_, union_info) = sym_node_set
-                        .ensure_symbol(&union, server, next_depth)
-                        .await?;
-                    for hits in union_info
+                // (The messages carrying the union: those whose parameters
+                // are of its type, or of a struct's or union's type it's in,
+                // through up to MAX_UNION_CONTAINERS of them, ex:
+                // BufferDescriptor's, a field of SurfaceDescriptorBuffer, a
+                // variant of SurfaceDescriptor, which PTexture's carry; by the
+                // types' uses in IPDL files, whose contexts are messages'
+                // parameters, `IPC_<message>__<param>`, or structs' fields
+                // and unions' variants, whose parents are their containers.
+                // Each with its chain of containers, the shortest.)
+                let mut carriers: Vec<(Vec<Ustr>, Ustr)> = vec![];
+                let mut visited: HashSet<Ustr> = HashSet::new();
+                let mut queue: VecDeque<(Ustr, Vec<Ustr>)> =
+                    union.into_iter().map(|union| (union, vec![])).collect();
+                while let Some((ty, chain)) = queue.pop_front() {
+                    if !visited.insert(ty) {
+                        continue;
+                    }
+                    let (_, ty_info) = sym_node_set.ensure_symbol(&ty, server, next_depth).await?;
+                    let mut contexts: Vec<Ustr> = vec![];
+                    for hits in ty_info
                         .crossref_info
                         .as_ref()
                         .and_then(|ci| ci.uses.as_ref())
@@ -1091,42 +1105,84 @@ impl PipelineCommand for TraverseCommand {
                         })
                     {
                         for line in &hits.lines {
-                            // (A message's parameter's symbol is the message's
-                            // and its name: `IPC_<message>__<param>`.)
-                            if let Some((message, _)) = line
-                                .contextsym
-                                .strip_prefix("IPC_")
-                                .and_then(|rest| rest.rsplit_once("__"))
-                            {
-                                let message = ustr(&format!("IPC_{}", message));
-                                if !messages.contains(&message) {
-                                    messages.push(message);
-                                }
+                            if !contexts.contains(&line.contextsym) {
+                                contexts.push(line.contextsym);
                             }
                         }
                     }
-                }
-                let mut message_ids = vec![];
-                for message in &messages {
-                    let (message_id, message_info) = sym_node_set
-                        .ensure_symbol(message, server, next_depth)
-                        .await?;
-                    let message_pretty = message_info
-                        .get_structured()
-                        .map(|meta| meta.pretty)
-                        .unwrap_or_else(|| ustr(""));
-                    if ignore_node_set.contains(&*message_pretty) {
-                        continue;
+                    for context in contexts {
+                        if let Some((message, _)) = context
+                            .strip_prefix("IPC_")
+                            .and_then(|rest| rest.rsplit_once("__"))
+                        {
+                            let message = ustr(&format!("IPC_{}", message));
+                            if carriers.len() < MAX_UNION_MESSAGES
+                                && !carriers.iter().any(|(_, other)| *other == message)
+                            {
+                                carriers.push((chain.clone(), message));
+                            }
+                            continue;
+                        }
+                        if !context.starts_with("IPDL_") || chain.len() >= MAX_UNION_CONTAINERS {
+                            continue;
+                        }
+                        let (_, member_info) = sym_node_set
+                            .ensure_symbol(&context, server, next_depth)
+                            .await?;
+                        if let Some(container) = member_info
+                            .get_structured()
+                            .and_then(|meta| meta.parent_sym)
+                            .filter(|parent| {
+                                parent.starts_with("IPDL_") && !visited.contains(parent)
+                            })
+                        {
+                            let mut chain = chain.clone();
+                            chain.push(container);
+                            queue.push_back((container, chain));
+                        }
                     }
+                }
+                // (The messages' edges to the enumerator, the chains' edges,
+                // and the first hops, which the constructors' edges go to.)
+                let mut first_hops: Vec<SymbolGraphNodeId> = vec![];
+                for (chain, message) in &carriers {
+                    let mut ids = vec![];
+                    for sym in chain.iter().chain(std::iter::once(message)) {
+                        let (id, info) =
+                            sym_node_set.ensure_symbol(sym, server, next_depth).await?;
+                        let pretty = info
+                            .get_structured()
+                            .map(|meta| meta.pretty)
+                            .unwrap_or_else(|| ustr(""));
+                        if ignore_node_set.contains(&*pretty) {
+                            ids.clear();
+                            break;
+                        }
+                        considered.insert(*sym);
+                        ids.push(id);
+                    }
+                    let Some(message_id) = ids.last().cloned() else {
+                        continue;
+                    };
                     sym_edge_set.ensure_edge_in_graph(
-                        message_id.clone(),
+                        message_id,
                         sym_id.clone(),
                         EdgeKind::IPC,
                         vec![],
                         &mut graph,
                     );
-                    considered.insert(*message);
-                    message_ids.push(message_id);
+                    for pair in ids.windows(2) {
+                        sym_edge_set.ensure_edge_in_graph(
+                            pair[0].clone(),
+                            pair[1].clone(),
+                            EdgeKind::Default,
+                            vec![],
+                            &mut graph,
+                        );
+                    }
+                    if !first_hops.contains(&ids[0]) {
+                        first_hops.push(ids[0].clone());
+                    }
                 }
                 for constructor in constructors {
                     let (constructor_id, constructor_info) = sym_node_set
@@ -1139,7 +1195,7 @@ impl PipelineCommand for TraverseCommand {
                     if ignore_node_set.contains(&*constructor_pretty) {
                         continue;
                     }
-                    match message_ids.is_empty() {
+                    match first_hops.is_empty() {
                         true => sym_edge_set.ensure_edge_in_graph(
                             constructor_id,
                             sym_id.clone(),
@@ -1148,10 +1204,10 @@ impl PipelineCommand for TraverseCommand {
                             &mut graph,
                         ),
                         false => {
-                            for message_id in &message_ids {
+                            for hop in &first_hops {
                                 sym_edge_set.ensure_edge_in_graph(
                                     constructor_id.clone(),
-                                    message_id.clone(),
+                                    hop.clone(),
                                     EdgeKind::Default,
                                     vec![],
                                     &mut graph,
@@ -2893,6 +2949,13 @@ async fn ui_container(server: &(dyn AbstractServer + Send + Sync), sym: Ustr) ->
     }
     None
 }
+
+/// How many structs and unions an IPDL union can be in (through one
+/// another) on the way to the messages carrying it, and how many of those
+/// messages, for the callers of its variants' enumerators (see the uses
+/// traversal's).
+const MAX_UNION_CONTAINERS: usize = 3;
+const MAX_UNION_MESSAGES: usize = 8;
 
 /// An event's calls in its receivers' cases (see the traversal's), as each's
 /// receiver, callee and jump: its callees (crossref's, whose uses' contexts
