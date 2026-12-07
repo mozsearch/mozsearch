@@ -7,7 +7,8 @@ set -o pipefail # Check all commands in a pipeline
 # The trydelta tree's try imports (see tools/src/try_import.rs), with semantic
 # analysis (see tools/src/try_delta.rs): like spechist's, a push is one of
 # try/'s (a git push's, git/REV, try/git/REV's, whose commits aren't REV, as
-# an hg push's aren't its revision), try/NAME/N being the files its Nth commit changes and
+# an hg push's aren't its revision), try/NAME/N being the files its Nth commit changes,
+# try/NAME/N.removed those it removes (a path a line), and
 # try/NAME/N.message its message, committed on top of the tree's head, or of
 # the revision try/NAME/base names, if any (ex: HEAD~1, for a push based on an
 # older revision), with forged authors and dates, for stable SHAs, and
@@ -98,6 +99,11 @@ while [ -f "$PUSH/$N.message" ]; do
         (cd "$PUSH/$N" && find . -type f | sed 's#^\./##') | while read -r FILE; do
             git update-index --add --cacheinfo 100644 "$(git hash-object -w "$PUSH/$N/$FILE")" "$FILE"
         done
+    fi
+    if [ -f "$PUSH/$N.removed" ]; then
+        while read -r FILE; do
+            git update-index --force-remove "$FILE"
+        done < "$PUSH/$N.removed"
     fi
     export GIT_AUTHOR_DATE="2025-05-0${N}T12:00+0100"
     export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"

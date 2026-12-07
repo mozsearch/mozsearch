@@ -602,6 +602,40 @@ add_task(async function test_TryReviewRemovedLinesLink() {
      404, "but not a commit which isn't the push's");
 });
 
+// (A removed file of more than 30 lines is summed up rather than shown:
+// dec0ded0dec0's patch 3 removes gears.cpp, 38 lines, which its patch 2
+// copied, unchanged, to gears-inner.cpp and gears-outer.cpp, whose tokens
+// the history follows there; and cogs.cpp, 8 lines, which it shows; see the
+// tools' `RemovedSummary`.)
+add_task(async function test_TryReviewRemovedFileSummary() {
+  await TestUtils.loadPath("/trydelta/try/hg/dec0ded0dec0");
+  if (!doc().querySelector("#try-review")) {
+    doc().querySelector(".try-import-button").click();
+    await waitForCondition(() => doc()?.querySelector("#try-review"),
+                           "The push is imported", 500, 240);
+  }
+  await waitForCondition(() => doc().querySelector("#try-review[data-review-ready]"),
+                         "The review is loaded");
+  const patch = doc().querySelector("#tr-patch-3");
+  const gears = patch?.querySelector('.tr-file[data-path="gears.cpp"]');
+  const summary = gears?.querySelector(".tr-removed-summary");
+  ok(summary, "The removed gears.cpp has a summary");
+  ok(gears && !gears.querySelector(".tr-line"), "rather than its lines");
+  const text = summary?.textContent.replace(/\s+/g, " ") ?? "";
+  ok(text.includes("It had 38 lines"), `which says how many it had (${text})`);
+  ok(text.includes("Patch 2 copied it to gears-inner.cpp and gears-outer.cpp, which have all of its lines."),
+     `and that patch 2's copies have all of them (${text})`);
+  ok(!text.includes("deleted"), "so that none are just deleted");
+  const was = [...(summary?.querySelectorAll("a") ?? [])].find(a => a.textContent == "the file as it was");
+  const response = await fetch(was?.getAttribute("href") ?? "/nothing", { cache: "no-store" });
+  const body = new DOMParser().parseFromString(await response.text(), "text/html").body.textContent;
+  ok(response.ok && body.includes("ShiftGears"),
+     `Its link goes to the file as it was, before its patch (${response.url})`);
+  const cogs = patch?.querySelector('.tr-file[data-path="cogs.cpp"]');
+  ok(cogs && !cogs.querySelector(".tr-removed-summary") && cogs.textContent.includes("CogSpacing"),
+     "A removed file of 30 lines or fewer is shown, as it was");
+});
+
 // (Hunks whose lines are one after the other, with other parts of the page
 // between them, link each other: in f00dfeedbeef's new frobbed.cpp,
 // FrobbedSize's hunk, with the lines it moved there after its code, and

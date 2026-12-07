@@ -34,6 +34,20 @@ pub const CONTEXT_LINES: usize = 6;
 const MAX_FILES: usize = 200;
 const MAX_FILE_LINES: usize = 4000;
 
+/// A removed file of more lines than this is summed up rather than shown
+/// (see `RemovedSummary`): its lines, all removed, say less than where they
+/// went (ex: bug 1416384's nsGlobalWindow.cpp, 15,169 lines, which its first
+/// patch copied to nsGlobalWindowInner.cpp and nsGlobalWindowOuter.cpp).
+const REMOVED_FILE_SUMMARY_LINES: u32 = 30;
+
+/// The most places in each file a removed file's lines moved to that its
+/// summary links (see `removed_summary_html`).
+const SUMMARY_PLACES: usize = 4;
+
+/// A removed file's copy with all but at most this many of its lines (and
+/// at most 1% of them) has "all but N" of them (see `removed_summary_html`).
+const ALL_BUT_LINES: u32 = 10;
+
 // ## A commit's diff
 
 /// A commit, and its changes from its first parent (see `commit_diff_data`).
@@ -147,6 +161,11 @@ pub struct MovedFrom {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub def: Option<String>,
     pub lines: Vec<String>,
+    /// If its file is summed up rather than shown (see `RemovedSummary`),
+    /// whose element (`element`) is then its summary's, the commit whose
+    /// parent has the lines, for a link to them there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<String>,
 }
 
 /// Where a patch moved lines to (see `add_moved_lines`), as `MovedFrom` is
@@ -980,6 +999,251 @@ pub struct ReviewFile {
     /// Whether its hunks were cut (over `MAX_FILE_LINES` lines).
     #[serde(default)]
     pub truncated: bool,
+    /// If it's removed and has more than `REMOVED_FILE_SUMMARY_LINES`
+    /// lines, its summary, which takes its hunks' place (see
+    /// `RemovedSummary`; made by `add_line_html`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<RemovedSummary>,
+}
+
+impl ReviewFile {
+    /// Whether it's summed up rather than shown (see `RemovedSummary`): it's
+    /// removed, and has more than `REMOVED_FILE_SUMMARY_LINES` lines.
+    fn summarized(&self) -> bool {
+        self.removed.is_some()
+            || (self.status == "removed"
+                && self.hunks.iter().map(|hunk| hunk.removed).sum::<u32>()
+                    > REMOVED_FILE_SUMMARY_LINES)
+    }
+
+    /// The sections it's in: its hunks', or its summary's.
+    fn sections(&self) -> BTreeSet<Section> {
+        self.hunks
+            .iter()
+            .map(|hunk| hunk.section)
+            .chain(self.removed.as_ref().map(|summary| summary.section))
+            .collect()
+    }
+}
+
+/// A removed file's summary, which takes its hunks' place (see
+/// `ReviewFile::summarized`): how many lines it had (a link to it as it was
+/// has them), and where they went, by who their tokens are in the history
+/// (see `TokenRun`), which follows them where they go: to the files earlier
+/// patches copied it to (as they are with its patch, ex: bug 1416384's patch
+/// 1's copies, which have all of patch 2a's removed nsGlobalWindow.cpp), and
+/// to the hunks its patch moved them to (see `add_moved_lines`), as a
+/// file's split up, or merged into another, which git doesn't call a rename
+/// (ex: bug 1410346's U2FManager.cpp, merged into U2F.cpp).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RemovedSummary {
+    /// The section its hunks were in (its first's).
+    pub section: Section,
+    pub lines: u32,
+    /// How many of its lines have tokens the history has (not blank lines,
+    /// and none without the history's blame, ex: a remote server's view),
+    /// whose whereabouts the summary knows.
+    pub known: u32,
+    /// Its known lines in any of its copies or moved: elsewhere.
+    pub elsewhere: u32,
+    pub copies: Vec<RemovedCopy>,
+    pub moves: Vec<RemovedMove>,
+    /// Its known lines which didn't go elsewhere, as ranges of its lines (the
+    /// first `SUMMARY_PLACES`; blank lines between them don't split them),
+    /// and how many more ranges there are: the code to look at in it, which
+    /// the patch only removes (or which the history doesn't follow, ex: a
+    /// copy's license header, which the history doesn't follow from file to
+    /// file).
+    pub rest: Vec<(u32, u32)>,
+    pub rest_more: usize,
+}
+
+/// A copy of a removed file by an earlier patch (its index), and how many of
+/// the removed file's known lines it has, as it is with the removing patch
+/// (see `RemovedSummary`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RemovedCopy {
+    pub patch: usize,
+    pub path: String,
+    pub lines: u32,
+}
+
+/// Where a removed file's lines moved to in a file (see `RemovedSummary`):
+/// how many, and its first places there (`SUMMARY_PLACES`), and how many
+/// more there are.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RemovedMove {
+    pub path: String,
+    pub lines: u32,
+    pub places: Vec<MovedTo>,
+    pub more: usize,
+}
+
+/// A file's tokens, by who they are in the history (see `TokenRun`): each
+/// commit and path's runs of their indices, sorted and merged, for how many
+/// of another file's tokens it has (`covered`).
+#[derive(Default)]
+struct TokenIndex {
+    runs: HashMap<(String, String), Vec<(u32, u32)>>,
+}
+
+impl TokenIndex {
+    fn of_blame(page: &crate::hyperblame::page_blame::PageBlame) -> TokenIndex {
+        let mut index = TokenIndex::default();
+        for line in &page.lines {
+            for entry in &line.entries {
+                let (Some(commit), Some(path)) = (
+                    page.info.commits.get(entry.commit),
+                    page.info.paths.get(entry.path),
+                ) else {
+                    continue;
+                };
+                let runs = index
+                    .runs
+                    .entry((commit.0.clone(), path.clone()))
+                    .or_default();
+                runs.extend(entry.tokens.iter().map(|r| (*r.start(), *r.end())));
+            }
+        }
+        for runs in index.runs.values_mut() {
+            runs.sort_unstable();
+            let mut merged: Vec<(u32, u32)> = Vec::with_capacity(runs.len());
+            for &(first, last) in runs.iter() {
+                match merged.last_mut() {
+                    Some(prev) if first <= prev.1.saturating_add(1) => prev.1 = prev.1.max(last),
+                    _ => merged.push((first, last)),
+                }
+            }
+            *runs = merged;
+        }
+        index
+    }
+
+    /// How many of `run`'s tokens it has.
+    fn covered(&self, run: &TokenRun) -> u32 {
+        let Some(runs) = self.runs.get(&(run.commit.clone(), run.path.clone())) else {
+            return 0;
+        };
+        // (The runs that could overlap it: from the last one starting at or
+        // before it.)
+        let start = runs.partition_point(|&(first, _)| first <= run.first);
+        let mut covered = 0;
+        for &(first, last) in &runs[start.saturating_sub(1)..] {
+            if first > run.last {
+                break;
+            }
+            let (lo, hi) = (first.max(run.first), last.min(run.last));
+            if lo <= hi {
+                covered += hi - lo + 1;
+            }
+        }
+        covered
+    }
+}
+
+/// A removed file's summary (see `RemovedSummary`), from its lines: their
+/// tokens, where `add_moved_lines` found they moved to (`HunkLine::moved_to`,
+/// indices into `moved_to`), and how many of their tokens its copies by
+/// earlier patches have (each its patch, path, and tokens, if the history
+/// has them): a line most of whose tokens (`MOVED_SHARE`) a copy has is in
+/// it.
+fn removed_summary(
+    file: &ReviewFile,
+    moved_to: &[MovedTo],
+    copies: &[(usize, String, Option<TokenIndex>)],
+) -> RemovedSummary {
+    let mut summary = RemovedSummary {
+        section: file
+            .hunks
+            .first()
+            .map_or(Section::Uses, |hunk| hunk.section),
+        lines: 0,
+        known: 0,
+        elsewhere: 0,
+        copies: copies
+            .iter()
+            .map(|(patch, path, _)| RemovedCopy {
+                patch: *patch,
+                path: path.clone(),
+                lines: 0,
+            })
+            .collect(),
+        moves: vec![],
+        rest: vec![],
+        rest_more: 0,
+    };
+    // (Each file's lines moved there, and its places, in the lines' order.)
+    let mut moves: Vec<(String, u32, Vec<usize>)> = vec![];
+    // (The ranges of its lines which didn't go elsewhere, and whether a line
+    // which did came since the last one.)
+    let mut rest: Vec<(u32, u32)> = vec![];
+    let mut broken = true;
+    for line in file.hunks.iter().flat_map(|hunk| &hunk.lines) {
+        if line.kind != "-" {
+            continue;
+        }
+        summary.lines += 1;
+        if line.then_tokens.is_empty() {
+            continue;
+        }
+        summary.known += 1;
+        let mut elsewhere = false;
+        if let Some(to) = line
+            .moved_to
+            .and_then(|index| Some((index, moved_to.get(index)?)))
+        {
+            elsewhere = true;
+            let (index, to) = to;
+            match moves.iter_mut().find(|(path, _, _)| *path == to.path) {
+                Some((_, lines, places)) => {
+                    *lines += 1;
+                    if !places.contains(&index) {
+                        places.push(index);
+                    }
+                }
+                None => moves.push((to.path.clone(), 1, vec![index])),
+            }
+        }
+        let total: u32 = line.then_tokens.iter().map(|r| r.last - r.first + 1).sum();
+        for (copy, (_, _, tokens)) in summary.copies.iter_mut().zip(copies) {
+            let Some(tokens) = tokens else {
+                continue;
+            };
+            let covered: u32 = line.then_tokens.iter().map(|run| tokens.covered(run)).sum();
+            if covered > 0 && f64::from(covered) >= MOVED_SHARE * f64::from(total) {
+                copy.lines += 1;
+                elsewhere = true;
+            }
+        }
+        if elsewhere {
+            summary.elsewhere += 1;
+            broken = true;
+        } else if let Some(n) = line.old {
+            match rest.last_mut() {
+                Some(range) if !broken => range.1 = n,
+                _ => rest.push((n, n)),
+            }
+            broken = false;
+        }
+    }
+    summary.rest_more = rest.len().saturating_sub(SUMMARY_PLACES);
+    rest.truncate(SUMMARY_PLACES);
+    summary.rest = rest;
+    moves.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    summary.moves = moves
+        .into_iter()
+        .map(|(path, lines, places)| RemovedMove {
+            path,
+            lines,
+            more: places.len().saturating_sub(SUMMARY_PLACES),
+            places: places
+                .iter()
+                .take(SUMMARY_PLACES)
+                .filter_map(|index| moved_to.get(*index).cloned())
+                .collect(),
+        })
+        .collect();
+    summary
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1562,6 +1826,7 @@ fn review_file(
         defs: defs.into_iter().map(|(_, def)| def).collect(),
         hunks,
         truncated,
+        removed: None,
     }
 }
 
@@ -2044,7 +2309,10 @@ pub async fn add_line_html(server: &(dyn AbstractServer + Send + Sync), view: &m
         (String, String),
         Option<(usize, crate::hyperblame::page_blame::PageBlame)>,
     > = BTreeMap::new();
-    for patch in &mut view.patches {
+    // (The files earlier patches copied, by the path they copied, for the
+    // summaries of the files later ones remove; see `RemovedSummary`.)
+    let mut copied: HashMap<String, Vec<(usize, String)>> = HashMap::new();
+    for (index, patch) in view.patches.iter_mut().enumerate() {
         let shown = patch.shown.clone().unwrap_or_else(|| patch.rev.clone());
         let parent = patch.parent.clone();
         for file in &mut patch.files {
@@ -2293,6 +2561,38 @@ pub async fn add_line_html(server: &(dyn AbstractServer + Send + Sync), view: &m
         // (And the lines it moved, now that its files' lines have their
         // tokens.)
         add_moved_lines(&mut view.moved, &mut view.moved_to, patch);
+        // (And its files summed up rather than shown, now that their lines
+        // say where they moved: their summaries, by their copies' tokens as
+        // they are with it, instead of their hunks.)
+        for file in patch.files.iter_mut().filter(|file| file.summarized()) {
+            let mut copies = vec![];
+            for (from, path) in copied.get(&file.path).into_iter().flatten() {
+                let key = (shown.clone(), path.clone());
+                let tokens = match blames.get(&key) {
+                    Some(page) => page.as_ref().map(|(_, page)| TokenIndex::of_blame(page)),
+                    None => server
+                        .token_blame(&shown, path)
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|page| TokenIndex::of_blame(&page)),
+                };
+                copies.push((*from, path.clone(), tokens));
+            }
+            file.removed = Some(removed_summary(file, &view.moved_to, &copies));
+            file.hunks.clear();
+        }
+        for file in &patch.files {
+            if file.status == "copied"
+                && let Some(old_path) = &file.old_path
+                && *old_path != file.path
+            {
+                copied
+                    .entry(old_path.clone())
+                    .or_default()
+                    .push((index, file.path.clone()));
+            }
+        }
     }
     // (The symbols' SYM_INFO, now by the indexed revision's server, and
     // patched by the push's.)
@@ -2529,17 +2829,24 @@ fn add_moved_lines(
                 .find(|def| def.id == id)
                 .map(|def| def.pretty.clone())
         });
+        // (A file summed up rather than shown has its summary's element, in
+        // its first hunk's section; see `RemovedSummary`.)
+        let summarized = from_file.summarized();
         let from = MovedFrom {
             path: then_path.clone(),
             first: was.iter().filter_map(|line| line.old).min().unwrap_or(0),
             last: was.iter().filter_map(|line| line.old).max().unwrap_or(0),
-            element: element_id(&from_hunk.id, from_hunk.section),
+            element: match (summarized, from_file.hunks.first()) {
+                (true, Some(first)) => element_id(&from_file.id, first.section),
+                _ => element_id(&from_hunk.id, from_hunk.section),
+            },
             def,
             lines: was
                 .iter()
                 .take(MOVED_LINES)
                 .map(|line| note_line_html(line.then_html.as_ref(), line))
                 .collect(),
+            was: summarized.then(|| patch.rev.clone()),
         };
         // (Where to: its moved lines here, for the lines it moved from.)
         let to_file = &patch.files[group.at.0];
@@ -3158,8 +3465,7 @@ pub fn view_facets(view: &ReviewView) -> Value {
     let mut roots: BTreeMap<&'static str, Level> = BTreeMap::new();
     for (i, patch) in view.patches.iter().enumerate() {
         for file in &patch.files {
-            let sections: BTreeSet<Section> = file.hunks.iter().map(|h| h.section).collect();
-            for section in sections {
+            for section in file.sections() {
                 for (key, path) in file_facet_values(i, file, section) {
                     let mut level = roots.entry(key).or_default();
                     for (value, name) in path {
@@ -4579,7 +4885,13 @@ fn expander_html(
 /// here, their words' changes marked, beside each other (only shown with
 /// both sides; see mozsearch.css), their rows' keys their rows' elsewhere
 /// (see `side_html`), so that a line's are highlighted together.
-fn moved_html(tree: &str, patch: usize, file: &ReviewFile, hunk: &ReviewHunk) -> String {
+fn moved_html(
+    tree: &str,
+    stack: &str,
+    patch: usize,
+    file: &ReviewFile,
+    hunk: &ReviewHunk,
+) -> String {
     if hunk.moved.is_empty() {
         return String::new();
     }
@@ -4601,11 +4913,31 @@ fn moved_html(tree: &str, patch: usize, file: &ReviewFile, hunk: &ReviewHunk) ->
             .as_deref()
             .map(|def| format!(" (in <code>{}</code>)", escape(def)))
             .unwrap_or_default();
+        // (From a file summed up rather than shown: its summary, and its lines
+        // as it was; see `RemovedSummary`.)
+        let place = match &from.was {
+            Some(rev) => format!(
+                r##"<a href="#{element}">{path}</a> <a href="/{tree}/{stack}/source-parent/{rev}/{link}#{first}-{last}">{lines}</a>"##,
+                element = escape(&from.element),
+                path = escape(&from.path),
+                tree = escape(tree),
+                stack = escape(stack),
+                rev = escape(rev),
+                link = crate::url_encode_path::url_encode_path(&from.path),
+                first = from.first,
+                last = from.last,
+                lines = lines,
+            ),
+            None => format!(
+                r##"<a href="#{}">{} {}</a>"##,
+                escape(&from.element),
+                escape(&from.path),
+                lines
+            ),
+        };
         html.push_str(&format!(
-            r##"<div class="tr-moved-group"><div class="tr-moved-head">Moved from <a href="#{element}">{path} {lines}</a>{def}, as it was there and as it is here:</div><div class="then-now"><div {then_attrs}>{then}</div><div class="file now-code" role="table" data-sym-info="patched">{now}</div></div></div>"##,
-            element = escape(&from.element),
-            path = escape(&from.path),
-            lines = lines,
+            r##"<div class="tr-moved-group"><div class="tr-moved-head">Moved from {place}{def}, as it was there and as it is here:</div><div class="then-now"><div {then_attrs}>{then}</div><div class="file now-code" role="table" data-sym-info="patched">{now}</div></div></div>"##,
+            place = place,
             def = def,
             then_attrs = then_attrs,
             then = side_html(&group.lines, true, &side_key(patch, true, &group.then_path)),
@@ -4653,6 +4985,215 @@ fn moved_to_html(hunk: &ReviewHunk) -> String {
             n => format!("{} and {}", places[..n - 1].join(", "), places[n - 1]),
         }
     )
+}
+
+/// A count with its thousands separated (ex: "15,169").
+fn thousands(n: u32) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// Items as a phrase: "a", "a and b", "a, b and c".
+fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.clone(),
+        [rest @ .., last] => format!("{} and {}", rest.join(", "), last),
+    }
+}
+
+/// A removed file's summary, in its hunks' place (see `RemovedSummary`):
+/// how many lines it had, linking it as it was (its patch's parent's, as its
+/// hunks' "was lines" link it; see `hunk_lines_html`); the earlier patches
+/// copying it, and how many of its lines their copies have; how many of its
+/// lines its patch moved, to each file and to which places there; and its
+/// other lines, which didn't go elsewhere, and where they were (see
+/// `RemovedSummary::rest`), if the history says where its lines went.
+fn removed_summary_html(
+    tree: &str,
+    stack: &str,
+    patch: &ReviewPatch,
+    file: &ReviewFile,
+    summary: &RemovedSummary,
+) -> String {
+    let mut html = String::from(r#"<div class="tr-removed-summary">"#);
+    let was = format!(
+        "/{}/{}/source-parent/{}/{}",
+        escape(tree),
+        escape(stack),
+        escape(&patch.rev),
+        crate::url_encode_path::url_encode_path(&file.path)
+    );
+    html.push_str(&format!(
+        r#"<p>It had {lines} lines, left out here: <a href="{was}">the file as it was</a> has them.</p>"#,
+        lines = thousands(summary.lines),
+        was = was,
+    ));
+    // (Each copy's share of its known lines, if the history says.)
+    let share = |lines: u32| -> Option<String> {
+        match (summary.known, lines) {
+            (0, _) => None,
+            (known, lines) if lines == known => Some("all of its lines".to_string()),
+            (_, 0) => Some("none of its lines".to_string()),
+            // (A few short, ex: a license header, which the history doesn't
+            // follow from file to file.)
+            (known, lines) if known - lines <= ALL_BUT_LINES && (known - lines) * 100 <= known => {
+                Some(format!("all but {} of its lines", known - lines))
+            }
+            (known, lines) => Some(format!(
+                "{} of its lines ({}%)",
+                thousands(lines),
+                u64::from(lines) * 100 / u64::from(known)
+            )),
+        }
+    };
+    let mut by_patch: BTreeMap<usize, Vec<&RemovedCopy>> = BTreeMap::new();
+    for copy in &summary.copies {
+        by_patch.entry(copy.patch).or_default().push(copy);
+    }
+    for (copier, copies) in by_patch {
+        let link = |copy: &RemovedCopy| {
+            format!(
+                r#"<a href="/{tree}/rev/{rev}/{path}?stack={stack}">{text}</a>"#,
+                tree = escape(tree),
+                rev = escape(&patch.rev),
+                path = crate::url_encode_path::url_encode_path(&copy.path),
+                stack = escape(stack),
+                text = escape(&copy.path),
+            )
+        };
+        let shares: Vec<Option<String>> = copies.iter().map(|copy| share(copy.lines)).collect();
+        let what = match shares.first() {
+            Some(Some(first)) if shares.iter().all(|other| other.as_ref() == Some(first)) => {
+                format!(
+                    "{}, which {} {}",
+                    and_list(&copies.iter().map(|copy| link(copy)).collect::<Vec<_>>()),
+                    if copies.len() == 1 { "has" } else { "have" },
+                    first
+                )
+            }
+            _ => and_list(
+                &copies
+                    .iter()
+                    .zip(&shares)
+                    .map(|(copy, share)| match share {
+                        Some(share) => format!("{} ({})", link(copy), share),
+                        None => link(copy),
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+        };
+        html.push_str(&format!(
+            r##"<p><a href="#tr-patch-{n}">Patch {n}</a> copied it to {what}.</p>"##,
+            n = copier + 1,
+            what = what,
+        ));
+    }
+    if !summary.moves.is_empty() {
+        let moved: u32 = summary.moves.iter().map(|to| to.lines).sum();
+        let places: Vec<String> = summary
+            .moves
+            .iter()
+            .map(|to| {
+                let mut links: Vec<String> = to
+                    .places
+                    .iter()
+                    .map(|place| {
+                        format!(
+                            r##"<a href="#{element}"{title}>{lines}</a>"##,
+                            element = escape(&place.element),
+                            title = place
+                                .def
+                                .as_deref()
+                                .map(|def| format!(r#" title="In {}""#, escape(def)))
+                                .unwrap_or_default(),
+                            lines = match place.first == place.last {
+                                true => format!("line {}", place.first),
+                                false => format!("lines {}&ndash;{}", place.first, place.last),
+                            },
+                        )
+                    })
+                    .collect();
+                if to.more > 0 {
+                    links.push(format!(
+                        "{} more {}",
+                        to.more,
+                        if to.more == 1 { "place" } else { "places" }
+                    ));
+                }
+                format!(
+                    "{} to {} ({})",
+                    thousands(to.lines),
+                    escape(&to.path),
+                    and_list(&links)
+                )
+            })
+            .collect();
+        html.push_str(&format!(
+            "<p>{} of its lines moved: {}.</p>",
+            thousands(moved),
+            and_list(&places)
+        ));
+    }
+    if summary.known > 0 {
+        let rest = summary.known - summary.elsewhere;
+        if summary.elsewhere == 0 {
+            html.push_str(match summary.copies.is_empty() {
+                true => "<p>None of its lines moved to the patch's other files.</p>",
+                false => "<p>Neither its copies nor the patch's other files have its lines.</p>",
+            });
+        } else if rest > 0 {
+            // (Which, in the file as it was.)
+            let mut ranges: Vec<String> = summary
+                .rest
+                .iter()
+                .map(|&(first, last)| {
+                    format!(
+                        r#"<a href="{was}#{range}">{lines}</a>"#,
+                        was = was,
+                        range = match first == last {
+                            true => first.to_string(),
+                            false => format!("{}-{}", first, last),
+                        },
+                        lines = match first == last {
+                            true => format!("line {}", first),
+                            false => format!("lines {}&ndash;{}", first, last),
+                        },
+                    )
+                })
+                .collect();
+            if summary.rest_more > 0 {
+                ranges.push(format!(
+                    "{} more {}",
+                    summary.rest_more,
+                    if summary.rest_more == 1 {
+                        "place"
+                    } else {
+                        "places"
+                    }
+                ));
+            }
+            html.push_str(&format!(
+                "<p>Its other {} {} go elsewhere: {}.</p>",
+                thousands(rest),
+                if rest == 1 {
+                    "line didn't"
+                } else {
+                    "lines didn't"
+                },
+                and_list(&ranges)
+            ));
+        }
+    }
+    html.push_str("</div>");
+    html
 }
 
 /// A hunk's lines which later patches change (see `add_later_changes`),
@@ -4721,7 +5262,7 @@ fn hunk_html(
         element = element,
         head = head,
         code = hunk_code_html(tree, rev, stack, patch, file, hunk),
-        moved = moved_html(tree, patch, file, hunk) + &moved_to_html(hunk),
+        moved = moved_html(tree, stack, patch, file, hunk) + &moved_to_html(hunk),
         later = later_html(tree, hunk),
     )
 }
@@ -4941,16 +5482,19 @@ fn file_html(
         // (Its hunks' lines link to the commit whose code they are, by the
         // push's own commit, which stays the same as new indexes rebase it
         // again; see the web-server's `/try/.../source/` route.)
-        children = children_html(
-            tree,
-            &patch.rev,
-            &stack,
-            patch_index,
-            file,
-            None,
-            &hunks,
-            &wanted
-        ),
+        children = match &file.removed {
+            Some(summary) => removed_summary_html(tree, &stack, patch, file, summary),
+            None => children_html(
+                tree,
+                &patch.rev,
+                &stack,
+                patch_index,
+                file,
+                None,
+                &hunks,
+                &wanted,
+            ),
+        },
         truncated = if file.truncated {
             r#"<p class="tr-note">Its other changes are left out here (it has too many lines of them).</p>"#
         } else {
@@ -5002,12 +5546,7 @@ fn patch_html(tree: &str, view: &ReviewView, i: usize) -> String {
     ));
     let present: Vec<Section> = Section::ALL
         .into_iter()
-        .filter(|section| {
-            patch
-                .files
-                .iter()
-                .any(|f| f.hunks.iter().any(|h| h.section == *section))
-        })
+        .filter(|section| patch.files.iter().any(|f| f.sections().contains(section)))
         .collect();
     if !patch.message.is_empty() {
         html.push_str(&format!(
@@ -5069,7 +5608,7 @@ fn patch_html(tree: &str, view: &ReviewView, i: usize) -> String {
         let mut files: Vec<&ReviewFile> = patch
             .files
             .iter()
-            .filter(|f| f.hunks.iter().any(|h| h.section == *section))
+            .filter(|f| f.sections().contains(section))
             .collect();
         files.sort_by(|a, b| {
             path_kind_rank(&a.path_kind)
@@ -6001,6 +6540,7 @@ Binary files img.png and img.png differ
                         changed_later: vec![],
                     }],
                     truncated: false,
+                    removed: None,
                 })
                 .collect(),
             files_left_out: 0,
@@ -6636,6 +7176,7 @@ Binary files img.png and img.png differ
                     "  nsCOMPtr&lt;nsIURI&gt; uri = Make(aUrl);".to_string(),
                     "  Use(uri);".to_string(),
                 ],
+                was: None,
             }]
         );
         let groups = &moving.files[1].hunks[0].moved;
@@ -6838,6 +7379,7 @@ Binary files img.png and img.png differ
                 hunk("h:bytes2", "d:bytes", 782..=783),
             ],
             truncated: false,
+            removed: None,
         };
         // (Check's lines its patch moved, which the page has after them.)
         file.hunks[0].moved.push(MovedGroup::default());
@@ -7250,6 +7792,325 @@ Binary files img.png and img.png differ
         assert_eq!(
             hunk_hash("a.cpp", &files[0].hunks[0]),
             hunk_hash("a.cpp", &moved)
+        );
+    }
+
+    #[test]
+    fn test_token_index_covered() {
+        let mut index = TokenIndex::default();
+        index.runs.insert(
+            ("c0".to_string(), "a.cpp".to_string()),
+            vec![(0, 4), (10, 19)],
+        );
+        let run = |first: u32, last: u32| TokenRun {
+            commit: "c0".to_string(),
+            path: "a.cpp".to_string(),
+            first,
+            last,
+        };
+        assert_eq!(index.covered(&run(0, 4)), 5);
+        assert_eq!(
+            index.covered(&run(3, 12)),
+            5,
+            "2 of the first run, 3 of the second"
+        );
+        assert_eq!(index.covered(&run(5, 9)), 0);
+        assert_eq!(index.covered(&run(15, 30)), 5);
+        let other = TokenRun {
+            path: "b.cpp".to_string(),
+            ..run(0, 4)
+        };
+        assert_eq!(index.covered(&other), 0, "another path's tokens");
+    }
+
+    /// A removed file of `count` lines, line n's tokens commit c0's a.cpp's
+    /// n*10..n*10+9, in one hunk.
+    fn removed_file(count: u32) -> ReviewFile {
+        let lines: Vec<HunkLine> = (1..=count)
+            .map(|n| HunkLine {
+                kind: "-".to_string(),
+                old: Some(n),
+                text: format!("  Line{}();", n),
+                then_tokens: vec![TokenRun {
+                    commit: "c0".to_string(),
+                    path: "a.cpp".to_string(),
+                    first: n * 10,
+                    last: n * 10 + 9,
+                }],
+                ..Default::default()
+            })
+            .collect();
+        ReviewFile {
+            id: "f:r2:a.cpp".to_string(),
+            path: "a.cpp".to_string(),
+            old_path: None,
+            status: "removed".to_string(),
+            path_kind: "normal".to_string(),
+            subsystem: None,
+            defs: vec![],
+            hunks: vec![ReviewHunk {
+                id: "h:r2:a.cpp:x".to_string(),
+                def: None,
+                section: Section::Uses,
+                added: 0,
+                removed: count,
+                lines,
+                moved: vec![],
+                moved_to: vec![],
+                diff_hunk: 0,
+                expand_before: vec![],
+                expand_after: vec![],
+                beyond_before: 0,
+                beyond_after: 0,
+                continues_before: None,
+                continues_after: None,
+                changed_later: vec![],
+            }],
+            truncated: false,
+            removed: None,
+        }
+    }
+
+    #[test]
+    fn test_removed_summary() {
+        assert!(removed_file(31).summarized());
+        assert!(!removed_file(30).summarized(), "30 lines are shown");
+        let mut kept = removed_file(40);
+        kept.status = "changed".to_string();
+        assert!(!kept.summarized(), "only removed files");
+
+        // (Its lines 1-10 moved to b.cpp, in two places, and 11-12 to c.cpp;
+        // a copy by patch 1 has lines 1-30 (and line 31's first half), one by
+        // patch 2 none of them; lines 33-40 are blank, with no tokens.)
+        let mut file = removed_file(40);
+        let to = |path: &str, first: u32, element: &str| MovedTo {
+            path: path.to_string(),
+            first,
+            last: first + 4,
+            element: element.to_string(),
+            def: None,
+            lines: vec![],
+        };
+        let moved_to = vec![
+            to("b.cpp", 5, "e1"),
+            to("b.cpp", 50, "e2"),
+            to("c.cpp", 1, "e3"),
+        ];
+        for (l, line) in file.hunks[0].lines.iter_mut().enumerate() {
+            line.moved_to = match l {
+                0..=4 => Some(0),
+                5..=9 => Some(1),
+                10..=11 => Some(2),
+                _ => None,
+            };
+            if l >= 32 {
+                line.then_tokens.clear();
+            }
+        }
+        let mut copy = TokenIndex::default();
+        copy.runs.insert(
+            ("c0".to_string(), "a.cpp".to_string()),
+            vec![(10, 309), (310, 313)],
+        );
+        let copies = vec![
+            (0, "a2.cpp".to_string(), Some(copy)),
+            (1, "a3.cpp".to_string(), Some(TokenIndex::default())),
+        ];
+        let summary = removed_summary(&file, &moved_to, &copies);
+        assert_eq!(
+            (
+                summary.section,
+                summary.lines,
+                summary.known,
+                summary.elsewhere
+            ),
+            (Section::Uses, 40, 32, 30),
+            "lines 1-30 elsewhere; 31 (4 of 10 tokens) and 32 not; 33-40 blank"
+        );
+        assert_eq!(
+            (summary.rest.clone(), summary.rest_more),
+            (vec![(31, 32)], 0)
+        );
+        // (Its ranges: blank lines don't split them, a line elsewhere does,
+        // and the first `SUMMARY_PLACES` of them are kept.)
+        let mut ranged = removed_file(40);
+        for (l, line) in ranged.hunks[0].lines.iter_mut().enumerate() {
+            match l + 1 {
+                2 | 20 => line.then_tokens.clear(),
+                4 | 10 | 12 | 14 | 16 => line.moved_to = Some(0),
+                _ => {}
+            }
+        }
+        let ranges = removed_summary(&ranged, &moved_to[..1], &[]);
+        assert_eq!(
+            (ranges.rest, ranges.rest_more),
+            (vec![(1, 3), (5, 9), (11, 11), (13, 13)], 2),
+            "and 15, 17-40"
+        );
+        assert_eq!(
+            summary.copies,
+            vec![
+                RemovedCopy {
+                    patch: 0,
+                    path: "a2.cpp".to_string(),
+                    lines: 30
+                },
+                RemovedCopy {
+                    patch: 1,
+                    path: "a3.cpp".to_string(),
+                    lines: 0
+                },
+            ]
+        );
+        assert_eq!(
+            summary.moves,
+            vec![
+                RemovedMove {
+                    path: "b.cpp".to_string(),
+                    lines: 10,
+                    places: vec![moved_to[0].clone(), moved_to[1].clone()],
+                    more: 0,
+                },
+                RemovedMove {
+                    path: "c.cpp".to_string(),
+                    lines: 2,
+                    places: vec![moved_to[2].clone()],
+                    more: 0,
+                },
+            ]
+        );
+
+        let patch = ReviewPatch {
+            rev: "r2".to_string(),
+            ..patch("r2", &[], 1, 0)
+        };
+        file.removed = Some(summary);
+        file.hunks.clear();
+        let html = removed_summary_html(
+            "t",
+            "explore/bug/1",
+            &patch,
+            &file,
+            file.removed.as_ref().unwrap(),
+        );
+        assert_eq!(
+            html,
+            concat!(
+                r#"<div class="tr-removed-summary">"#,
+                r#"<p>It had 40 lines, left out here: <a href="/t/explore/bug/1/source-parent/r2/a.cpp">the file as it was</a> has them.</p>"#,
+                r##"<p><a href="#tr-patch-1">Patch 1</a> copied it to <a href="/t/rev/r2/a2.cpp?stack=explore/bug/1">a2.cpp</a>, which has 30 of its lines (93%).</p>"##,
+                r##"<p><a href="#tr-patch-2">Patch 2</a> copied it to <a href="/t/rev/r2/a3.cpp?stack=explore/bug/1">a3.cpp</a>, which has none of its lines.</p>"##,
+                r##"<p>12 of its lines moved: 10 to b.cpp (<a href="#e1">lines 5&ndash;9</a> and <a href="#e2">lines 50&ndash;54</a>) and 2 to c.cpp (<a href="#e3">lines 1&ndash;5</a>).</p>"##,
+                r##"<p>Its other 2 lines didn't go elsewhere: <a href="/t/explore/bug/1/source-parent/r2/a.cpp#31-32">lines 31&ndash;32</a>.</p>"##,
+                "</div>"
+            )
+        );
+
+        // (A copy with all of its lines, two of the same patch's.)
+        let all = RemovedSummary {
+            section: Section::Uses,
+            lines: 15169,
+            known: 13000,
+            elsewhere: 13000,
+            copies: vec![
+                RemovedCopy {
+                    patch: 0,
+                    path: "Inner.cpp".to_string(),
+                    lines: 13000,
+                },
+                RemovedCopy {
+                    patch: 0,
+                    path: "Outer.cpp".to_string(),
+                    lines: 13000,
+                },
+            ],
+            moves: vec![],
+            rest: vec![],
+            rest_more: 0,
+        };
+        let html = removed_summary_html("t", "explore/bug/1", &patch, &file, &all);
+        assert!(html.contains("It had 15,169 lines"), "{}", html);
+        assert!(
+            html.contains(r#">Inner.cpp</a> and <a href="/t/rev/r2/Outer.cpp?stack=explore/bug/1">Outer.cpp</a>, which have all of its lines.</p>"#),
+            "{}",
+            html
+        );
+        assert!(!html.contains("didn't go elsewhere"), "{}", html);
+        // (Copies with all but a few of its lines, ex: bug 1416384's, whose
+        // license headers the history doesn't follow into them.)
+        let most = RemovedSummary {
+            elsewhere: 12995,
+            copies: all
+                .copies
+                .iter()
+                .map(|copy| RemovedCopy {
+                    lines: 12995,
+                    ..copy.clone()
+                })
+                .collect(),
+            rest: vec![(1, 5)],
+            ..all.clone()
+        };
+        let html = removed_summary_html("t", "explore/bug/1", &patch, &file, &most);
+        assert!(
+            html.contains("which have all but 5 of its lines.</p>"),
+            "{}",
+            html
+        );
+        assert!(
+            html.contains(r##"<p>Its other 5 lines didn't go elsewhere: <a href="/t/explore/bug/1/source-parent/r2/a.cpp#1-5">lines 1&ndash;5</a>.</p>"##),
+            "{}",
+            html
+        );
+        // (Nothing elsewhere; and nothing known, ex: a remote server's.)
+        let none = RemovedSummary {
+            copies: vec![],
+            elsewhere: 0,
+            ..all.clone()
+        };
+        let html = removed_summary_html("t", "explore/bug/1", &patch, &file, &none);
+        assert!(
+            html.contains("<p>None of its lines moved to the patch's other files.</p>"),
+            "{}",
+            html
+        );
+        let unknown = RemovedSummary {
+            known: 0,
+            ..none.clone()
+        };
+        let html = removed_summary_html("t", "explore/bug/1", &patch, &file, &unknown);
+        assert!(!html.contains("None of its lines"), "{}", html);
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1000), "1,000");
+        assert_eq!(thousands(1234567), "1,234,567");
+    }
+
+    #[test]
+    fn test_moved_from_summarized_file() {
+        // (A hunk's lines moved from a file summed up rather than shown link
+        // to its summary and to the lines as it was.)
+        let file = removed_file(40);
+        let mut hunk = file.hunks[0].clone();
+        hunk.moved = vec![MovedGroup {
+            from: MovedFrom {
+                path: "a.cpp".to_string(),
+                first: 3,
+                last: 9,
+                element: "tr-sum".to_string(),
+                def: None,
+                lines: vec![],
+                was: Some("r2".to_string()),
+            },
+            from_index: 0,
+            then_path: "a.cpp".to_string(),
+            lines: vec![],
+        }];
+        let html = moved_html("t", "explore/bug/1", 1, &file, &hunk);
+        assert!(
+            html.contains(r##"Moved from <a href="#tr-sum">a.cpp</a> <a href="/t/explore/bug/1/source-parent/r2/a.cpp#3-9">lines 3&ndash;9</a>, as it was there"##),
+            "{}",
+            html
         );
     }
 }

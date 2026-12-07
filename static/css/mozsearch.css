@@ -8568,6 +8568,21 @@ textarea.monospace {
   margin-top: 0.4em;
 }
 
+/* A removed file's summary, in its hunks' place (see try_review.rs's
+   `removed_summary_html`): how many lines it had, linking it as it was,
+   and where they went (its copies, the places they moved to), beside the
+   removed lines' color, in each of the view's modes. */
+.tr-removed-summary {
+  margin: 0.4em 0;
+  padding: 0.2em 0.5em;
+  border-inline-start: 3px solid rgba(248, 81, 73, 0.6);
+  color: var(--page-subtle-foreground);
+  font-size: 0.9em;
+}
+.tr-removed-summary p {
+  margin: 0.2em 0;
+}
+
 /* A hunk's lines which later patches change, again, as each changes them
    (see try_review.rs's `later_html`), headed beside the later lines' bar's
    color, in each of the view's modes. */
