@@ -113,12 +113,72 @@ pub fn generate_breadcrumbs_trail(
     writeln!(*writer, "<div class=\"breadcrumbs\">{}</div>", breadcrumbs).map_err(|_| "Write err")
 }
 
+/// A view of a file (besides its source listing), for its pages' view
+/// switchers (see `view_switcher_html`): its label (ex: "Rendered", a
+/// document's rendered view; "Screenshots", its UI's, `ui-view:`), URL and
+/// tooltip.
+#[derive(Clone, Debug, Default, serde::Deserialize, Serialize)]
+pub struct FileView {
+    pub label: String,
+    pub href: String,
+    pub title: String,
+}
+
+/// A file's views (ex: "Source" and "Rendered"), as links beside its pages'
+/// breadcrumbs (as then-now.js's buttons look, but navigations), the one
+/// labeled `current` the page's.
+pub fn view_switcher_html(views: &[FileView], current: &str) -> String {
+    let mut html = String::from(r#"<nav class="view-switcher" aria-label="Views of this file">"#);
+    for view in views {
+        if view.label == current {
+            html.push_str(&format!(
+                r#"<a aria-current="page" title="{}">{}</a>"#,
+                escape_attr(&view.title),
+                escape_html(&view.label)
+            ));
+        } else {
+            html.push_str(&format!(
+                r#"<a href="{}" title="{}">{}</a>"#,
+                escape_attr(&view.href),
+                escape_attr(&view.title),
+                escape_html(&view.label)
+            ));
+        }
+    }
+    html.push_str("</nav>");
+    html
+}
+
+/// The source listing's view (see `FileView`), at `opt`'s revision if its
+/// breadcrumbs link to it.
+pub fn source_view(opt: &Options, path: &str) -> FileView {
+    FileView {
+        label: "Source".to_string(),
+        href: file_url(opt, path),
+        title: "The file's source, with its code's links".to_string(),
+    }
+}
+
 pub fn generate_breadcrumbs(
     opt: &Options,
     writer: &mut dyn Write,
     path: &str,
     file_syms: &[String],
     generate_symbol: bool,
+) -> Result<(), &'static str> {
+    generate_breadcrumbs_with_views(opt, writer, path, file_syms, generate_symbol, &[], "")
+}
+
+/// `generate_breadcrumbs`, with the file's view switcher (see
+/// `view_switcher_html`) if it has views.
+pub fn generate_breadcrumbs_with_views(
+    opt: &Options,
+    writer: &mut dyn Write,
+    path: &str,
+    file_syms: &[String],
+    generate_symbol: bool,
+    views: &[FileView],
+    current: &str,
 ) -> Result<(), &'static str> {
     let mut breadcrumbs = breadcrumbs_tree(opt);
 
@@ -143,6 +203,10 @@ pub fn generate_breadcrumbs(
             "  <span data-symbols=\"{}\">(file symbol)</span>",
             escape_attr(&file_syms.join(",")),
         ));
+    }
+
+    if views.len() > 1 {
+        breadcrumbs.push_str(&view_switcher_html(views, current));
     }
 
     writeln!(*writer, "<div class=\"breadcrumbs\">{}</div>", breadcrumbs)

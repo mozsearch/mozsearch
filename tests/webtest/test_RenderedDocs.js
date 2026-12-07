@@ -153,3 +153,25 @@ add_task(async function test_RenderedTip() {
   ok(replicaTokens(popup).length, "The popup shows tokens");
   frame.contentWindow.BlamePopup.triggerElement = null;
 });
+
+// A document's source listing and its rendered view link to each other by
+// the view switchers beside their breadcrumbs (see output.rs's
+// `view_switcher_html`), their own views pressed.
+add_task(async function test_RenderedViewSwitcher() {
+  const views = () => [...frame.contentDocument.querySelectorAll(".breadcrumbs .view-switcher a")];
+  await TestUtils.loadPath("/tests/source/docs/md_test/index.md");
+  is(views().map(a => a.textContent).join(" | "), "Source | Rendered",
+     "The source listing's view switcher has its source and its rendered view");
+  is(views()[0].getAttribute("aria-current"), "page", "the source's pressed");
+  is(views()[1].getAttribute("href"), "/tests/rendered/docs/md_test/index.md",
+     "linking to the rendered view");
+  await TestUtils.loadPath("/tests/rendered/docs/md_test/index.md");
+  is(views().map(a => a.textContent).join(" | "), "Source | Rendered",
+     "The rendered view's has the same views");
+  is(views()[1].getAttribute("aria-current"), "page", "the rendered view's pressed");
+  is(views()[0].getAttribute("href"), "/tests/source/docs/md_test/index.md",
+     "linking back to the source");
+  await TestUtils.loadPath("/tests/source/big_cpp.cpp");
+  ok(!frame.contentDocument.querySelector(".view-switcher"),
+     "A file with no other views has none");
+});

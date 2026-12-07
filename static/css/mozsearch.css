@@ -1022,6 +1022,39 @@ tr.after-context-line + tr.before-context-line {
   }
 }
 
+/* A file's views (see output.rs's `view_switcher_html`), beside its
+   breadcrumbs: links which look like then-now.js's buttons, the page's
+   pressed. */
+.view-switcher {
+  display: inline-flex;
+  margin-left: 1em;
+  vertical-align: middle;
+  font-size: 12px;
+}
+.view-switcher a {
+  padding: 1px 10px;
+  border: 1px solid var(--link-color);
+  color: var(--link-color);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.view-switcher a + a {
+  border-left: none;
+}
+.view-switcher a:first-child {
+  border-radius: 4px 0 0 4px;
+}
+.view-switcher a:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.view-switcher a[href]:hover {
+  background-color: var(--list-hover-background);
+}
+.view-switcher a[aria-current="page"] {
+  background-color: var(--link-color);
+  color: var(--page-background);
+}
+
 #tree-switcher {
   pointer-events: auto;
   background-color: transparent;

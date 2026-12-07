@@ -324,7 +324,44 @@ class UIView {
     window.SYM_INFO = Object.assign(window.SYM_INFO || {}, symbols || {});
   }
 
+  /**
+   * The document's path, as the page's breadcrumbs (as its source listing's
+   * are, which the next search's results take off again; see search.js),
+   * with the view switcher's way back to its source (see output.rs's
+   * `view_switcher_html`).
+   */
+  breadcrumbs() {
+    const crumbs = document.querySelector(".breadcrumbs");
+    if (!crumbs || crumbs.querySelector(".view-switcher")) {
+      return;
+    }
+    const sourceUrl = path => `/${this.tree}/source/${path.split("/").map(encodeURIComponent).join("/")}`;
+    const parts = this.path.split("/");
+    parts.forEach((name, i) => {
+      const separator = document.createElement("span");
+      separator.className = "path-separator";
+      separator.textContent = "/";
+      const link = document.createElement("a");
+      link.href = sourceUrl(parts.slice(0, i + 1).join("/"));
+      link.textContent = name;
+      crumbs.append(separator, link);
+    });
+    const views = document.createElement("nav");
+    views.className = "view-switcher";
+    views.setAttribute("aria-label", "Views of this file");
+    const source = views.appendChild(document.createElement("a"));
+    source.href = sourceUrl(this.path);
+    source.title = "The file's source, with its code's links";
+    source.textContent = "Source";
+    const shots = views.appendChild(document.createElement("a"));
+    shots.setAttribute("aria-current", "page");
+    shots.title = "Its UI, in screenshots of Firefox, whose elements go to their code";
+    shots.textContent = "Screenshots";
+    crumbs.append(views);
+  }
+
   async render() {
+    this.breadcrumbs();
     const response = await fetch(`/${this.tree}/ui-screenshots/documents/${this.path}.json`)
       .catch(() => null);
     const data = response?.ok ? await response.json() : null;

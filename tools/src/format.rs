@@ -809,6 +809,11 @@ pub struct FileExtras {
     /// analysis (see `try_delta`): `(push, URL)`.
     #[serde(default)]
     pub rebased_file: Option<(String, String)>,
+    /// The file's other views (ex: a document's rendered view, its UI's
+    /// screenshots), for the view switcher by its breadcrumbs (see
+    /// `output::view_switcher_html`).
+    #[serde(default)]
+    pub views: Vec<output::FileView>,
     #[serde(skip)]
     pub blame_lines_duration_us: u64,
     #[serde(skip)]
@@ -926,6 +931,7 @@ pub fn file_extras(
         search_rev,
         stack,
         rebased_file,
+        views: vec![],
         blame_lines_duration_us,
         commit_info_duration_us,
     })
@@ -1020,7 +1026,22 @@ pub fn format_file_data(
 
     let file_syms = collect_file_syms_from_source(path, analysis);
 
-    output::generate_breadcrumbs(&opt, writer, path, &file_syms, !analysis.is_empty())?;
+    // (With its view switcher, if it has other views; see `FileExtras`.)
+    let views: Vec<output::FileView> = match extras.views.is_empty() {
+        true => vec![],
+        false => std::iter::once(output::source_view(&opt, path))
+            .chain(extras.views.iter().cloned())
+            .collect(),
+    };
+    output::generate_breadcrumbs_with_views(
+        &opt,
+        writer,
+        path,
+        &file_syms,
+        !analysis.is_empty(),
+        &views,
+        "Source",
+    )?;
 
     if let Some(coverage_history) = &extras.coverage_history {
         let liquid_globals = liquid::object!({
@@ -5244,7 +5265,21 @@ pub fn format_rendered(
     }
 
     output::generate_header(&opt, writer)?;
-    output::generate_breadcrumbs(&opt, writer, path, &[], false)?;
+    // (With the view switcher's way back to its source; see
+    // `output::view_switcher_html`.)
+    let views = [
+        output::FileView {
+            label: "Source".to_string(),
+            href: source_url.clone(),
+            title: "The file's source, with its code's links".to_string(),
+        },
+        output::FileView {
+            label: "Rendered".to_string(),
+            href: rendered_docs::Links::rendered_url(&links, path),
+            title: "The rendered document, with the blame of its blocks".to_string(),
+        },
+    ];
+    output::generate_breadcrumbs_with_views(&opt, writer, path, &[], false, &views, "Rendered")?;
     output::generate_panel(&opt, writer, &panel, false)?;
 
     // Info boxes, ex: an obsolete spec's (see `templating::info_boxes`).

@@ -38,7 +38,7 @@ use tools::semantic_coverage::SemanticCoverage;
 use tools::templating::info_boxes::InfoBoxes;
 use tools::url_encode_path::url_encode_path;
 
-use tools::output::{PanelItem, PanelItemExtras, PanelItemLink, PanelSection};
+use tools::output::{FileView, PanelItem, PanelItemExtras, PanelItemLink, PanelSection};
 
 extern crate flate2;
 use flate2::Compression;
@@ -801,6 +801,37 @@ fn main() {
             .trim()
             .to_string();
 
+        // The file's other views, for the view switcher by its breadcrumbs
+        // (as well as its panel's items): its rendered view, and its UI's
+        // screenshots, if they show it (see scripts/ui-screenshots.py, which
+        // mkindex.sh runs before this).
+        let mut views = vec![];
+        if let Some(item) = tools_items
+            .iter()
+            .find(|item| item.id == "panel-rendered-view")
+        {
+            views.push(FileView {
+                label: "Rendered".to_string(),
+                href: item.link.clone(),
+                title: item.tooltip.clone(),
+            });
+        }
+        if Path::new(&format!(
+            "{}/ui-screenshots/documents/{}.json",
+            tree_config.paths.index_path, path
+        ))
+        .exists()
+        {
+            let mut query = url::form_urlencoded::Serializer::new(String::new());
+            query.append_pair("q", &format!("ui-view:{}", path));
+            views.push(FileView {
+                label: "Screenshots".to_string(),
+                href: format!("/{}/query/default?{}", tree_name, query.finish()),
+                title: "Its UI, in screenshots of Firefox, whose elements go to their code"
+                    .to_string(),
+            });
+        }
+
         if !tools_items.is_empty() || !source_file_other_tools_panels.is_empty() {
             panel.push(PanelSection {
                 name: "Other Tools".to_owned(),
@@ -824,7 +855,8 @@ fn main() {
                 &path,
                 &input,
             )
-            .and_then(|extras| {
+            .and_then(|mut extras| {
+                extras.views = views;
                 format_file_data(
                     &cfg,
                     tree_name,
