@@ -8454,12 +8454,31 @@ textarea.monospace {
   font-size: 0.85em;
 }
 
+/* A hunk, and its groups below it (its lines moved from elsewhere, changed
+   in later patches, moved to elsewhere): ruled above, with more room between
+   hunks than within one, its heading's lines bold, and its groups' headings
+   indented under it, so that its heading reads as theirs (rather than their
+   colored bars making them look like the headings), while every code column
+   stays where it is, aligned with the hunk's.  But not a rule between a
+   definition's heading and its first hunk, which are one, nor on a hunk
+   folded onto its definition's heading. */
 .tr-hunk {
-  margin: 0.2em 0 0.6em 1em;
+  margin: 0.2em 0 1.4em 1em;
+}
+.tr-hunk:not(.tr-hunk-folded) {
+  border-top: 1px solid color-mix(in srgb, var(--page-foreground) 14%, transparent);
+  padding-top: 0.3em;
+}
+.tr-def-head + .tr-hunk {
+  border-top: none;
+  padding-top: 0;
 }
 
 .tr-hunk-head {
-  font-size: 0.9em;
+  font-size: 0.95em;
+}
+.tr-hunk-head .tr-hunk-lines {
+  font-weight: 600;
 }
 
 .try-review .then-now,
@@ -8570,7 +8589,7 @@ textarea.monospace {
    they are here (see try_review.rs's `moved_html`), only with both sides
    (Now & Patched). */
 .tr-moved-groups {
-  margin-top: 0.4em;
+  margin-top: 0.6em;
 }
 .then-now-view:not([data-then-now="both"]) .tr-moved-groups {
   display: none;
@@ -8580,6 +8599,7 @@ textarea.monospace {
 }
 .tr-moved-head,
 .tr-moved-to {
+  margin-inline-start: 1.5em;
   padding: 0.2em 0.5em;
   border-inline-start: 3px solid var(--tr-moved-color);
   color: var(--page-subtle-foreground);
@@ -8612,12 +8632,13 @@ textarea.monospace {
    (see try_review.rs's `later_html`), headed beside the later lines' bar's
    color, in each of the view's modes. */
 .tr-later-groups {
-  margin-top: 0.4em;
+  margin-top: 0.6em;
 }
 .tr-later-group + .tr-later-group {
   margin-top: 0.4em;
 }
 .tr-later-head {
+  margin-inline-start: 1.5em;
   padding: 0.2em 0.5em;
   border-inline-start: 3px solid var(--tr-later-color);
   color: var(--page-subtle-foreground);
