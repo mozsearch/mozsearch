@@ -8523,8 +8523,13 @@ textarea.monospace {
   width: 100%;
 }
 
-/* (A line a later patch changes: a bar beside its blame strip, outside it,
-   whose popup says so; see try-review.js's `addLineNotes`.  Purple, 5:1 on
+/* (A line's bars beside its blame strip, whose popup's notes say what they
+   mean (see try-review.js's `addLineNotes`), in two slots, left to right by
+   time: whether its patch moved it (from elsewhere, or, as it was, to
+   elsewhere), then whether a later patch changes it, or removes it.  Each
+   3px, a pixel apart; their slots say which as their colors do.)
+
+   (A line a later patch changes: the outer slot's bar.  Purple, 5:1 on
    white and 4.5:1 on the lines' tints (dark: 5.6:1, 4.8:1), for WCAG's 3:1;
    and one a later patch only removes, red (5.4:1, 4.8:1; dark: 5.6:1,
    4.8:1), its bar dashed, so that it isn't only its color which says so.
@@ -8532,7 +8537,11 @@ textarea.monospace {
    (ΔE, OKLab) for protanopes; purple and red are 26-28 apart.) */
 .tr-blame {
   box-sizing: content-box;
-  padding-inline-end: 3px;
+  padding-inline-end: 7px;
+  background-image: var(--tr-moved-bar, none), var(--tr-later-bar, none);
+  background-position: right 4px top, right top;
+  background-size: 3px 100%, 3px 100%;
+  background-repeat: no-repeat;
 }
 
 :root {
@@ -8550,12 +8559,11 @@ textarea.monospace {
 }
 }
 
-.tr-later > .tr-blame {
-  background: linear-gradient(to left, var(--tr-later-color) 3px, transparent 3px);
+.tr-later {
+  --tr-later-bar: linear-gradient(var(--tr-later-color), var(--tr-later-color));
 }
-.tr-later.tr-later-removed > .tr-blame {
-  background: repeating-linear-gradient(to bottom, var(--tr-later-removed-color) 0 4px, transparent 4px 7px)
-    right / 3px 100% no-repeat;
+.tr-later.tr-later-removed {
+  --tr-later-bar: repeating-linear-gradient(to bottom, var(--tr-later-removed-color) 0 4px, transparent 4px 7px);
 }
 
 /* (In a later removal's lines, a line which changed since the hunk's patch,
@@ -8565,14 +8573,16 @@ textarea.monospace {
 }
 
 /* (A line its patch moved here (see try_review.rs's `add_moved_lines`), or
-   one it moved elsewhere, as it was: a bar between its number and its code,
-   as Phabricator has, and its blame popup saying where it moved from, or
-   to.  Gold rather than Phabricator's
-   yellow, which has 2:1 on white, so that it keeps WCAG's 3:1 for non-text
-   contrast: 3.4:1 on the added lines' tint, 3:1 hovered over; the dark
-   theme's yellow, 7.4:1 there.) */
-.tr-moved > .tr-lno {
-  box-shadow: inset -3px 0 var(--tr-moved-color);
+   one it moved elsewhere, as it was: the inner slot's bar, beside its blame
+   strip, whose popup says where it moved from, or to; not between its
+   number and its code, as Phabricator has it, so that its bars are in one
+   place, where their notes are.  Gold rather than Phabricator's yellow,
+   which has 2:1 on white, so that it keeps WCAG's 3:1 for non-text contrast:
+   3.4:1 on the added lines' tint, 3:1 hovered over; the dark theme's yellow,
+   7.4:1 there.  Its slot, not only its color, tells it from a later
+   removal's red: they're 5.7 apart (ΔE, OKLab) for deuteranopes.) */
+.tr-moved {
+  --tr-moved-bar: linear-gradient(var(--tr-moved-color), var(--tr-moved-color));
 }
 :root {
   --tr-moved-color: #a67c00;
