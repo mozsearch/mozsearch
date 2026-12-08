@@ -689,7 +689,13 @@ var TryReview = new (class TryReview {
                         to.element, "Go to where it moved to"));
       }
       const change = row.dataset.later !== undefined ? changes[Number(row.dataset.later)] : null;
-      if (change) {
+      // (One a later patch only removes says so, rather than what it
+      // changes to; see the tools' `LaterChange::removed`.)
+      if (change?.removed) {
+        notes.push(note("later-removed", `Patch ${change.patch + 1} removes this line.`, [],
+                        "(Go to its removal)", change.element,
+                        `Go to patch ${change.patch + 1}'s removal`));
+      } else if (change) {
         notes.push(note("later", `Patch ${change.patch + 1} changes this line to:`, change.lines,
                         "(it removes it)", change.element,
                         `Go to patch ${change.patch + 1}'s change`));

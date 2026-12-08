@@ -8505,19 +8505,44 @@ textarea.monospace {
 }
 
 /* (A line a later patch changes: a bar beside its blame strip, outside it,
-   whose popup says so; see try-review.js's `addLineNotes`.  Orange, 3.6:1 on
-   white, and 3.2:1 on the added lines' tint, for WCAG's 3:1.) */
+   whose popup says so; see try-review.js's `addLineNotes`.  Purple, 5:1 on
+   white and 4.5:1 on the lines' tints (dark: 5.6:1, 4.8:1), for WCAG's 3:1;
+   and one a later patch only removes, red (5.4:1, 4.8:1; dark: 5.6:1,
+   4.8:1), its bar dashed, so that it isn't only its color which says so.
+   Not yellow, beside the moved lines' gold: orange and gold were 3.3 apart
+   (ΔE, OKLab) for protanopes; purple and red are 26-28 apart.) */
 .tr-blame {
   box-sizing: content-box;
   padding-inline-end: 3px;
 }
 
 :root {
-  --tr-later-color: #e8590c;
+  --tr-later-color: #8250df;
+  --tr-later-removed-color: #cf222e;
+  --tr-changed-since: rgba(212, 167, 44, 0.22);
+}
+@supports (color-scheme: dark) {
+@media (prefers-color-scheme: dark) {
+  :root {
+    --tr-later-color: #a371f7;
+    --tr-later-removed-color: #f85149;
+    --tr-changed-since: rgba(210, 153, 34, 0.25);
+  }
+}
 }
 
 .tr-later > .tr-blame {
   background: linear-gradient(to left, var(--tr-later-color) 3px, transparent 3px);
+}
+.tr-later.tr-later-removed > .tr-blame {
+  background: repeating-linear-gradient(to bottom, var(--tr-later-removed-color) 0 4px, transparent 4px 7px)
+    right / 3px 100% no-repeat;
+}
+
+/* (In a later removal's lines, a line which changed since the hunk's patch,
+   tinted over its own tint; see try_review.rs's `removal_window`.) */
+.tr-line.tr-changed-since {
+  background-image: linear-gradient(var(--tr-changed-since), var(--tr-changed-since));
 }
 
 /* (A line its patch moved here (see try_review.rs's `add_moved_lines`), or
@@ -8598,6 +8623,9 @@ textarea.monospace {
   color: var(--page-subtle-foreground);
   font-size: 0.9em;
 }
+.tr-later-removed > .tr-later-head {
+  border-inline-start: 3px dashed var(--tr-later-removed-color);
+}
 
 /* A review's line's notes, at the top of its blame strip's popup (see
    try-review.js's `addLineNotes`), above its commits: where it moved from,
@@ -8616,6 +8644,9 @@ textarea.monospace {
 }
 .tr-line-note-moved {
   border-inline-start-color: var(--tr-moved-color);
+}
+.tr-line-note-later-removed {
+  border-inline-start: 3px dashed var(--tr-later-removed-color);
 }
 
 /* (On the popup's background, as its commits' are, and their code one block,

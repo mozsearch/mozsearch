@@ -116,6 +116,15 @@ pub struct HunkLine {
     /// the view's `moved_to`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<usize>,
+    /// If a later patch only removes it, rather than changing it (see
+    /// `LaterChange::removed`; not kept).
+    #[serde(skip)]
+    pub later_removed: bool,
+    /// In a later patch's removal of a hunk's lines (see `LaterGroup`), it's
+    /// a line among them which isn't as that hunk has it, changed by a patch
+    /// in between (see `removal_window`; not kept).
+    #[serde(skip)]
+    pub changed_since: bool,
     /// Whether all of its words (but whitespace) are marked as changed (see
     /// `mark_word_changes`), whose marks' underlines are then fainter, as
     /// the line's tint says as much (see mozsearch.css's `tr-all-marked`).
@@ -209,6 +218,10 @@ pub struct LaterChange {
     pub patch: usize,
     pub element: String,
     pub lines: Vec<String>,
+    /// Whether that patch only removes it (its change's block of changed
+    /// lines adds none), rather than changing it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
 }
 
 /// A later patch's change of a hunk's lines (see `add_later_changes`), shown
@@ -228,6 +241,14 @@ pub struct LaterGroup {
     pub first: u32,
     pub last: u32,
     pub lines: Vec<HunkLine>,
+    /// Whether the later hunk only removes the lines (see
+    /// `LaterChange::removed`), rather than changing them.
+    pub removed: bool,
+    /// Whether the hunk's lines (all of them, its context too) are as its
+    /// patch has them until that later patch: none of them changed by a
+    /// patch before it (or lost track of), so that a removal of them is of
+    /// what the hunk shows (see `later_html`).
+    pub intact: bool,
 }
 
 /// A line's blame strip (see `hyperblame::page_blame::StripLine`): its
@@ -3200,6 +3221,70 @@ const LATER_WINDOW_LINES: usize = 60;
 /// the first such line's change block to the last's (each a run of removed
 /// and added lines), with `LATER_CONTEXT` kept lines around them, and at most
 /// `LATER_WINDOW_LINES` of them.
+/// Whether a later hunk's `lines` only remove the line at `position` (in
+/// its parent): its block of changed lines around it (consecutive removed
+/// and added lines) adds none, rather than changing it.
+fn removes_only(lines: &[HunkLine], position: u32) -> bool {
+    let Some(at) = lines
+        .iter()
+        .position(|line| line.kind == "-" && line.old == Some(position))
+    else {
+        return false;
+    };
+    let changed = |line: &HunkLine| line.kind != " ";
+    let start = lines[..at]
+        .iter()
+        .rposition(|line| !changed(line))
+        .map_or(0, |i| i + 1);
+    let end = lines[at..]
+        .iter()
+        .position(|line| !changed(line))
+        .map_or(lines.len(), |i| at + i);
+    !lines[start..end].iter().any(|line| line.kind == "+")
+}
+
+/// The lines of a later hunk's removal of a hunk's lines (at `positions`,
+/// in the later patch's parent) to show with them: those lines, with
+/// `LATER_CONTEXT` lines around them (not the rest of their block, which may
+/// be other hunks' lines, ex: bug 1416384's patch 8's removal of three
+/// methods at once, each another hunk's), at most `LATER_WINDOW_LINES`.
+/// Its lines between the hunk's which aren't among those it has there
+/// (`reached`: its lines' positions there, as it has them) changed since its
+/// patch (`HunkLine::changed_since`).
+fn removal_window(
+    lines: &[HunkLine],
+    positions: &BTreeSet<u32>,
+    reached: &BTreeSet<u32>,
+) -> Vec<HunkLine> {
+    let matched: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| {
+            line.kind == "-" && line.old.is_some_and(|old| positions.contains(&old))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let (Some(&first), Some(&last)) = (matched.first(), matched.last()) else {
+        return vec![];
+    };
+    let (Some(&low), Some(&high)) = (reached.first(), reached.last()) else {
+        return vec![];
+    };
+    let start = first.saturating_sub(LATER_CONTEXT);
+    let end = (last + 1 + LATER_CONTEXT).min(lines.len());
+    lines[start..end.min(start + LATER_WINDOW_LINES)]
+        .iter()
+        .map(|line| {
+            let mut line = line.clone();
+            line.changed_since = line.kind != "+"
+                && line
+                    .old
+                    .is_some_and(|old| low <= old && old <= high && !reached.contains(&old));
+            line
+        })
+        .collect()
+}
+
 fn later_window(lines: &[HunkLine], positions: &BTreeSet<u32>) -> Vec<HunkLine> {
     let changed = |line: &HunkLine| line.kind != " ";
     let matched: Vec<usize> = lines
@@ -3252,6 +3337,14 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
     // the hunk and in the later patch's parent.)
     let mut groups: BTreeMap<(usize, usize, usize, usize, usize, usize), Vec<(u32, u32)>> =
         BTreeMap::new();
+    // (Each hunk's lines' earliest later change (a patch), whether a line of
+    // it was lost track of (see below), and its lines' positions in each
+    // later change's parent which they reach as they are: whether its lines
+    // are intact until a later patch, and which, there, for a removal's
+    // window; see `LaterGroup::intact`, `removal_window`.)
+    let mut earliest: BTreeMap<(usize, usize, usize), usize> = BTreeMap::new();
+    let mut lost: BTreeSet<(usize, usize, usize)> = BTreeSet::new();
+    let mut reached: BTreeMap<(usize, usize, usize, usize), BTreeSet<u32>> = BTreeMap::new();
     for (k, patch) in view.patches.iter().enumerate() {
         for (f, file) in patch.files.iter().enumerate() {
             if file.status == "removed" || file.status == "binary" {
@@ -3301,6 +3394,10 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
                         continue;
                     };
                     for (change, map) in changes.iter().zip(&maps) {
+                        reached
+                            .entry((k, f, h, change.patch))
+                            .or_default()
+                            .insert(position);
                         let other_file = &view.patches[change.patch].files[change.file];
                         // (Its hunk removing the line, if any.)
                         if let Some((other_index, other_hunk)) =
@@ -3322,7 +3419,10 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
                                 patch: change.patch,
                                 element: element_id(&other_hunk.id, other_hunk.section),
                                 lines,
+                                removed: removes_only(&other_hunk.lines, position),
                             });
+                            let first = earliest.entry((k, f, h)).or_insert(change.patch);
+                            *first = (*first).min(change.patch);
                             marks.push((k, f, h, l, later.len() - 1));
                             groups
                                 .entry((k, f, h, change.patch, change.file, other_index))
@@ -3337,7 +3437,10 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
                             Some(next) => position = next,
                             // (Removed where its hunks don't say, ex: a
                             // diff's other alignment; or its map's unknown.)
-                            None => break,
+                            None => {
+                                lost.insert((k, f, h));
+                                break;
+                            }
                         }
                     }
                 }
@@ -3345,12 +3448,26 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
         }
     }
     for (k, f, h, l, index) in marks {
-        view.patches[k].files[f].hunks[h].lines[l].later = Some(index);
+        let line = &mut view.patches[k].files[f].hunks[h].lines[l];
+        line.later = Some(index);
+        line.later_removed = later[index].removed;
     }
     for ((k, f, h, j, g, o), lines) in groups {
         let other_file = &view.patches[j].files[g];
         let other_hunk = &other_file.hunks[o];
         let positions: BTreeSet<u32> = lines.iter().map(|&(_, position)| position).collect();
+        let removed = positions
+            .iter()
+            .all(|&position| removes_only(&other_hunk.lines, position));
+        let intact = !lost.contains(&(k, f, h)) && earliest.get(&(k, f, h)) == Some(&j);
+        let window = match removed {
+            true => removal_window(
+                &other_hunk.lines,
+                &positions,
+                reached.get(&(k, f, h, j)).unwrap_or(&positions),
+            ),
+            false => later_window(&other_hunk.lines, &positions),
+        };
         let group = LaterGroup {
             patch: j,
             summary: view.patches[j].summary.clone(),
@@ -3362,7 +3479,9 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
             path: other_file.path.clone(),
             first: lines.iter().map(|&(n, _)| n).min().unwrap_or(0),
             last: lines.iter().map(|&(n, _)| n).max().unwrap_or(0),
-            lines: later_window(&other_hunk.lines, &positions),
+            lines: window,
+            removed,
+            intact,
         };
         view.patches[k].files[f].hunks[h].changed_later.push(group);
     }
@@ -4697,28 +4816,42 @@ fn side_html(lines: &[HunkLine], then: bool, key: &str) -> String {
             }
             None => String::new(),
         };
-        // (A line a later patch changes says so; see try-review.js's
-        // `addLineNotes`.)
-        let later = match (then, line.later) {
-            (false, Some(index)) => format!(r#" tr-later" data-later="{}"#, index),
-            _ => String::new(),
-        };
-        // (And a line its patch moved here, where from, or one it moved
-        // elsewhere, where to, as it was; see `add_moved_lines`.)
-        let moved = match (then, line.moved, line.moved_to) {
-            (false, Some(index), _) => format!(r#" tr-moved" data-moved="{}"#, index),
-            (true, _, Some(index)) => format!(r#" tr-moved" data-moved-to="{}"#, index),
-            _ => String::new(),
-        };
+        // (A line a later patch changes (or removes) says so; see
+        // try-review.js's `addLineNotes`.  And a line its patch moved here,
+        // where from, or one it moved elsewhere, where to, as it was; see
+        // `add_moved_lines`.  And a line of a later removal's window which
+        // changed since; see `removal_window`.)
+        let mut classes = class.to_string();
+        let mut data = String::new();
+        if let (false, Some(index)) = (then, line.later) {
+            classes.push_str(" tr-later");
+            if line.later_removed {
+                classes.push_str(" tr-later-removed");
+            }
+            data.push_str(&format!(r#" data-later="{}""#, index));
+        }
+        match (then, line.moved, line.moved_to) {
+            (false, Some(index), _) => {
+                classes.push_str(" tr-moved");
+                data.push_str(&format!(r#" data-moved="{}""#, index));
+            }
+            (true, _, Some(index)) => {
+                classes.push_str(" tr-moved");
+                data.push_str(&format!(r#" data-moved-to="{}""#, index));
+            }
+            _ => {}
+        }
+        if line.changed_since {
+            classes.push_str(" tr-changed-since");
+        }
         let data_line = match number {
             Some(n) => format!(r#" data-line="{}""#, escape(&line_key(key, n))),
             None => String::new(),
         };
         html.push_str(&format!(
-            r#"<div role="row" class="source-line-with-number tr-line{}{}{}"{}><div role="cell" class="tr-blame">{}</div><span class="tr-lno">{}</span><code role="cell" class="source-line tr-text">{}</code></div>"#,
-            class,
-            later,
-            moved,
+            r#"<div role="row" class="source-line-with-number tr-line{}"{}{}><div role="cell" class="tr-blame">{}</div><span class="tr-lno">{}</span><code role="cell" class="source-line tr-text">{}</code></div>"#,
+            classes,
+            data,
             data_line,
             strip,
             number.map_or(String::new(), |n| n.to_string()),
@@ -5414,12 +5547,39 @@ fn later_html(tree: &str, hunk: &ReviewHunk) -> String {
             true => format!("line {}", group.first),
             false => format!("lines {}&ndash;{}", group.first, group.last),
         };
-        html.push_str(&format!(
-            r##"<div class="tr-later-group"><div class="tr-later-head">Changed in <a href="#{element}" title="{summary}">patch {n}</a>, {lines} here:</div><div class="then-now"><div {then_attrs}>{then}</div><div class="file now-code" role="table" data-sym-info="patched">{now}</div></div></div>"##,
+        let patch_link = format!(
+            r##"<a href="#{element}" title="{summary}">patch {n}</a>"##,
             element = escape(&group.element),
             summary = escape(&group.summary),
             n = group.patch + 1,
-            lines = lines,
+        );
+        // (A removal of the lines as the hunk shows them, all of them as its
+        // patch has them until then, says so, rather than showing them
+        // again; see `LaterGroup::intact`.)
+        if group.removed && group.intact {
+            html.push_str(&format!(
+                r#"<div class="tr-later-group tr-later-removed"><div class="tr-later-head">Removed in {patch_link} as shown above ({lines} here).</div></div>"#,
+                patch_link = patch_link,
+                lines = lines,
+            ));
+            continue;
+        }
+        let head = match group.removed {
+            true => format!(
+                "Removed in {}, {} here{}:",
+                patch_link,
+                lines,
+                match group.lines.iter().any(|line| line.changed_since) {
+                    true => ", among lines changed since this patch (tinted)",
+                    false => "",
+                }
+            ),
+            false => format!("Changed in {}, {} here:", patch_link, lines),
+        };
+        html.push_str(&format!(
+            r##"<div class="tr-later-group{class}"><div class="tr-later-head">{head}</div><div class="then-now"><div {then_attrs}>{then}</div><div class="file now-code" role="table" data-sym-info="patched">{now}</div></div></div>"##,
+            class = if group.removed { " tr-later-removed" } else { "" },
+            head = head,
             then_attrs = then_attrs,
             then = side_html(&group.lines, true, &side_key(group.patch, true, &group.then_path)),
             now = side_html(&group.lines, false, &side_key(group.patch, false, &group.path)),
@@ -7086,6 +7246,7 @@ Binary files img.png and img.png differ
                 patch: 1,
                 element: element_id("h2", Section::Uses),
                 lines: vec!["x = 2;".to_string()],
+                removed: false,
             }]
         );
         // (And patch 2's own lines have no later changes.)
@@ -8382,6 +8543,177 @@ Binary files img.png and img.png differ
             changed_later: vec![],
             folded_into_move: false,
         }
+    }
+
+    #[test]
+    fn test_later_removals() {
+        // (a.cpp: patch 1 adds a call, patch 2 changes its last argument, and
+        // patch 3 removes its first: a removal after a change around it.
+        // b.cpp: patch 1 adds F, which patch 3 removes as it is.)
+        let line = |kind: &str, old: Option<u32>, new: Option<u32>, text: &str| HunkLine {
+            kind: kind.to_string(),
+            old,
+            new,
+            text: text.to_string(),
+            ..Default::default()
+        };
+        let hunk = |id: &str, lines: Vec<HunkLine>| ReviewHunk {
+            lines,
+            ..kind_hunk(id, None, "+", 1, &[])
+        };
+        let mut first = patch("r1", &["a.cpp", "b.cpp"], 1, 1);
+        first.parent = Some("p0".to_string());
+        first.files[0].hunks = vec![hunk(
+            "ha1",
+            vec![
+                line(" ", Some(1), Some(1), "a"),
+                line("+", None, Some(2), "call("),
+                line("+", None, Some(3), "  one,"),
+                line("+", None, Some(4), "  two);"),
+                line(" ", Some(2), Some(5), "b"),
+            ],
+        )];
+        first.files[1].hunks = vec![hunk(
+            "hb1",
+            vec![
+                line(" ", Some(1), Some(1), "x"),
+                line("+", None, Some(2), "void F() {"),
+                line("+", None, Some(3), "  f();"),
+                line("+", None, Some(4), "}"),
+                line(" ", Some(2), Some(5), "y"),
+            ],
+        )];
+        let mut second = patch("r2", &["a.cpp"], 1, 1);
+        second.parent = Some("r1".to_string());
+        second.files[0].hunks = vec![hunk(
+            "ha2",
+            vec![
+                line(" ", Some(3), Some(3), "  one,"),
+                line("-", Some(4), None, "  two);"),
+                line("+", None, Some(4), "  three);"),
+                line(" ", Some(5), Some(5), "b"),
+            ],
+        )];
+        let mut third = patch("r3", &["a.cpp", "b.cpp"], 1, 1);
+        third.parent = Some("r2".to_string());
+        third.files[0].hunks = vec![hunk(
+            "ha3",
+            vec![
+                line(" ", Some(2), Some(2), "call("),
+                line("-", Some(3), None, "  one,"),
+                line(" ", Some(4), Some(3), "  three);"),
+                line(" ", Some(5), Some(4), "b"),
+            ],
+        )];
+        third.files[1].hunks = vec![hunk(
+            "hb3",
+            vec![
+                line(" ", Some(1), Some(1), "x"),
+                line("-", Some(2), None, "void F() {"),
+                line("-", Some(3), None, "  f();"),
+                line("-", Some(4), None, "}"),
+                line(" ", Some(5), Some(2), "y"),
+            ],
+        )];
+        let mut view = ReviewView {
+            push: "r3".to_string(),
+            key: String::new(),
+            indices: vec![],
+            patches: vec![first, second, third],
+            groups: vec![],
+            task_selections: 0,
+            truncated: false,
+            semantic_head: None,
+            semantic_failure: None,
+            semantic_trunk: None,
+            landed: vec![],
+            slicing: None,
+            sym_infos: None,
+            blame_infos: vec![],
+            later: vec![],
+            moved: vec![],
+            moved_to: vec![],
+            block_sym_info: None,
+            landed_of: None,
+            semantic_pending: None,
+        };
+        let texts: BTreeMap<(String, String), Option<String>> = [
+            ("p0", "a.cpp", "a\nb\n"),
+            ("r1", "a.cpp", "a\ncall(\n  one,\n  two);\nb\n"),
+            ("r2", "a.cpp", "a\ncall(\n  one,\n  three);\nb\n"),
+            ("r3", "a.cpp", "a\ncall(\n  three);\nb\n"),
+            ("p0", "b.cpp", "x\ny\n"),
+            ("r1", "b.cpp", "x\nvoid F() {\n  f();\n}\ny\n"),
+            ("r2", "b.cpp", "x\nvoid F() {\n  f();\n}\ny\n"),
+            ("r3", "b.cpp", "x\ny\n"),
+        ]
+        .iter()
+        .map(|(rev, path, text)| ((rev.to_string(), path.to_string()), Some(text.to_string())))
+        .collect();
+        add_later_changes(&mut view, &texts);
+        let a = &view.patches[0].files[0].hunks[0];
+        let summary = |group: &LaterGroup| {
+            (
+                group.patch,
+                group.removed,
+                group.intact,
+                group
+                    .lines
+                    .iter()
+                    .filter(|l| l.changed_since)
+                    .map(|l| l.text.clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            a.changed_later.iter().map(summary).collect::<Vec<_>>(),
+            vec![
+                (1, false, true, vec![]),
+                (2, true, false, vec!["  three);".to_string()]),
+            ],
+            "patch 2 changes `two`; patch 3 removes `one`, after patch 2's change around it"
+        );
+        assert!(a.lines[2].later_removed && !a.lines[3].later_removed);
+        let b = &view.patches[0].files[1].hunks[0];
+        assert_eq!(
+            b.changed_later.iter().map(summary).collect::<Vec<_>>(),
+            vec![(2, true, true, vec![])],
+            "patch 3 removes F as patch 1 has it"
+        );
+        let html = later_html("t", b);
+        assert!(
+            html.contains(r##"Removed in <a href="#"##)
+                && html.contains("as shown above (lines 2&ndash;4 here).</div></div>"),
+            "{}",
+            html
+        );
+        assert!(
+            !html.contains("then-now"),
+            "without its lines again: {}",
+            html
+        );
+        let html = later_html("t", a);
+        assert!(html.contains("Changed in <a"), "{}", html);
+        assert!(
+            html.contains("line 3 here, among lines changed since this patch (tinted):"),
+            "{}",
+            html
+        );
+        assert!(html.contains("tr-changed-since"), "{}", html);
+        // (A line both moved and changed later has both classes, and both
+        // data attributes.)
+        let both = HunkLine {
+            moved: Some(4),
+            later: Some(7),
+            later_removed: true,
+            ..line("+", None, Some(2), "z")
+        };
+        let row = side_html(&[both], false, "k");
+        assert!(
+            row.contains(r#"class="source-line-with-number tr-line tr-added tr-later tr-later-removed tr-moved" data-later="7" data-moved="4""#),
+            "{}",
+            row
+        );
     }
 
     #[test]

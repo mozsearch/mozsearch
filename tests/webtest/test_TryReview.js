@@ -634,6 +634,16 @@ add_task(async function test_TryReviewRemovedFileSummary() {
   const cogs = patch?.querySelector('.tr-file[data-path="cogs.cpp"]');
   ok(cogs && !cogs.querySelector(".tr-removed-summary") && cogs.textContent.includes("CogSpacing"),
      "A removed file of 30 lines or fewer is shown, as it was");
+
+  // (Patch 1's cogs.cpp, which patch 3 removes as patch 1 adds it, says so
+  // below its lines, rather than showing them again, and its lines' bars
+  // are a removal's; see the tools' `LaterGroup::intact`.)
+  const added = doc().querySelector('#tr-patch-1 .tr-file[data-path="cogs.cpp"]');
+  const removal = added?.querySelector(".tr-later-group.tr-later-removed");
+  ok(removal?.textContent.includes("Removed in patch 3 as shown above") && !removal.querySelector(".then-now"),
+     `Patch 1's cogs.cpp says patch 3 removes its lines as it shows them (${removal?.textContent})`);
+  ok(added?.querySelector(".now-code .tr-line.tr-later.tr-later-removed"), "and its lines' bars say so");
+  ok(!added?.querySelector(".tr-later-group:not(.tr-later-removed)"), "rather than that it changes them");
 });
 
 // (Hunks whose lines are one after the other, with other parts of the page
