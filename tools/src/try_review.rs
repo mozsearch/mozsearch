@@ -1056,6 +1056,52 @@ pub struct RemovedSummary {
     /// file).
     pub rest: Vec<(u32, u32)>,
     pub rest_more: usize,
+    /// Its known lines which are boilerplate (license headers and modelines,
+    /// by the history's tokens' classes; see `boilerplate_lines`) and didn't
+    /// go elsewhere, which the history never follows from file to file (see
+    /// `hyperblame::inference`'s `detach_foreign_boilerplate`), so that they
+    /// aren't the rest's, nor counted in the copies' shares: as ranges (the
+    /// first `SUMMARY_PLACES`), and how many lines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boilerplate: Vec<(u32, u32)>,
+    #[serde(default)]
+    pub boilerplate_lines: u32,
+}
+
+/// The lines of a file (1-based) most of whose tokens (`MOVED_SHARE`) are
+/// boilerplate (license headers and modelines; see
+/// `tree_sitter_support::boilerplate`), by the history's tokenizer (see
+/// `hypertokenize_source_file`), whose tokens' classes the history's
+/// inference goes by; none if it can't tokenize the file.
+fn boilerplate_lines(path: &str, text: &str) -> BTreeSet<u32> {
+    use crate::file_format::history::syntax_files::{TokenClass, split_token_line};
+    let Ok(tokenized) =
+        crate::tree_sitter_support::cst_tokenizer::hypertokenize_source_file(path, text)
+    else {
+        return BTreeSet::new();
+    };
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let mut counts: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
+    for (line, offset) in tokenized.tokenized.iter().zip(&tokenized.offsets) {
+        let Some(offset) = offset else {
+            continue;
+        };
+        let lineno = starts.partition_point(|&start| start <= *offset as usize) as u32;
+        let count = counts.entry(lineno).or_default();
+        count.0 += 1;
+        if split_token_line(line).effective_class() == TokenClass::Boilerplate {
+            count.1 += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .filter(|(_, (total, boilerplate))| {
+            *boilerplate > 0 && f64::from(*boilerplate) >= MOVED_SHARE * f64::from(*total)
+        })
+        .map(|(lineno, _)| lineno)
+        .collect()
 }
 
 /// A copy of a removed file by an earlier patch (its index), and how many of
@@ -1146,11 +1192,13 @@ impl TokenIndex {
 /// indices into `moved_to`), and how many of their tokens its copies by
 /// earlier patches have (each its patch, path, and tokens, if the history
 /// has them): a line most of whose tokens (`MOVED_SHARE`) a copy has is in
-/// it.
+/// it.  Its `boilerplate` lines (see `boilerplate_lines`) which didn't go
+/// elsewhere are its boilerplate's rather than its known lines.
 fn removed_summary(
     file: &ReviewFile,
     moved_to: &[MovedTo],
     copies: &[(usize, String, Option<TokenIndex>)],
+    boilerplate: &BTreeSet<u32>,
 ) -> RemovedSummary {
     let mut summary = RemovedSummary {
         section: file
@@ -1171,7 +1219,11 @@ fn removed_summary(
         moves: vec![],
         rest: vec![],
         rest_more: 0,
+        boilerplate: vec![],
+        boilerplate_lines: 0,
     };
+    // (Its boilerplate's ranges, as the rest's are.)
+    let mut boilerplate_ranges: Vec<(u32, u32)> = vec![];
     // (Each file's lines moved there, and its places, in the lines' order.)
     let mut moves: Vec<(String, u32, Vec<usize>)> = vec![];
     // (The ranges of its lines which didn't go elsewhere, and whether a line
@@ -1186,7 +1238,6 @@ fn removed_summary(
         if line.then_tokens.is_empty() {
             continue;
         }
-        summary.known += 1;
         let mut elsewhere = false;
         if let Some(to) = line
             .moved_to
@@ -1215,6 +1266,15 @@ fn removed_summary(
                 elsewhere = true;
             }
         }
+        if !elsewhere && let Some(n) = line.old.filter(|n| boilerplate.contains(n)) {
+            match boilerplate_ranges.last_mut() {
+                Some(range) if range.1 + 1 == n => range.1 = n,
+                _ => boilerplate_ranges.push((n, n)),
+            }
+            summary.boilerplate_lines += 1;
+            continue;
+        }
+        summary.known += 1;
         if elsewhere {
             summary.elsewhere += 1;
             broken = true;
@@ -1226,6 +1286,8 @@ fn removed_summary(
             broken = false;
         }
     }
+    boilerplate_ranges.truncate(SUMMARY_PLACES);
+    summary.boilerplate = boilerplate_ranges;
     summary.rest_more = rest.len().saturating_sub(SUMMARY_PLACES);
     rest.truncate(SUMMARY_PLACES);
     summary.rest = rest;
@@ -2579,7 +2641,18 @@ pub async fn add_line_html(server: &(dyn AbstractServer + Send + Sync), view: &m
                 };
                 copies.push((*from, path.clone(), tokens));
             }
-            file.removed = Some(removed_summary(file, &view.moved_to, &copies));
+            // (Its boilerplate, by its text as it was.)
+            let boilerplate = match &parent {
+                Some(parent) => {
+                    let old_path = file.old_path.clone().unwrap_or_else(|| file.path.clone());
+                    text(server, &mut texts, parent, &old_path)
+                        .await
+                        .map(|text| boilerplate_lines(&old_path, &text))
+                        .unwrap_or_default()
+                }
+                None => BTreeSet::new(),
+            };
+            file.removed = Some(removed_summary(file, &view.moved_to, &copies, &boilerplate));
             file.hunks.clear();
         }
         for file in &patch.files {
@@ -5142,6 +5215,42 @@ fn removed_summary_html(
             and_list(&places)
         ));
     }
+    // (Line ranges, each a link to them in the file as it was.)
+    let range_links = |ranges: &[(u32, u32)], more: usize| -> String {
+        let mut links: Vec<String> = ranges
+            .iter()
+            .map(|&(first, last)| {
+                format!(
+                    r#"<a href="{was}#{range}">{lines}</a>"#,
+                    was = was,
+                    range = match first == last {
+                        true => first.to_string(),
+                        false => format!("{}-{}", first, last),
+                    },
+                    lines = match first == last {
+                        true => format!("line {}", first),
+                        false => format!("lines {}&ndash;{}", first, last),
+                    },
+                )
+            })
+            .collect();
+        if more > 0 {
+            links.push(format!(
+                "{} more {}",
+                more,
+                if more == 1 { "place" } else { "places" }
+            ));
+        }
+        and_list(&links)
+    };
+    // (Its boilerplate, which is never elsewhere, said so where some of its
+    // lines are.)
+    if summary.boilerplate_lines > 0 && summary.elsewhere > 0 {
+        html.push_str(&format!(
+            "<p>Its license header ({}) stays its own: the history doesn't follow license headers and modelines from file to file, as so many unrelated files share them.</p>",
+            range_links(&summary.boilerplate, 0)
+        ));
+    }
     if summary.known > 0 {
         let rest = summary.known - summary.elsewhere;
         if summary.elsewhere == 0 {
@@ -5150,36 +5259,6 @@ fn removed_summary_html(
                 false => "<p>Neither its copies nor the patch's other files have its lines.</p>",
             });
         } else if rest > 0 {
-            // (Which, in the file as it was.)
-            let mut ranges: Vec<String> = summary
-                .rest
-                .iter()
-                .map(|&(first, last)| {
-                    format!(
-                        r#"<a href="{was}#{range}">{lines}</a>"#,
-                        was = was,
-                        range = match first == last {
-                            true => first.to_string(),
-                            false => format!("{}-{}", first, last),
-                        },
-                        lines = match first == last {
-                            true => format!("line {}", first),
-                            false => format!("lines {}&ndash;{}", first, last),
-                        },
-                    )
-                })
-                .collect();
-            if summary.rest_more > 0 {
-                ranges.push(format!(
-                    "{} more {}",
-                    summary.rest_more,
-                    if summary.rest_more == 1 {
-                        "place"
-                    } else {
-                        "places"
-                    }
-                ));
-            }
             html.push_str(&format!(
                 "<p>Its other {} {} go elsewhere: {}.</p>",
                 thousands(rest),
@@ -5188,7 +5267,7 @@ fn removed_summary_html(
                 } else {
                     "lines didn't"
                 },
-                and_list(&ranges)
+                range_links(&summary.rest, summary.rest_more)
             ));
         }
     }
@@ -7916,7 +7995,7 @@ Binary files img.png and img.png differ
             (0, "a2.cpp".to_string(), Some(copy)),
             (1, "a3.cpp".to_string(), Some(TokenIndex::default())),
         ];
-        let summary = removed_summary(&file, &moved_to, &copies);
+        let summary = removed_summary(&file, &moved_to, &copies, &BTreeSet::new());
         assert_eq!(
             (
                 summary.section,
@@ -7941,7 +8020,7 @@ Binary files img.png and img.png differ
                 _ => {}
             }
         }
-        let ranges = removed_summary(&ranged, &moved_to[..1], &[]);
+        let ranges = removed_summary(&ranged, &moved_to[..1], &[], &BTreeSet::new());
         assert_eq!(
             (ranges.rest, ranges.rest_more),
             (vec![(1, 3), (5, 9), (11, 11), (13, 13)], 2),
@@ -8027,6 +8106,8 @@ Binary files img.png and img.png differ
             moves: vec![],
             rest: vec![],
             rest_more: 0,
+            boilerplate: vec![],
+            boilerplate_lines: 0,
         };
         let html = removed_summary_html("t", "explore/bug/1", &patch, &file, &all);
         assert!(html.contains("It had 15,169 lines"), "{}", html);
@@ -8062,6 +8143,27 @@ Binary files img.png and img.png differ
             "{}",
             html
         );
+        // (Its license header, which the history keeps each file's own,
+        // rather than the rest: ex: bug 1416384's copies, which have all of
+        // nsGlobalWindow.cpp's lines but lines 1-5's.)
+        let headed = RemovedSummary {
+            known: 12995,
+            boilerplate: vec![(1, 5)],
+            boilerplate_lines: 5,
+            ..most.clone()
+        };
+        let html = removed_summary_html("t", "explore/bug/1", &patch, &file, &headed);
+        assert!(
+            html.contains("which have all of its lines.</p>"),
+            "{}",
+            html
+        );
+        assert!(
+            html.contains(r##"<p>Its license header (<a href="/t/explore/bug/1/source-parent/r2/a.cpp#1-5">lines 1&ndash;5</a>) stays its own: the history doesn't follow license headers and modelines from file to file"##),
+            "{}",
+            html
+        );
+        assert!(!html.contains("didn't go elsewhere"), "{}", html);
         // (Nothing elsewhere; and nothing known, ex: a remote server's.)
         let none = RemovedSummary {
             copies: vec![],
@@ -8084,6 +8186,37 @@ Binary files img.png and img.png differ
         assert_eq!(thousands(999), "999");
         assert_eq!(thousands(1000), "1,000");
         assert_eq!(thousands(1234567), "1,234,567");
+    }
+
+    #[test]
+    fn test_boilerplate_lines() {
+        let text = concat!(
+            "/* -*- Mode: C++; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 2 -*- */\n",
+            "/* This Source Code Form is subject to the terms of the Mozilla Public\n",
+            " * License, v. 2.0. If a copy of the MPL was not distributed with this\n",
+            " * file, You can obtain one at http://mozilla.org/MPL/2.0/. */\n",
+            "\n",
+            "// Gears turn.\n",
+            "int Gear() { return 1; }\n",
+        );
+        assert_eq!(
+            boilerplate_lines("a.cpp", text),
+            BTreeSet::from([1, 2, 3, 4]),
+            "its modeline and license header, not its comment or code"
+        );
+        // (A removed file's boilerplate which didn't go elsewhere is its
+        // boilerplate's, not its rest's.)
+        let file = removed_file(40);
+        let summary = removed_summary(&file, &[], &[], &BTreeSet::from([1, 2, 3, 39]));
+        assert_eq!(
+            (
+                summary.known,
+                summary.boilerplate.clone(),
+                summary.boilerplate_lines,
+                summary.rest.clone()
+            ),
+            (36, vec![(1, 3), (39, 39)], 4, vec![(4, 40)])
+        );
     }
 
     #[test]
