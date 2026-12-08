@@ -2791,14 +2791,36 @@ fn add_moved_lines(
                     let Some(runs) = removed.get(&(run.commit.as_str(), run.path.as_str())) else {
                         continue;
                     };
+                    // (Its tokens which its own diff hunk removes are an
+                    // edit's, not a move's, even where another file removes
+                    // them too: a copy's lineage has the same tokens, ex: bug
+                    // 1416384's nsGlobalWindowInner.cpp and
+                    // nsGlobalWindowOuter.cpp, copies of nsGlobalWindow.cpp,
+                    // whose EnsureScriptEnvironment patch 13 edited in one
+                    // and removed from the other at once.)
+                    let own: Vec<(u32, u32)> = runs
+                        .iter()
+                        .filter(|(_, _, at)| {
+                            at.0 == f && file.hunks[at.1].diff_hunk == hunk.diff_hunk
+                        })
+                        .filter_map(|&(first, last, _)| {
+                            let (lo, hi) = (run.first.max(first), run.last.min(last));
+                            (lo <= hi).then_some((lo, hi))
+                        })
+                        .collect();
                     for &(first, last, at) in runs {
-                        // (Of its own diff hunk: an edit.)
                         if at.0 == f && file.hunks[at.1].diff_hunk == hunk.diff_hunk {
                             continue;
                         }
                         let (lo, hi) = (run.first.max(first), run.last.min(last));
                         if lo <= hi {
-                            *found.entry(at).or_default() += hi - lo + 1;
+                            let edited: u32 = (lo..=hi)
+                                .filter(|i| own.iter().any(|&(a, b)| a <= *i && *i <= b))
+                                .count() as u32;
+                            let tokens = hi - lo + 1 - edited;
+                            if tokens > 0 {
+                                *found.entry(at).or_default() += tokens;
+                            }
                         }
                     }
                 }
@@ -8543,6 +8565,75 @@ Binary files img.png and img.png differ
             changed_later: vec![],
             folded_into_move: false,
         }
+    }
+
+    #[test]
+    fn test_moved_lines_copies_lineages() {
+        // (a.cpp and b.cpp are copies of orig.cpp, whose tokens they share:
+        // the patch edits a.cpp's line in place, and removes b.cpp's, as
+        // bug 1416384's patch 13 did EnsureScriptEnvironment's in
+        // nsGlobalWindowOuter.cpp and nsGlobalWindowInner.cpp.)
+        let run = |commit: &str, path: &str, first: u32, last: u32| TokenRun {
+            commit: commit.to_string(),
+            path: path.to_string(),
+            first,
+            last,
+        };
+        let line = |kind: &str, n: u32, text: &str, tokens: Vec<TokenRun>| HunkLine {
+            kind: kind.to_string(),
+            old: Some(n).filter(|_| kind != "+"),
+            new: Some(n).filter(|_| kind != "-"),
+            text: text.to_string(),
+            then_tokens: if kind == "-" { tokens.clone() } else { vec![] },
+            now_tokens: if kind == "+" { tokens } else { vec![] },
+            ..Default::default()
+        };
+        let mut patch = patch("r9", &["a.cpp", "b.cpp"], 1, 2);
+        patch.files[0].hunks = vec![ReviewHunk {
+            lines: vec![
+                line(
+                    "-",
+                    5,
+                    "  if (outer->Get()) {",
+                    vec![run("c0", "orig.cpp", 10, 16)],
+                ),
+                line(
+                    "+",
+                    5,
+                    "  if (Get()) {",
+                    vec![run("c0", "orig.cpp", 12, 16), run("r9", "a.cpp", 0, 1)],
+                ),
+            ],
+            ..kind_hunk("ha", None, "+", 1, &[])
+        }];
+        patch.files[1].hunks = vec![ReviewHunk {
+            lines: vec![
+                line(
+                    "-",
+                    5,
+                    "  if (outer->Get()) {",
+                    vec![run("c0", "orig.cpp", 10, 16)],
+                ),
+                line(
+                    "+",
+                    5,
+                    "  return outer->Get();",
+                    vec![run("r9", "b.cpp", 0, 6)],
+                ),
+            ],
+            ..kind_hunk("hb", None, "+", 1, &[])
+        }];
+        let (mut moved, mut moved_to) = (vec![], vec![]);
+        add_moved_lines(&mut moved, &mut moved_to, &mut patch);
+        assert_eq!(
+            patch.files[0].hunks[0].lines[1].moved, None,
+            "a.cpp's line is an edit, not b.cpp's"
+        );
+        assert_eq!(
+            patch.files[1].hunks[0].lines[0].moved_to, None,
+            "and b.cpp's removal didn't move to it"
+        );
+        assert!(moved.is_empty() && moved_to.is_empty());
     }
 
     #[test]
