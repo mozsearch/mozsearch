@@ -161,9 +161,11 @@ pub struct MovedFrom {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub def: Option<String>,
     pub lines: Vec<String>,
-    /// If its file is summed up rather than shown (see `RemovedSummary`),
-    /// whose element (`element`) is then its summary's, the commit whose
-    /// parent has the lines, for a link to them there.
+    /// If its lines' hunk isn't shown, the commit whose parent has the lines,
+    /// for a link to them there: its file is summed up rather than shown
+    /// (see `RemovedSummary`), whose element (`element`) is then its
+    /// summary's, or its lines all moved within their definition (see
+    /// `fold_moved_removals`), whose element is then the definition's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<String>,
 }
@@ -1379,6 +1381,12 @@ pub struct ReviewHunk {
     /// them (see `add_later_changes`; not kept in the view's cache).
     #[serde(skip)]
     pub changed_later: Vec<LaterGroup>,
+    /// Whether its lines are only removed lines which its patch moved to
+    /// another hunk of the same definition (and section), whose group of
+    /// them shows them as they were (see `fold_moved_removals`): it isn't
+    /// shown, as it would show them again (not kept in the view's cache).
+    #[serde(skip)]
+    pub folded_into_move: bool,
 }
 
 /// A stable hash (FNV-1a, 64 bits) of a hunk's changed lines, for its id.
@@ -1874,6 +1882,7 @@ fn review_file(
             continues_before: None,
             continues_after: None,
             changed_later: vec![],
+            folded_into_move: false,
         });
     }
     let mut defs: Vec<(usize, ReviewDef)> = defs.into_values().collect();
@@ -2623,6 +2632,7 @@ pub async fn add_line_html(server: &(dyn AbstractServer + Send + Sync), view: &m
         // (And the lines it moved, now that its files' lines have their
         // tokens.)
         add_moved_lines(&mut view.moved, &mut view.moved_to, patch);
+        fold_moved_removals(&mut view.moved, &view.moved_to, patch);
         // (And its files summed up rather than shown, now that their lines
         // say where they moved: their summaries, by their copies' tokens as
         // they are with it, instead of their hunks.)
@@ -2982,6 +2992,77 @@ fn add_moved_lines(
         }
         if !hunk.moved_to.contains(&moved_to[index]) {
             hunk.moved_to.push(moved_to[index].clone());
+        }
+    }
+}
+
+/// Folds the hunks of `patch` which only remove lines it moved to other hunks
+/// of the same definition and section (see `ReviewHunk::folded_into_move`;
+/// ex: bug 1416384's patch 3's GetInnerWindowWithId, which moved up its
+/// file, whose removal hunk's "was lines" showed the lines its move's group
+/// shows as they were, under the same heading): each of their non-blank
+/// lines moved (`HunkLine::moved_to`) to such a hunk.  Their moves' groups
+/// (and `moved`, for the lines' popups) then name the definition's element,
+/// and the lines as they were (`MovedFrom::was`).
+fn fold_moved_removals(moved: &mut [MovedFrom], moved_to: &[MovedTo], patch: &mut ReviewPatch) {
+    let rev = patch.rev.clone();
+    for file in &mut patch.files {
+        let elements: Vec<String> = file
+            .hunks
+            .iter()
+            .map(|hunk| element_id(&hunk.id, hunk.section))
+            .collect();
+        let mut folded: Vec<(usize, String)> = vec![];
+        for (h, hunk) in file.hunks.iter().enumerate() {
+            let Some(def) = &hunk.def else {
+                continue;
+            };
+            if hunk.lines.iter().any(|line| line.kind == "+") {
+                continue;
+            }
+            let mut removed = hunk
+                .lines
+                .iter()
+                .filter(|line| line.kind == "-" && !line.text.trim().is_empty())
+                .peekable();
+            if removed.peek().is_none() {
+                continue;
+            }
+            let all_here = removed.all(|line| {
+                line.moved_to
+                    .and_then(|index| moved_to.get(index))
+                    .is_some_and(|to| {
+                        to.path == file.path
+                            && elements
+                                .iter()
+                                .position(|e| *e == to.element)
+                                .is_some_and(|d| {
+                                    d != h
+                                        && file.hunks[d].def.as_ref() == Some(def)
+                                        && file.hunks[d].section == hunk.section
+                                })
+                    })
+            });
+            if all_here {
+                folded.push((h, element_id(def, hunk.section)));
+            }
+        }
+        for (h, def_element) in folded {
+            file.hunks[h].folded_into_move = true;
+            let source = &elements[h];
+            for from in moved.iter_mut().filter(|from| from.element == *source) {
+                from.element = def_element.clone();
+                from.was = Some(rev.clone());
+            }
+            for group in file
+                .hunks
+                .iter_mut()
+                .flat_map(|hunk| hunk.moved.iter_mut())
+                .filter(|group| group.from.element == *source)
+            {
+                group.from.element = def_element.clone();
+                group.from.was = Some(rev.clone());
+            }
         }
     }
 }
@@ -4137,7 +4218,7 @@ fn parts(view: &ReviewView) -> Vec<Value> {
                     def.pretty
                 ]));
             }
-            for hunk in &file.hunks {
+            for hunk in file.hunks.iter().filter(|hunk| !hunk.folded_into_move) {
                 let first = hunk
                     .lines
                     .iter()
@@ -4822,7 +4903,10 @@ fn continues_html(file: &ReviewFile, hunk: &ReviewHunk, before: bool) -> String 
         true => hunk.continues_before,
         false => hunk.continues_after,
     };
-    let Some(other) = index.and_then(|index| file.hunks.get(index)) else {
+    let Some(other) = index
+        .and_then(|index| file.hunks.get(index))
+        .filter(|other| !other.folded_into_move)
+    else {
         return String::new();
     };
     let (first, second) = match before {
@@ -5008,8 +5092,40 @@ fn moved_html(
                 lines
             ),
         };
+        // (What changed on the way: nothing, whose lines it needn't show again
+        // as they were; only whitespace (within lines, or blank lines); or
+        // more, as the lines' word marks say.)
+        let texts = |kind: &str| -> Vec<&str> {
+            group
+                .lines
+                .iter()
+                .filter(|line| line.kind == kind)
+                .map(|line| line.text.as_str())
+                .collect()
+        };
+        let (was, is) = (texts("-"), texts("+"));
+        let squeezed = |lines: &[&str]| -> Vec<String> {
+            lines
+                .iter()
+                .filter(|text| !text.trim().is_empty())
+                .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+                .collect()
+        };
+        if was == is {
+            html.push_str(&format!(
+                r#"<div class="tr-moved-group tr-moved-unchanged"><div class="tr-moved-head">Moved from {place}{def}, unchanged.</div></div>"#,
+                place = place,
+                def = def,
+            ));
+            continue;
+        }
+        let how = match squeezed(&was) == squeezed(&is) {
+            true => ", with only whitespace changes",
+            false => "",
+        };
         html.push_str(&format!(
-            r##"<div class="tr-moved-group"><div class="tr-moved-head">Moved from {place}{def}, as it was there and as it is here:</div><div class="then-now"><div {then_attrs}>{then}</div><div class="file now-code" role="table" data-sym-info="patched">{now}</div></div></div>"##,
+            r##"<div class="tr-moved-group"><div class="tr-moved-head">Moved from {place}{def}{how}, as it was there and as it is here:</div><div class="then-now"><div {then_attrs}>{then}</div><div class="file now-code" role="table" data-sym-info="patched">{now}</div></div></div>"##,
+            how = how,
             place = place,
             def = def,
             then_attrs = then_attrs,
@@ -5387,7 +5503,11 @@ fn file_html(
     section: Section,
 ) -> String {
     let stack = review_stack_path(&view.push);
-    let hunks: Vec<&ReviewHunk> = file.hunks.iter().filter(|h| h.section == section).collect();
+    let hunks: Vec<&ReviewHunk> = file
+        .hunks
+        .iter()
+        .filter(|h| h.section == section && !h.folded_into_move)
+        .collect();
     // (The definitions of the section's hunks, and their ancestors.)
     let by_id: BTreeMap<&str, &ReviewDef> = file.defs.iter().map(|d| (d.id.as_str(), d)).collect();
     let mut wanted: BTreeSet<&str> = BTreeSet::new();
@@ -6617,6 +6737,7 @@ Binary files img.png and img.png differ
                         continues_before: None,
                         continues_after: None,
                         changed_later: vec![],
+                        folded_into_move: false,
                     }],
                     truncated: false,
                     removed: None,
@@ -6893,6 +7014,7 @@ Binary files img.png and img.png differ
             continues_before: None,
             continues_after: None,
             changed_later: vec![],
+            folded_into_move: false,
         };
         let mut first = patch("r1", &["a.cpp"], 1, 1);
         first.parent = Some("p0".to_string());
@@ -7122,6 +7244,7 @@ Binary files img.png and img.png differ
             continues_before: None,
             continues_after: None,
             changed_later: vec![],
+            folded_into_move: false,
         };
         let mut moving = patch("r1", &["a.cpp", "b.cpp"], 1, 2);
         moving.files[0].defs.push(ReviewDef {
@@ -7432,6 +7555,7 @@ Binary files img.png and img.png differ
             continues_before: None,
             continues_after: None,
             changed_later: vec![],
+            folded_into_move: false,
         };
         let def = |id: &str, name: &str| ReviewDef {
             id: id.to_string(),
@@ -7944,6 +8068,7 @@ Binary files img.png and img.png differ
                 continues_before: None,
                 continues_after: None,
                 changed_later: vec![],
+                folded_into_move: false,
             }],
             truncated: false,
             removed: None,
@@ -8219,6 +8344,193 @@ Binary files img.png and img.png differ
         );
     }
 
+    /// A hunk of a.cpp, in its definition `def` (if any), of lines of a kind
+    /// ("+" or "-"), from line `first`, each `text` with its number.
+    fn kind_hunk(
+        id: &str,
+        def: Option<&str>,
+        kind: &str,
+        first: u32,
+        texts: &[&str],
+    ) -> ReviewHunk {
+        ReviewHunk {
+            id: id.to_string(),
+            def: def.map(str::to_string),
+            section: Section::Uses,
+            lines: texts
+                .iter()
+                .enumerate()
+                .map(|(i, text)| HunkLine {
+                    kind: kind.to_string(),
+                    old: (kind == "-").then_some(first + i as u32),
+                    new: (kind == "+").then_some(first + i as u32),
+                    text: text.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+            added: 0,
+            removed: 0,
+            moved: vec![],
+            moved_to: vec![],
+            diff_hunk: 0,
+            expand_before: vec![],
+            expand_after: vec![],
+            beyond_before: 0,
+            beyond_after: 0,
+            continues_before: None,
+            continues_after: None,
+            changed_later: vec![],
+            folded_into_move: false,
+        }
+    }
+
+    #[test]
+    fn test_fold_moved_removals() {
+        // (GetFoo moved up its file, within its definition's heading; Bar's
+        // removal also has a line that didn't move; Baz moved into another
+        // definition.)
+        let mut patch = ReviewPatch {
+            rev: "r3".to_string(),
+            ..patch("r3", &["a.cpp"], 1, 0)
+        };
+        let to = |hunk: &ReviewHunk| MovedTo {
+            path: "a.cpp".to_string(),
+            first: 1,
+            last: 2,
+            element: element_id(&hunk.id, hunk.section),
+            def: None,
+            lines: vec![],
+        };
+        let new_foo = kind_hunk(
+            "h:new-foo",
+            Some("d:foo"),
+            "+",
+            10,
+            &["int GetFoo() {", "}"],
+        );
+        let mut old_foo = kind_hunk(
+            "h:old-foo",
+            Some("d:foo"),
+            "-",
+            90,
+            &["int GetFoo() {", "}", ""],
+        );
+        let new_bar = kind_hunk("h:new-bar", Some("d:bar"), "+", 20, &["int Bar() {", "}"]);
+        let mut old_bar = kind_hunk(
+            "h:old-bar",
+            Some("d:bar"),
+            "-",
+            95,
+            &["int Bar() {", "  Gone();", "}"],
+        );
+        let new_baz = kind_hunk("h:new-baz", Some("d:other"), "+", 30, &["int Baz() {", "}"]);
+        let mut old_baz = kind_hunk("h:old-baz", Some("d:baz"), "-", 99, &["int Baz() {", "}"]);
+        let moved_to = vec![to(&new_foo), to(&new_bar), to(&new_baz)];
+        for line in &mut old_foo.lines[..2] {
+            line.moved_to = Some(0);
+        }
+        old_bar.lines[0].moved_to = Some(1);
+        old_bar.lines[2].moved_to = Some(1);
+        for line in &mut old_baz.lines {
+            line.moved_to = Some(2);
+        }
+        let from = MovedFrom {
+            path: "a.cpp".to_string(),
+            first: 90,
+            last: 91,
+            element: element_id("h:old-foo", Section::Uses),
+            def: None,
+            lines: vec![],
+            was: None,
+        };
+        let mut new_foo = new_foo;
+        new_foo.moved.push(MovedGroup {
+            from: from.clone(),
+            from_index: 0,
+            then_path: "a.cpp".to_string(),
+            lines: vec![],
+        });
+        patch.files[0].hunks = vec![new_foo, old_foo, new_bar, old_bar, new_baz, old_baz];
+        let mut moved = vec![from];
+        fold_moved_removals(&mut moved, &moved_to, &mut patch);
+        let folded: Vec<bool> = patch.files[0]
+            .hunks
+            .iter()
+            .map(|hunk| hunk.folded_into_move)
+            .collect();
+        assert_eq!(
+            folded,
+            vec![false, true, false, false, false, false],
+            "GetFoo's removal, whose blank line needn't move; not Bar's (a line didn't move), nor Baz's (another definition's)"
+        );
+        let foo_heading = element_id("d:foo", Section::Uses);
+        assert_eq!(
+            (moved[0].element.as_str(), moved[0].was.as_deref()),
+            (foo_heading.as_str(), Some("r3"))
+        );
+        let group = &patch.files[0].hunks[0].moved[0];
+        assert_eq!(
+            (group.from.element.as_str(), group.from.was.as_deref()),
+            (foo_heading.as_str(), Some("r3"))
+        );
+    }
+
+    #[test]
+    fn test_moved_html_how() {
+        let file = removed_file(40);
+        let group = |was: &[&str], is: &[&str]| {
+            let mut hunk = kind_hunk("h:x", None, "+", 1, &[]);
+            let mut lines = kind_hunk("h:was", None, "-", 1, was).lines;
+            lines.extend(kind_hunk("h:is", None, "+", 1, is).lines);
+            hunk.moved.push(MovedGroup {
+                from: MovedFrom {
+                    path: "b.cpp".to_string(),
+                    first: 1,
+                    last: was.len() as u32,
+                    element: "tr-b".to_string(),
+                    def: None,
+                    lines: vec![],
+                    was: None,
+                },
+                from_index: 0,
+                then_path: "b.cpp".to_string(),
+                lines,
+            });
+            moved_html("t", "explore/bug/1", 0, &file, &hunk)
+        };
+        let unchanged = group(&["int F() {", "", "}"], &["int F() {", "", "}"]);
+        assert!(
+            unchanged.contains(
+                r##"Moved from <a href="#tr-b">b.cpp lines 1&ndash;3</a>, unchanged.</div>"##
+            ),
+            "{}",
+            unchanged
+        );
+        assert!(
+            !unchanged.contains("then-now"),
+            "with no lines again: {}",
+            unchanged
+        );
+        let spaced = group(
+            &["int F() {", "  return 1;", "}"],
+            &["int F() {", "    return  1;", "", "}"],
+        );
+        assert!(
+            spaced.contains(
+                "b.cpp lines 1&ndash;3</a>, with only whitespace changes, as it was there"
+            ),
+            "{}",
+            spaced
+        );
+        assert!(spaced.contains("then-now"), "{}", spaced);
+        let changed = group(&["int F() {", "}"], &["int G() {", "}"]);
+        assert!(
+            changed.contains("b.cpp lines 1&ndash;2</a>, as it was there"),
+            "{}",
+            changed
+        );
+    }
+
     #[test]
     fn test_moved_from_summarized_file() {
         // (A hunk's lines moved from a file summed up rather than shown link
@@ -8241,7 +8553,7 @@ Binary files img.png and img.png differ
         }];
         let html = moved_html("t", "explore/bug/1", 1, &file, &hunk);
         assert!(
-            html.contains(r##"Moved from <a href="#tr-sum">a.cpp</a> <a href="/t/explore/bug/1/source-parent/r2/a.cpp#3-9">lines 3&ndash;9</a>, as it was there"##),
+            html.contains(r##"Moved from <a href="#tr-sum">a.cpp</a> <a href="/t/explore/bug/1/source-parent/r2/a.cpp#3-9">lines 3&ndash;9</a>"##),
             "{}",
             html
         );
