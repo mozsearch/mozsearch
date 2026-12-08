@@ -1518,6 +1518,10 @@ fn hunk_entries(entries: &[OutlineEntry], hunk: &Hunk) -> Vec<usize> {
             .map_or(u32::MAX, |(a, b)| b - a);
         (std::cmp::Reverse(entry.depth), span)
     });
+    // (Once each: entries of a pretty name are one definition's; see
+    // `merge_replacements`.)
+    let mut seen = HashSet::new();
+    holding.retain(|i| seen.insert(entries[*i].pretty.as_str()));
     holding
 }
 
@@ -1606,7 +1610,9 @@ fn split_hunk(entries: &[OutlineEntry], hunk: &Hunk) -> Vec<Hunk> {
         })
     };
     // (The runs of changed lines with the same innermost definition, as
-    // [definition, first changed line, last changed line].)
+    // [definition, first changed line, last changed line], a definition being
+    // its entries' pretty name: a removed one's which another took the place
+    // of is that one's; see `merge_replacements`.)
     // (A blank changed line is in the run beside it, rather than a run of
     // its own: the previous one's, or the next one's if it's before any.
     // Outside definitions, a line closing a preprocessor conditional
@@ -1615,14 +1621,14 @@ fn split_hunk(entries: &[OutlineEntry], hunk: &Hunk) -> Vec<Hunk> {
     // one's if it's after all: ex: an `#ifdef` and an `#endif` around a
     // function the hunk adds, and the function's comment, are its, rather
     // than parts of their own around it.)
-    let mut groups: Vec<(Option<usize>, usize, usize)> = vec![];
+    let mut groups: Vec<(Option<&str>, usize, usize)> = vec![];
     // (The first and last of the lines for the next run, if any.)
     let mut pending: Option<(usize, usize)> = None;
     for (i, line) in hunk.lines.iter().enumerate() {
         if line.kind == " " {
             continue;
         }
-        let def = innermost(i);
+        let def = innermost(i).map(|e| entries[e].pretty.as_str());
         let glue = match (line.text.trim().is_empty(), def) {
             (true, _) => Some(Glue::Blank),
             (false, Some(_)) => None,
@@ -1668,36 +1674,40 @@ fn split_hunk(entries: &[OutlineEntry], hunk: &Hunk) -> Vec<Hunk> {
     parts
 }
 
-/// The removed definitions which a definition the diff adds took the place
-/// of (indices into `entries`: each removed one's, and the added one's):
-/// those of whose lines the diff keeps one with a word (not only braces or
-/// blank) in the added one's lines, of the added ones with the most of them;
-/// ex: firefox-try's 17be6fbb3b22's SubscriptionPrincipalMatchesScope (in
-/// dom/cookiestore/CookieStoreParent.cpp), which
+/// The removed definitions which another definition took the place of
+/// (indices into `entries`: each removed one's, and the other one's): those
+/// of whose lines the diff keeps one with a word (not only braces or blank)
+/// in the other one's lines, of the definitions of their level (classes, or
+/// functions; see `def_level`) the patch doesn't remove with the most of
+/// them; ex: firefox-try's 17be6fbb3b22's SubscriptionPrincipalMatchesScope
+/// (in dom/cookiestore/CookieStoreParent.cpp), which the added
 /// ValidateSubscriptionPrincipalInfo replaced where it was, keeping its
 /// `nsCOMPtr<nsIURI> scopeURI;`, though the history saw no rename (most of
-/// the new one's lines are new, or moved from elsewhere).
+/// the new one's lines are new, or moved from elsewhere); or a definition
+/// the file had elsewhere taking another's place: ex: bug 1416384's
+/// nsGlobalWindowInner.h's nsGlobalWindow, its class's lines kept with
+/// nsGlobalWindowInner's name in its head, whose own small class (a
+/// subclass of nsGlobalWindow's further down) the patch removed.
 fn replacements(entries: &[OutlineEntry], hunks: &[Hunk]) -> BTreeMap<usize, usize> {
     let within = |range: Option<(u32, u32)>, n: u32| {
         range.is_some_and(|(first, last)| first <= n && n <= last)
     };
-    // (The innermost definition of a status holding a line: the deepest, then
-    // the shortest.)
-    let innermost =
-        |status: OutlineStatus, range: &dyn Fn(&OutlineEntry) -> Option<(u32, u32)>, n: u32| {
-            (0..entries.len())
-                .filter(|e| {
-                    let entry = &entries[*e];
-                    def_level(&entry.kind).is_some()
-                        && entry.status == status
-                        && within(range(entry), n)
-                })
-                .max_by_key(|e| {
-                    let entry = &entries[*e];
-                    let span = range(entry).map_or(0, |(a, b)| b - a);
-                    (entry.depth, std::cmp::Reverse(span))
-                })
-        };
+    // (The innermost definition of those `wanted` holding a line: the
+    // deepest, then the shortest.)
+    let innermost = |wanted: &dyn Fn(&OutlineEntry) -> bool,
+                     range: &dyn Fn(&OutlineEntry) -> Option<(u32, u32)>,
+                     n: u32| {
+        (0..entries.len())
+            .filter(|e| {
+                let entry = &entries[*e];
+                def_level(&entry.kind).is_some() && wanted(entry) && within(range(entry), n)
+            })
+            .max_by_key(|e| {
+                let entry = &entries[*e];
+                let span = range(entry).map_or(0, |(a, b)| b - a);
+                (entry.depth, std::cmp::Reverse(span))
+            })
+    };
     let mut counts: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     for line in hunks.iter().flat_map(|hunk| &hunk.lines) {
         let (" ", Some(old), Some(new)) = (line.kind.as_str(), line.old, line.new) else {
@@ -1706,11 +1716,20 @@ fn replacements(entries: &[OutlineEntry], hunks: &[Hunk]) -> BTreeMap<usize, usi
         if !line.text.chars().any(char::is_alphanumeric) {
             continue;
         }
-        if let (Some(removed), Some(added)) = (
-            innermost(OutlineStatus::Removed, &|entry| entry.from_lines, old),
-            innermost(OutlineStatus::Added, &|entry| entry.lines, new),
+        let Some(removed) = innermost(
+            &|entry| entry.status == OutlineStatus::Removed,
+            &|entry| entry.from_lines,
+            old,
+        ) else {
+            continue;
+        };
+        let level = def_level(&entries[removed].kind);
+        if let Some(other) = innermost(
+            &|entry| entry.status != OutlineStatus::Removed && def_level(&entry.kind) == level,
+            &|entry| entry.lines,
+            new,
         ) {
-            *counts.entry((removed, added)).or_default() += 1;
+            *counts.entry((removed, other)).or_default() += 1;
         }
     }
     let mut best: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
@@ -1725,12 +1744,17 @@ fn replacements(entries: &[OutlineEntry], hunks: &[Hunk]) -> BTreeMap<usize, usi
         .collect()
 }
 
-/// A file's outline's `entries` with the removed definitions which others the
-/// diff adds took the place of (see `replacements`) merged into those: each
-/// one's old lines theirs, and they gone, so that their removed lines are its
-/// (see `split_hunk` and `hunk_entries`) and the diff's hunks aren't split
-/// between them, reading as the diff has them, under its heading, which
-/// names them (`ReviewDef::replaces`; its names, by its pretty name).
+/// A file's outline's `entries` with the removed definitions which others
+/// took the place of (see `replacements`) merged into those: each one's entry
+/// theirs but for its old lines, which stay its own (rather than spanning
+/// both's, and what's between, when the other one's were elsewhere), so that
+/// their removed lines are its (see `split_hunk` and `hunk_entries`, which
+/// take entries of a pretty name for one definition) and the diff's hunks
+/// aren't split between them, reading as the diff has them, under its
+/// heading, which names them (`ReviewDef::replaces`; its names, by its pretty
+/// name).  Their definitions' names, which were past theirs, are past their
+/// own names' ancestors' now, as they have no headings of their own: ex:
+/// "nsGlobalWindow::FromSupports" (see `replacements`).
 fn merge_replacements(
     entries: &[OutlineEntry],
     hunks: &[Hunk],
@@ -1738,24 +1762,31 @@ fn merge_replacements(
     let replaced = replacements(entries, hunks);
     let mut merged: Vec<OutlineEntry> = entries.to_vec();
     let mut replaced_by: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-    for (&removed, &added) in &replaced {
-        let from = entries[removed].from_lines;
-        let into = &mut merged[added];
-        into.from_lines = match (into.from_lines, from) {
-            (Some((a, b)), Some((c, d))) => Some((a.min(c), b.max(d))),
-            (lines, None) | (None, lines) => lines,
+    for (&removed, &other) in &replaced {
+        let was = &entries[removed];
+        merged[removed] = OutlineEntry {
+            from_lines: was.from_lines,
+            ..entries[other].clone()
         };
-        replaced_by.entry(into.pretty.clone()).or_default().push((
-            entries[removed].name.clone(),
-            entries[removed].pretty.clone(),
-        ));
+        replaced_by
+            .entry(entries[other].pretty.clone())
+            .or_default()
+            .push((was.name.clone(), was.pretty.clone()));
     }
-    let merged = merged
-        .into_iter()
-        .enumerate()
-        .filter(|(index, _)| !replaced.contains_key(index))
-        .map(|(_, entry)| entry)
-        .collect();
+    // (The innermost first, for those in others: ex: "A::B::f", past "B" and
+    // then "A", if both were.)
+    let mut by_depth: Vec<&usize> = replaced.keys().collect();
+    by_depth.sort_by_key(|removed| std::cmp::Reverse(entries[**removed].depth));
+    for removed in by_depth {
+        let was = &entries[*removed];
+        for (index, entry) in merged.iter_mut().enumerate() {
+            if !replaced.contains_key(&index)
+                && entry.pretty == format!("{}::{}", was.pretty, entry.name)
+            {
+                entry.name = format!("{}::{}", was.name, entry.name);
+            }
+        }
+    }
     (merged, replaced_by)
 }
 
@@ -7891,11 +7922,13 @@ Binary files img.png and img.png differ
             BTreeMap::from([(1, 0)])
         );
         let (merged, replaced_by) = merge_replacements(&entries, std::slice::from_ref(hunk));
+        // (S's entry is V's, with S's old lines.)
         assert_eq!(
             merged.iter().map(|e| e.pretty.as_str()).collect::<Vec<_>>(),
-            vec!["V"]
+            vec!["V", "V"]
         );
-        assert_eq!(merged[0].from_lines, Some((1, 8)));
+        assert_eq!(merged[1].status, OutlineStatus::Added);
+        assert_eq!(merged[1].from_lines, Some((1, 8)));
         assert_eq!(replaced_by["V"], vec![("S".to_string(), "S".to_string())]);
         let parts = split_hunk(&merged, hunk);
         assert_eq!(parts.len(), 1);
@@ -7922,6 +7955,97 @@ Binary files img.png and img.png differ
         ]))
         .unwrap();
         assert!(replacements(&entries, std::slice::from_ref(hunk)).is_empty());
+    }
+
+    #[test]
+    fn test_split_hunk_rewritten_into_kept_definition() {
+        // (Base's class kept with Inner's name in its head, as bug 1416384's
+        // nsGlobalWindowInner.h's nsGlobalWindow, whose own small class
+        // further down the patch removes: the outline has Inner as a
+        // changed class, which was elsewhere, and Base as a removed one.)
+        let diff = "diff --git w.h w.h
+--- w.h
++++ w.h
+@@ -1,19 +1,10 @@
+-class Base : public A,
+-             public B
++class Inner : public A,
++              public B
+ {
+ public:
+   void Run();
+-  static Base* From(int);
+ };
+\x20
+ void Kept(int aArgument);
+\x20
+-// Gone.
+-int gGone;
+-
+ void AlsoKept();
+-
+-class Inner : public Base
+-{
+-  static Inner* Cast(int);
+-};
+";
+        let hunk = &parse_diff(diff)[0].hunks[0];
+        let entries: Vec<OutlineEntry> = serde_json::from_value(json!([
+            {"pretty": "Inner", "name": "Inner", "kind": "class", "depth": 0, "status": "changed", "lines": [1, 6], "from_lines": [16, 19]},
+            {"pretty": "Base", "name": "Base", "kind": "class", "depth": 0, "status": "removed", "from_lines": [1, 7]},
+            {"pretty": "Inner::Run", "name": "Run", "kind": "method", "depth": 1, "status": "renamed", "lines": [5, 5], "from_lines": [5, 5], "evolved_from": {"pretty": "Base::Run"}},
+            {"pretty": "Base::From", "name": "From", "kind": "method", "depth": 1, "status": "removed", "from_lines": [6, 6]},
+            {"pretty": "Inner::Cast", "name": "Cast", "kind": "method", "depth": 1, "status": "removed", "from_lines": [18, 18]},
+            {"pretty": "Kept", "name": "Kept", "kind": "function", "depth": 0, "status": "unchanged", "lines": [8, 8], "from_lines": [9, 9]},
+        ]))
+        .unwrap();
+        // (Inner took Base's place: its kept `public:` and `void Run();`,
+        // which are in Inner's renamed method, count for the class.)
+        assert_eq!(
+            replacements(&entries, std::slice::from_ref(hunk)),
+            BTreeMap::from([(1, 0)])
+        );
+        let (merged, replaced_by) = merge_replacements(&entries, std::slice::from_ref(hunk));
+        assert_eq!(
+            replaced_by["Inner"],
+            vec![("Base".to_string(), "Base".to_string())]
+        );
+        // (Base's entry is Inner's, but for its own old lines; Inner's are
+        // still its own, rather than spanning both's.)
+        assert_eq!(merged[1].pretty, "Inner");
+        assert_eq!(merged[1].status, OutlineStatus::Changed);
+        assert_eq!(merged[1].from_lines, Some((1, 7)));
+        assert_eq!(merged[0].from_lines, Some((16, 19)));
+        // (Base's method, without a heading of Base's to be under, is named
+        // past Base's ancestors.)
+        assert_eq!(merged[3].name, "Base::From");
+        assert_eq!(merged[2].name, "Run");
+        assert_eq!(merged[4].name, "Cast");
+        let parts = split_hunk(&merged, hunk);
+        let part = |text: &str| -> &Hunk {
+            parts
+                .iter()
+                .find(|part| part.lines.iter().any(|l| l.kind != " " && l.text == text))
+                .unwrap()
+        };
+        let pretty = |part: &Hunk| -> Vec<&str> {
+            hunk_entries(&merged, part)
+                .into_iter()
+                .map(|i| merged[i].pretty.as_str())
+                .collect()
+        };
+        // (The class's head, removed and added, is one part, Inner's.)
+        let head = part("class Base : public A,");
+        assert!(std::ptr::eq(head, part("class Inner : public A,")));
+        assert_eq!(pretty(head), vec!["Inner"]);
+        assert_eq!(pretty(part("  static Base* From(int);"))[0], "Base::From");
+        // (What was between Base's and Inner's old lines isn't Inner's
+        // (nor any definition's, at its new-side position, before
+        // `AlsoKept`, which the outline doesn't have here).)
+        let gone = part("int gGone;");
+        assert!(!std::ptr::eq(gone, part("class Inner : public Base")));
+        assert!(pretty(gone).is_empty());
+        assert_eq!(pretty(part("class Inner : public Base")), vec!["Inner"]);
     }
 
     #[test]
