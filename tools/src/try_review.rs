@@ -5611,6 +5611,32 @@ fn later_html(tree: &str, hunk: &ReviewHunk) -> String {
     html
 }
 
+/// A heading's lead-in for a hunk only removing lines (whose lines are then
+/// "was lines a–b", which read as the end of the heading before it, ex: bug
+/// 1416384's patch 3's nsGlobalWindowInner.h's DialogValueHolder, whose
+/// removed constructor's heading, "method DialogValueHolder removed was lines
+/// 218–220", came just before its class's other removed lines'): "Removed
+/// from" its definition (by its name, its pretty name its title), or
+/// "Removed".  (A hunk folded onto its definition's heading has that heading,
+/// with its status, before its lines.)
+fn removed_lead(file: &ReviewFile, hunk: &ReviewHunk) -> String {
+    if hunk.lines.is_empty() || hunk.lines.iter().any(|line| line.new.is_some()) {
+        return String::new();
+    }
+    match hunk
+        .def
+        .as_deref()
+        .and_then(|id| file.defs.iter().find(|def| def.id == id))
+    {
+        Some(def) => format!(
+            r#"<span class="tr-hunk-lead">Removed from <code title="{}">{}</code>:</span> "#,
+            escape(&def.pretty),
+            escape(&def.name)
+        ),
+        None => r#"<span class="tr-hunk-lead">Removed:</span> "#.to_string(),
+    }
+}
+
 /// A hunk's card: its heading (its lines, then its strip), and its code; or,
 /// `folded` onto its definition's heading (its only hunk there), its code.
 fn hunk_html(
@@ -5626,8 +5652,9 @@ fn hunk_html(
     let head = match folded {
         true => String::new(),
         false => format!(
-            r#"<div class="tr-hunk-head">{}{} {}</div>"#,
+            r#"<div class="tr-hunk-head">{}{}{} {}</div>"#,
             anchor_html(&element, "hunk"),
+            removed_lead(file, hunk),
             hunk_lines_html(tree, rev, stack, file, hunk),
             strip_slot(&hunk.id)
         ),
@@ -8804,6 +8831,57 @@ Binary files img.png and img.png differ
             row.contains(r#"class="source-line-with-number tr-line tr-added tr-later tr-later-removed tr-moved" data-later="7" data-moved="4""#),
             "{}",
             row
+        );
+    }
+
+    #[test]
+    fn test_removed_lead() {
+        // (A hunk only removing lines says so before its "was lines", naming
+        // its definition, ex: bug 1416384's DialogValueHolder's.)
+        let mut file = removed_file(40);
+        file.defs.push(ReviewDef {
+            id: "d:c".to_string(),
+            pretty: "mozilla::DialogValueHolder".to_string(),
+            name: "DialogValueHolder".to_string(),
+            kind: "class".to_string(),
+            level: "class".to_string(),
+            parent: None,
+            status: "changed".to_string(),
+            decl: false,
+            replaces: vec![],
+        });
+        let removal = kind_hunk(
+            "h:r",
+            Some("d:c"),
+            "-",
+            221,
+            &["  nsCOMPtr<nsIVariant> mValue;"],
+        );
+        let html = hunk_html("t", "r2", "explore/bug/1", 0, &file, &removal, false);
+        assert!(
+            html.contains(r#"<span class="tr-hunk-lead">Removed from <code title="mozilla::DialogValueHolder">DialogValueHolder</code>:</span> <a class="tr-hunk-lines""#),
+            "{}",
+            html
+        );
+        assert!(
+            html.contains(">was line 221</a>"),
+            "its lines as before: {}",
+            html
+        );
+        let bare = kind_hunk("h:b", None, "-", 5, &["int x;"]);
+        assert!(
+            hunk_html("t", "r2", "explore/bug/1", 0, &file, &bare, false)
+                .contains(r#"<span class="tr-hunk-lead">Removed:</span> "#)
+        );
+        let added = kind_hunk("h:a", Some("d:c"), "+", 5, &["int y;"]);
+        assert!(
+            !hunk_html("t", "r2", "explore/bug/1", 0, &file, &added, false)
+                .contains("tr-hunk-lead")
+        );
+        assert!(
+            !hunk_html("t", "r2", "explore/bug/1", 0, &file, &removal, true)
+                .contains("tr-hunk-lead"),
+            "a hunk folded onto its definition's heading has that heading"
         );
     }
 
