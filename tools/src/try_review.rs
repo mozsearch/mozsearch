@@ -2943,7 +2943,14 @@ fn add_moved_lines(
             for (l, line) in hunk.lines.iter().enumerate() {
                 let from = sources.get(&(f, h, l)).map(|lines| {
                     // (The hunk it got most of its tokens from, for one from
-                    // several, or the first such.)
+                    // several: of those with as many, one of its own file's,
+                    // then the first.  A copy's lineage has the same tokens,
+                    // so where a patch removes them from both copies, its
+                    // own file's removal is the move's, rather than the
+                    // copy's which sorts first: ex: bug 1416384's patch 3's
+                    // nsGlobalWindowOuter.h's Cast, moved up from its old
+                    // nsGlobalWindowOuter subclass, which nsGlobalWindowInner.h
+                    // removed too.)
                     let (most, _) = lines
                         .iter()
                         .fold(
@@ -2954,8 +2961,9 @@ fn add_moved_lines(
                             },
                         )
                         .into_iter()
-                        .rev()
-                        .max_by_key(|(_, n)| *n)
+                        .max_by_key(|&((from_file, from_hunk), n)| {
+                            (n, from_file == f, std::cmp::Reverse((from_file, from_hunk)))
+                        })
                         .expect("a source");
                     (most, lines)
                 });
@@ -7497,6 +7505,89 @@ Binary files img.png and img.png differ
     /// another file are moved from there (as one group, with a blank line
     /// between them, and their words' changes marked against where they were),
     /// but not a same hunk's edit, a line with new tokens, nor a lone `}`.
+    #[test]
+    fn test_add_moved_lines_prefers_own_file() {
+        // (Copies of one file, a.h and b.h, from which a patch removes the
+        // same lines (the same tokens, by their lineage), b.h moving them up,
+        // in another diff hunk, as bug 1416384's patch 3's
+        // nsGlobalWindowOuter.h moved its Cast, which nsGlobalWindowInner.h
+        // removed too.)
+        let run = |first: u32, last: u32| TokenRun {
+            commit: "c0".to_string(),
+            path: "w.h".to_string(),
+            first,
+            last,
+        };
+        let line = |kind: &str, n: u32, text: &str, tokens: Vec<TokenRun>| HunkLine {
+            kind: kind.to_string(),
+            old: Some(n).filter(|_| kind != "+"),
+            new: Some(n).filter(|_| kind != "-"),
+            text: text.to_string(),
+            then_tokens: match kind {
+                "-" => tokens.clone(),
+                _ => vec![],
+            },
+            now_tokens: match kind {
+                "+" => tokens,
+                _ => vec![],
+            },
+            ..Default::default()
+        };
+        let hunk = |id: &str, diff_hunk: usize, lines: Vec<HunkLine>| ReviewHunk {
+            id: id.to_string(),
+            def: Some("d:Cast".to_string()),
+            section: Section::Definitions,
+            lines,
+            added: 0,
+            removed: 0,
+            moved: vec![],
+            moved_to: vec![],
+            diff_hunk,
+            expand_before: vec![],
+            expand_after: vec![],
+            beyond_before: 0,
+            beyond_after: 0,
+            continues_before: None,
+            continues_after: None,
+            changed_later: vec![],
+            folded_into_move: false,
+        };
+        let removal = |id: &str| {
+            hunk(
+                id,
+                1,
+                vec![line(
+                    "-",
+                    2007,
+                    "  static Outer* Cast(nsPIDOMWindowOuter* aPIWin) {",
+                    vec![run(30, 40)],
+                )],
+            )
+        };
+        let mut moving = patch("r1", &["a.h", "b.h"], 1, 1);
+        moving.files[0].hunks = vec![removal("a-removal")];
+        moving.files[1].hunks = vec![
+            hunk(
+                "b-addition",
+                0,
+                vec![line(
+                    "+",
+                    245,
+                    "  static Outer* Cast(nsPIDOMWindowOuter* aPIWin) {",
+                    vec![run(30, 40)],
+                )],
+            ),
+            removal("b-removal"),
+        ];
+        let mut moved = vec![];
+        let mut moved_to = vec![];
+        add_moved_lines(&mut moved, &mut moved_to, &mut moving);
+        assert_eq!(moved.len(), 1);
+        assert_eq!((moved[0].path.as_str(), moved[0].first), ("b.h", 2007));
+        assert!(moving.files[0].hunks[0].moved_to.is_empty());
+        assert_eq!(moving.files[1].hunks[1].moved_to.len(), 1);
+    }
+
     #[test]
     fn test_add_moved_lines_same_definition_parts() {
         // (A diff hunk's parts (see `split_hunk`): ToSupports's removal,
