@@ -68,6 +68,7 @@ import os
 import re
 import resource
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -321,6 +322,9 @@ class RepackLane:
         self.started = None
         self.ended = None
         self.given = set()
+        # The process writing the running step's input, if any (see
+        # `PackMaintenance._combine_named_packs`).
+        self.feeder = None
         self.next_steps = []
         # The names of the packs the lane's last step wrote (see
         # `PackMaintenance._remove_packs`).
@@ -337,9 +341,14 @@ class RepackLane:
         return self.proc is not None and self.proc.poll() not in (None, 0)
 
     def end(self, returncode):
-        """Note that the running step ended (raising if it failed)."""
+        """Note that the running step ended (raising if it, or its feeder,
+        failed)."""
         done, self.proc = self.proc, None
         self.given = set()
+        if self.feeder is not None:
+            feeder, self.feeder = self.feeder, None
+            if feeder.wait() != 0 and returncode == 0:
+                returncode = feeder.returncode
         if returncode != 0:
             self.next_steps = []
             raise subprocess.CalledProcessError(returncode, self.args)
@@ -391,8 +400,20 @@ class PackMaintenance:
     starts, so a step's packs are only removed once no running step was given
     them (see `_remove_packs`)."""
 
-    def __init__(self, repo):
+    def __init__(self, repo, names=False):
         self.repo = repo
+        # Where the tool writes the names of the objects in each chunk's git
+        # fast-import packs, if it does (see `names_file`), and the packs whose
+        # objects' names are in each.  (Any there from before, ex: before a
+        # restart, are for packs we don't know which they are, so they go.)
+        self.names_dir = os.path.join(repo, ".git", "mozsearch-names") if names else None
+        self.pack_names = {}
+        # The file `object_list` writes the number of objects it gave the
+        # running repack of named packs to (see `_check_named_repack`).
+        self.named_repack_count = None
+        if self.names_dir:
+            shutil.rmtree(self.names_dir, ignore_errors=True)
+            os.makedirs(self.names_dir)
         # The lanes in which the repacks of git fast-import's packs, and the
         # roll-ups of the packs which repacks wrote, run.
         self.repacks = RepackLane()
@@ -438,11 +459,26 @@ class PackMaintenance:
         self._poll(wait)
         return self.repacks.idle()
 
-    def after_chunk(self):
+    def names_file(self):
+        """A file for the tool to write the names of the objects of its next
+        chunk in (its HISTORY_OBJECT_NAMES), if it does, which `after_chunk`
+        is then given."""
+        if not self.names_dir:
+            return None
+        return os.path.join(self.names_dir, f"{time.time_ns()}.names")
+
+    def after_chunk(self, names=None):
         # (The packs of the chunk which just ended, which its git fast-import
-        # no longer keeps.)
+        # no longer keeps, and the file the tool wrote their objects' names
+        # in, if any.)
         earlier = set().union(*self.chunk_packs)
         self.chunk_packs.append(set(self._fast_import_packs()) - earlier)
+        if names and os.path.exists(names):
+            for pack in self.chunk_packs[-1]:
+                self.pack_names[pack] = names
+            # (The tool makes the file even for a chunk which wrote nothing.)
+            if not self.chunk_packs[-1]:
+                os.remove(names)
         # (A repack which ended doesn't start a roll-up here, since this may
         # have been the tool's last chunk, after which, with
         # HISTORY_FULL_REPACK_FOLLOWS, it would be for nothing (see `finish`):
@@ -560,19 +596,37 @@ class PackMaintenance:
         and starts a roll-up if one is due (see `_roll_up`), in the other lane.
         The caller checks that no repack is running (see
         `_repack_finished`)."""
-        fast_import_packs = self._fast_import_packs()
+        fast_import_packs = self._next_fast_import_packs()
         if not fast_import_packs:
             return
-        fast_import_packs = sorted(fast_import_packs, key=file_mtime)[
-            : history_limit("MAX_REPACK_PACKS", MAX_REPACK_PACKS)
-        ]
         self._combine_fast_import_packs(fast_import_packs)
 
         def then():
-            self._remove_packs(fast_import_packs, self.repacks)
+            self._remove_fast_import_packs(fast_import_packs)
             self._roll_up()
 
         self.repacks.next_steps = [then]
+
+    def _next_fast_import_packs(self):
+        """The git fast-import packs for the next repack: the oldest
+        MAX_REPACK_PACKS, but only those of them, from the oldest, whose
+        objects' names we have or don't, as the oldest's (see
+        `_combine_fast_import_packs`)."""
+        packs = sorted(self._fast_import_packs(), key=file_mtime)[
+            : history_limit("MAX_REPACK_PACKS", MAX_REPACK_PACKS)
+        ]
+        named = [pack in self.pack_names for pack in packs]
+        return packs[: next((i for i, n in enumerate(named) if n != named[0]), len(packs))]
+
+    def _remove_fast_import_packs(self, packs):
+        """Remove the git fast-import packs which the last repack combined
+        (see `_remove_packs`), and the files with their objects' names, once
+        no other packs' are in them."""
+        self._check_named_repack()
+        self._remove_packs(packs, self.repacks)
+        names = {self.pack_names.pop(pack) for pack in packs if pack in self.pack_names}
+        for name in names - set(self.pack_names.values()):
+            os.remove(name)
 
     def _combine_packs(self, lane, packs, what, recompress=False):
         """Start combining `packs` into one in `lane` with git pack-objects
@@ -621,12 +675,73 @@ class PackMaintenance:
         # 350 MB.
         count = len(fast_import_packs)
         size = sum(file_size(pack) for pack in fast_import_packs) / 2**30
-        self._combine_packs(
+        what = f"combined {self.repo}'s {count} git fast-import packs ({size:.1f} GiB)"
+        if all(pack in self.pack_names for pack in fast_import_packs):
+            self._combine_named_packs(fast_import_packs, what + " with their objects' names")
+        else:
+            self._combine_packs(self.repacks, fast_import_packs, what, recompress=True)
+
+    def _combine_named_packs(self, packs, what):
+        """Start combining git fast-import's `packs`, whose objects' names
+        (the paths of the trees and blobs) the tool wrote (see `names_file`),
+        into one, recompressing everything, by giving git pack-objects their
+        objects and names (see `object_list`) rather than having it walk the
+        commits in them for the names (see `_combine_packs`): that walk reads
+        the whole tree of the first commit in them, and the trees each commit
+        changed, single-threaded, which was 74% of a repack of 34 GiB of them
+        in the 2026-12-09 firefox reblame (705 s of 959, as the repo's other
+        packs weren't in memory), and ~780 s of each repack, however big.  On
+        4,000 revisions of 2019, this made the same pack, of the same objects,
+        in 72 s rather than 103 s (80 s rather than 161 s with their packs not
+        in memory, with 16 threads).  It doesn't leave out the objects the
+        other packs have, which git fast-import stores again (see the tool's
+        fastimport.lookupPacks), and which the next roll-up does (4% of the
+        objects of those 4,000 revisions).  `_check_named_repack` checks that
+        the pack has every object before the packs are removed."""
+        names = sorted({self.pack_names[pack] for pack in packs})
+        self.named_repack_count = os.path.join(self.names_dir, f"{time.time_ns()}.count")
+        self._start(
             self.repacks,
-            fast_import_packs,
-            f"combined {self.repo}'s {count} git fast-import packs ({size:.1f} GiB)",
-            recompress=True,
+            [
+                "pack-objects",
+                "--no-reuse-object",
+                "--delta-base-offset",
+                "-q",
+                os.path.join(".git", "objects", "pack", "pack"),
+            ],
+            what,
+            given=[os.path.basename(pack) for pack in packs],
+            feeder=[
+                sys.executable,
+                os.path.abspath(__file__),
+                "--object-list",
+                self.repo,
+                self.named_repack_count,
+                *names,
+                "--",
+                *packs,
+            ],
         )
+
+    def _check_named_repack(self):
+        """After a repack of named packs (see `_combine_named_packs`), check
+        that the pack it wrote has as many objects as it was given."""
+        count_path = self.named_repack_count
+        if not count_path:
+            return
+        self.named_repack_count = None
+        with open(count_path) as f:
+            wanted = int(f.read())
+        os.remove(count_path)
+        pack_dir = os.path.join(self.repo, ".git", "objects", "pack")
+        written = sum(
+            idx_object_count(os.path.join(pack_dir, name.removesuffix(".pack") + ".idx"))
+            for name in self.repacks.written_packs
+        )
+        if written < wanted:
+            raise RuntimeError(
+                f"{self.repo}'s repack wrote {written} objects of the {wanted} it was given"
+            )
 
     def _remove_packs(self, packs, lane):
         """Retire the packs which `lane`'s last step combined (the pack it
@@ -722,17 +837,19 @@ class PackMaintenance:
         """Repack all of git fast-import's packs into one, recompressing
         everything (see `_combine_fast_import_packs`), and wait for that, and
         for a running roll-up."""
-        fast_import_packs = self._fast_import_packs()
-        if fast_import_packs:
-            log(f"repacking {self.repo}'s last {len(fast_import_packs)} git fast-import packs")
+        left = self._fast_import_packs()
+        if left:
+            log(f"repacking {self.repo}'s last {len(left)} git fast-import packs")
+        while fast_import_packs := self._next_fast_import_packs():
             self._combine_fast_import_packs(fast_import_packs)
+            self._poll(wait=True, lanes=(self.repacks,))
+            self._remove_fast_import_packs(fast_import_packs)
         self._poll(wait=True)
-        if fast_import_packs:
-            self._remove_packs(fast_import_packs, self.repacks)
 
-    def _start(self, lane, git_args, what, input=None, given=()):
+    def _start(self, lane, git_args, what, input=None, given=(), feeder=None):
         """Start a step in `lane`, which the log calls `what` once it's done,
-        and which was given the packs named `given` (see `_remove_packs`)."""
+        and which was given the packs named `given` (see `_remove_packs`), with
+        `input`, or else the output of the command `feeder`."""
         lane.args = [
             MOZSEARCH_GIT,
             "-c",
@@ -746,14 +863,22 @@ class PackMaintenance:
         lane.ended = None
         lane.given = set(given)
         lane.written_packs = set()
+        lane.feeder = None
+        stdin = None if input is None else subprocess.PIPE
+        if feeder:
+            lane.feeder = subprocess.Popen(feeder, stdout=subprocess.PIPE)
+            stdin = lane.feeder.stdout
         proc = lane.proc = subprocess.Popen(
             lane.args,
-            stdin=None if input is None else subprocess.PIPE,
+            stdin=stdin,
             # (git pack-objects writes the new pack's name; see
             # `RepackLane.end`.)
             stdout=subprocess.PIPE,
             text=True,
         )
+        if feeder:
+            # (So that git pack-objects sees the end of it when the feeder exits.)
+            lane.feeder.stdout.close()
         if input is not None:
             proc.stdin.write(input)
             proc.stdin.close()
@@ -798,6 +923,53 @@ class PackMaintenance:
             if time.monotonic() >= deadline:
                 return
             time.sleep(0.5)
+
+
+def idx_object_count(idx):
+    """The number of objects in a pack, from its .idx (version 2), whose
+    fan-out table's last entry is that."""
+    with open(idx, "rb") as f:
+        header = f.read(8 + 256 * 4)
+    if header[:4] != b"\377tOc":
+        raise RuntimeError(f"{idx} isn't a version 2 pack index")
+    return int.from_bytes(header[-4:], "big")
+
+
+def object_list(repo, count_path, names_files, packs):
+    """Write git pack-objects' input for a repack of git fast-import's
+    `packs` (see `PackMaintenance._combine_named_packs`): every object in them,
+    once, in the order they were written (the packs', and their offsets in
+    them), each with its name (its path) if `names_files` have it; and their
+    number to `count_path`."""
+    order = []
+    seen = set()
+    for pack in packs:
+        with open(pack.removesuffix(".pack") + ".idx", "rb") as idx:
+            listed = subprocess.run(
+                [MOZSEARCH_GIT, "-C", repo, "show-index"],
+                stdin=idx,
+                stdout=subprocess.PIPE,
+                check=True,
+            ).stdout
+        entries = sorted((int(line.split()[0]), line.split()[1]) for line in listed.splitlines())
+        for _, oid in entries:
+            if oid not in seen:
+                seen.add(oid)
+                order.append(oid)
+    names = {}
+    for path in names_files:
+        with open(path, "rb") as f:
+            for line in f:
+                oid, _, name = line.rstrip(b"\n").partition(b" ")
+                if name and oid in seen and oid not in names:
+                    names[oid] = name
+    out = sys.stdout.buffer
+    for oid in order:
+        name = names.get(oid)
+        out.write(oid + b" " + name + b"\n" if name else oid + b"\n")
+    out.flush()
+    with open(count_path, "w") as f:
+        f.write(f"{len(order)}\n")
 
 
 def file_size(path):
@@ -1143,7 +1315,19 @@ class ChunkedTool:
     """Runs a tool with COMMIT_LIMIT (and `env`) in chunks, maintaining `repo`'s
     packs after each run, and reports its progress."""
 
-    def __init__(self, name, label, command, repo, ref, chunk_size, total_limit, status, env=None):
+    def __init__(
+        self,
+        name,
+        label,
+        command,
+        repo,
+        ref,
+        chunk_size,
+        total_limit,
+        status,
+        env=None,
+        names=False,
+    ):
         self.name = name
         self.label = label
         self.command = command
@@ -1160,7 +1344,13 @@ class ChunkedTool:
             if os.environ.get("HISTORY_DETACHED_REPACKS")
             else PackMaintenance
         )
-        self.packs = maintenance(repo)
+        # (The tool writes its objects' names, for the repacks, if `names`;
+        # not for detached repacks, which run as processes of their own.)
+        self.packs = (
+            maintenance(repo)
+            if maintenance is DetachedPackMaintenance
+            else maintenance(repo, names)
+        )
         self.processed = 0
         self.chunks = 0
 
@@ -1186,15 +1376,15 @@ class ChunkedTool:
                 f"{self.processed} processed so far)"
             )
             self.progress.chunk_started(self.processed)
-            ended_early = run_tool(
-                self.command, limit, self.progress, self.packs.during_chunk, self.env
-            )
+            names = self.packs.names_file()
+            env = dict(self.env or {}, **({"HISTORY_OBJECT_NAMES": names} if names else {}))
+            ended_early = run_tool(self.command, limit, self.progress, self.packs.during_chunk, env)
             after = num_processed(self.repo, self.ref)
             log(
                 f"{self.name} processed {after - before} revisions"
                 + (" (and ended the chunk early)" if ended_early else "")
             )
-            self.packs.after_chunk()
+            self.packs.after_chunk(names)
             self.processed += after - before
             self.progress.chunk_started(self.processed)
             self.progress.report(force=True)
@@ -1410,6 +1600,7 @@ def main():
             "MAX_CHECKPOINTS": str(MAX_CHECKPOINTS),
             "MAX_WRITTEN_BYTES": str(MAX_WRITTEN_BYTES),
         },
+        names=True,
     )
     try:
         if args.pipeline:
@@ -1448,7 +1639,10 @@ def main():
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:2] == ["--repack-detached"]:
+        if sys.argv[1:2] == ["--object-list"]:
+            split = sys.argv.index("--")
+            object_list(sys.argv[2], sys.argv[3], sys.argv[4:split], sys.argv[split + 1 :])
+        elif sys.argv[1:2] == ["--repack-detached"]:
             repack_detached(sys.argv[2])
         else:
             main()

@@ -194,9 +194,15 @@ struct FastImport {
     child: Child,
     input: FastImportInput,
     output: FastImportOutput,
-    /// The marks we've asked for the commit ids of (see `request_mark`) whose
-    /// answers we haven't read yet, in order.
-    unread_marks: VecDeque<usize>,
+    /// The requests whose answers we haven't read yet, in order: the marks
+    /// we've asked for the commit ids of (see `request_mark`), and the paths
+    /// we've asked for the objects of (see `request_names`).
+    unread: VecDeque<Unread>,
+    /// Where to write the ids and paths of the trees and blobs the commits we
+    /// write have at the paths they change (HISTORY_OBJECT_NAMES, which
+    /// scripts/build-history.py gives us), for its repacks, which give them to
+    /// git pack-objects rather than have it walk the commits' trees for them.
+    names: Option<std::io::BufWriter<fs::File>>,
     /// The hex ids of the commits this run wrote whose answers we've read.
     mark_revs: HashMap<usize, String>,
     /// Their marks by their hex ids, and the last mark git fast-import wrote out
@@ -271,19 +277,77 @@ impl PhaseTimes {
     }
 }
 
+/// A request to git fast-import whose answer we read later (see
+/// `FastImport::unread`).
+enum Unread {
+    /// The id of the commit with this mark.
+    Mark(usize),
+    /// The object at this path of the commit being written (as `sanitize`
+    /// writes it).
+    Name(String),
+}
+
 impl FastImport {
+    /// Read the answer to `unread`.
+    fn read_answer(&mut self, unread: Unread) {
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
+        match unread {
+            Unread::Mark(mark) => {
+                self.rev_marks.insert(line.trim().to_string(), mark);
+                self.mark_revs.insert(mark, line.trim().to_string());
+            }
+            // ("<mode> <type> <id>\t<path>", or "missing <path>" for a path
+            // the commit deleted.)
+            Unread::Name(path) => {
+                if let (Some(names), Some(oid)) = (
+                    self.names.as_mut(),
+                    line.split_whitespace()
+                        .nth(2)
+                        .filter(|_| !line.starts_with("missing ")),
+                ) {
+                    writeln!(names, "{} {}", oid, path).unwrap();
+                }
+            }
+        }
+    }
+
     /// git fast-import's output, for reading its answers to the requests we've
     /// written, which this sends on to it first, after any answers to
-    /// `request_mark` before them.
+    /// `request_mark` and `request_names` before them.
     fn output(&mut self) -> &mut FastImportOutput {
         self.input.flush().unwrap();
-        while let Some(mark) = self.unread_marks.pop_front() {
-            let mut line = String::new();
-            self.output.read_line(&mut line).unwrap();
-            self.rev_marks.insert(line.trim().to_string(), mark);
-            self.mark_revs.insert(mark, line.trim().to_string());
+        while let Some(unread) = self.unread.pop_front() {
+            self.read_answer(unread);
         }
         &mut self.output
+    }
+
+    /// If we're writing the objects' names (see `names`), ask for the objects
+    /// at `paths`, which the commit being written changed, and at their
+    /// directories, which the commit must not change after this, reading the
+    /// answers later.  (git fast-import stores the trees then, to answer,
+    /// rather than when the commit ends, and so it stores some twice.)
+    fn request_names<'a>(&mut self, paths: impl Iterator<Item = &'a PathBuf>) {
+        if self.names.is_none() {
+            return;
+        }
+        let mut wanted = BTreeSet::new();
+        for path in paths {
+            let mut path = path.as_path();
+            wanted.insert(path.to_path_buf());
+            while let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+                if !wanted.insert(dir.to_path_buf()) {
+                    break;
+                }
+                path = dir;
+            }
+        }
+        for path in wanted {
+            writeln!(self.input, "ls {}", quote_path(&path)).unwrap();
+            self.unread
+                .push_back(Unread::Name(sanitize(&path).into_owned()));
+        }
     }
 
     /// Ask for the id of the commit with `mark`, which must have been
@@ -294,7 +358,7 @@ impl FastImport {
         writeln!(self.input, "get-mark :{}", mark).unwrap();
         // (So that it can answer while we go on.)
         self.input.flush().unwrap();
-        self.unread_marks.push_back(mark);
+        self.unread.push_back(Unread::Mark(mark));
     }
 
     /// Whether the commit with the hex id `rev` is on disk: one of an earlier
@@ -313,14 +377,8 @@ impl FastImport {
             self.input.flush().unwrap();
         }
         while !self.mark_revs.contains_key(&mark) {
-            let answered = self
-                .unread_marks
-                .pop_front()
-                .expect("the mark was requested");
-            let mut line = String::new();
-            self.output.read_line(&mut line).unwrap();
-            self.rev_marks.insert(line.trim().to_string(), answered);
-            self.mark_revs.insert(answered, line.trim().to_string());
+            let unread = self.unread.pop_front().expect("the mark was requested");
+            self.read_answer(unread);
         }
         self.mark_revs[&mark].clone()
     }
@@ -341,12 +399,9 @@ impl FastImport {
         };
         if !self.mark_revs.contains_key(mark) {
             self.output.take_available();
-            while !self.unread_marks.is_empty() && self.output.has_line() {
-                let mut line = String::new();
-                self.output.read_line(&mut line).unwrap();
-                let answered = self.unread_marks.pop_front().unwrap();
-                self.rev_marks.insert(line.trim().to_string(), answered);
-                self.mark_revs.insert(answered, line.trim().to_string());
+            while !self.unread.is_empty() && self.output.has_line() {
+                let unread = self.unread.pop_front().unwrap();
+                self.read_answer(unread);
             }
         }
         self.mark_revs.get(mark).cloned()
@@ -369,7 +424,17 @@ impl FastImport {
     /// for it to exit.
     fn finish(&mut self) -> std::process::ExitStatus {
         self.input.finish().unwrap();
-        self.child.wait().unwrap()
+        let status = self.child.wait().unwrap();
+        // (The answers it wrote before it exited.)
+        if status.success() {
+            while let Some(unread) = self.unread.pop_front() {
+                self.read_answer(unread);
+            }
+        }
+        if let Some(names) = self.names.as_mut() {
+            names.flush().unwrap();
+        }
+        status
     }
 }
 
@@ -688,7 +753,16 @@ fn start_fast_import(git_repo: &Repository) -> FastImport {
         child,
         input,
         output,
-        unread_marks: VecDeque::new(),
+        unread: VecDeque::new(),
+        names: env::var_os("HISTORY_OBJECT_NAMES").map(|path| {
+            std::io::BufWriter::new(
+                fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .unwrap(),
+            )
+        }),
         mark_revs: HashMap::new(),
         rev_marks: HashMap::new(),
         checkpointed: 0,
@@ -5577,6 +5651,12 @@ fn main() {
 
         if let Some(parent) = first_parent {
             write_deferred_journals(&mut import_helper, parent);
+        }
+        // (The names of the objects it changed, for the repacks, which must be
+        // asked for before it ends; see `request_names`.)
+        if import_helper.names.is_some() {
+            let changed: Vec<PathBuf> = import_helper.cache.pending.keys().cloned().collect();
+            import_helper.request_names(changed.iter());
         }
         // Terminate the commit, and ask for its id for the rev-summary, which we
         // write once we've written `UNFINISHED_REVISIONS` more revisions, by
