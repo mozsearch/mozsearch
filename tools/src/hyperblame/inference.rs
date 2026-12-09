@@ -28,7 +28,7 @@
 //!    old and new names (ex: a class's, which is in the context of all of its
 //!    tokens) are one token for its diff, if that keeps more of its tokens
 //!    where they were, and the tokens it matches whose names differ evolved
-//!    (see `bulk_renames`).
+//!    (see `changed_name_uses`).
 //! 2. "Big rocks" move inference.  In the case of refactorings, we expect a
 //!    meaningful amount of locality when it comes to moved chunks of code.  The
 //!    patch author will likely be performing cut-and-paste in large sections,
@@ -49,6 +49,10 @@
 //!      them (see `InferenceConfig::cross_file_min_len`), since short runs of
 //!      common tokens (ex: `: true ,`) match other files' removals by
 //!      coincidence.
+//!    - With `InferenceConfig::unify_renames`, the revision's renames across
+//!      its files (ex: a class whose code moved into another's file under
+//!      that one's name) are one token for the matching, and a renamed name
+//!      matched evolved (see `revision_renames`).
 //!    - When there are multiple candidate locations for a match of a given
 //!      length, we apply a fitness function which favors (in order): directly
 //!      continuing the previous match from this added run, runs we've matched
@@ -382,9 +386,9 @@ pub struct InferenceConfig {
     /// Whether renames' patterns pair other identifiers (see
     /// `infer_rename_patterns`); off only to measure what they add.
     pub rename_patterns: bool,
-    /// Whether a file's bulk renames' old and new names are one token for
-    /// its diff (see `bulk_renames`): off by default, as turning it on
-    /// changes the history (the revisions inferred since).
+    /// Whether renames' old and new names are one token: a file's for its
+    /// diff (see `diff_files`), and a revision's across its files for its
+    /// moves (see `revision_renames`).
     pub unify_renames: bool,
     /// Which keys the revision's tokens are counted under (see
     /// `tracked_token_keys`), the timeline's (see build-timeline-tree), for
@@ -401,7 +405,7 @@ impl Default for InferenceConfig {
             cross_file_min_rarity: 0.25,
             cross_file_min_identifiers: 4,
             rename_patterns: true,
-            unify_renames: false,
+            unify_renames: true,
             key_rules: KeyRules::default(),
         }
     }
@@ -542,27 +546,24 @@ pub fn infer_revision(inputs: &[FileChangeInput], config: &InferenceConfig) -> V
 }
 
 /// The least uses of a name a file's revision must take away, and of another
-/// name it must add, for them to be a bulk rename (see `bulk_renames`).
+/// name it must add, for them to be a bulk rename (see `changed_name_uses`).
 const MIN_BULK_RENAME_USES: usize = 8;
 
-/// A file's bulk renames (with `InferenceConfig::unify_renames`): of the
-/// tokens the file's plain diff (`ops`) changed, names (identifiers, and
-/// contexts' segments) the revision takes away at least
-/// `MIN_BULK_RENAME_USES` uses of, more than half of those, each with the
-/// name most similar to it (see `subword_similarity`, at least
-/// `MIN_HOLE_SIMILARITY`) of those it adds about as many uses of (half to
-/// twice as many), as the names' groups' indices:
-/// ex: bug 1416384's patch 3, which renamed nsGlobalWindowInner.h's class
-/// nsGlobalWindow to nsGlobalWindowInner (and its uses), whose old file had
-/// a small subclass nsGlobalWindowInner.  Both names of a group are one token
-/// for the file's diff (see `diff_files`), so that the renamed class's lines
-/// match its lines, rather than its contexts' new name making them all moves
-/// and the old subclass's lines, which had that name, matching instead.
-fn bulk_renames<'a>(
+/// A file's names' uses (with `InferenceConfig::unify_renames`), for its
+/// bulk renames (see `paired_renames`, `rename_groups`), in the tokens its
+/// plain diff (`ops`) took away and added: as identifiers, and as contexts'
+/// segments.  Both names of a rename are one token for the file's diff (see
+/// `diff_files`): ex: bug 1416384's patch 3, which renamed
+/// nsGlobalWindowInner.h's class nsGlobalWindow to nsGlobalWindowInner (and
+/// its uses), whose old file had a small subclass nsGlobalWindowInner, so
+/// that the renamed class's lines match its lines, rather than its contexts'
+/// new name making them all moves and the old subclass's lines, which had
+/// that name, matching instead.
+fn changed_name_uses<'a>(
     old: &[TokenLine<'a>],
     new: &[TokenLine<'a>],
     ops: &[DiffOp],
-) -> HashMap<&'a str, usize> {
+) -> (NameUses<'a>, NameUses<'a>) {
     // (Its uses: as an identifier, and as a segment of a context, once a
     // context, as a class's name is the context of each of its definitions'
     // tokens; ex: patch 3's nsGlobalWindowInner.h has 30 fewer
@@ -577,24 +578,8 @@ fn bulk_renames<'a>(
     // tokens are a run of its context.)
     let count = |lines: &[TokenLine<'a>],
                  ranges: &mut dyn Iterator<Item = std::ops::Range<usize>>| {
-        let mut counts: HashMap<&'a str, usize> = HashMap::new();
-        let mut contexts: HashSet<&'a str> = HashSet::new();
-        let mut last: Option<&'a str> = None;
-        for range in ranges {
-            for line in &lines[range] {
-                if line.effective_class() == TokenClass::Identifier {
-                    *counts.entry(line.token).or_default() += 1;
-                }
-                if last != Some(line.context) {
-                    last = Some(line.context);
-                    if contexts.insert(line.context) {
-                        for segment in line.context.split("::") {
-                            *counts.entry(segment).or_default() += 1;
-                        }
-                    }
-                }
-            }
-        }
+        let mut counts = NameUses::new();
+        add_name_uses(lines, ranges, &mut counts);
         counts
     };
     let changed = |side: bool| {
@@ -625,8 +610,220 @@ fn bulk_renames<'a>(
         count(old, &mut changed(false)),
         count(new, &mut changed(true)),
     );
+    (old_counts, new_counts)
+}
+
+/// Uses of names (see `changed_name_uses`) in some tokens, a revision's or one of
+/// its files'.
+type NameUses<'a> = HashMap<&'a str, usize>;
+
+/// Adds the uses of names in `lines`' `ranges` (of one file) to `counts`:
+/// as an identifier, and as a segment of a context, once a context (see
+/// `changed_name_uses`).  A context is looked up only where it changes, as a
+/// definition's tokens are a run of its context.
+fn add_name_uses<'a>(
+    lines: &[TokenLine<'a>],
+    ranges: &mut dyn Iterator<Item = std::ops::Range<usize>>,
+    counts: &mut NameUses<'a>,
+) {
+    let mut contexts: HashSet<&'a str> = HashSet::new();
+    let mut last: Option<&'a str> = None;
+    for range in ranges {
+        for line in &lines[range] {
+            if line.effective_class() == TokenClass::Identifier {
+                *counts.entry(line.token).or_default() += 1;
+            }
+            if last != Some(line.context) {
+                last = Some(line.context);
+                if contexts.insert(line.context) {
+                    for segment in line.context.split("::") {
+                        *counts.entry(segment).or_default() += 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A namespace's renames across its files (with
+/// `InferenceConfig::unify_renames`), for `infer_big_rock_moves`: as
+/// a file's (see `diff_files`), of the tokens its blocks remove and add, but
+/// by the added
+/// name's uses in the tokens added (see `paired_renames`): ex: bug 1715547's
+/// removal of ServiceWorkerPrivateImpl, whose code moved into
+/// ServiceWorkerPrivate.cpp, taking 167 uses of `ServiceWorkerPrivateImpl`
+/// away, and adding 134 of `ServiceWorkerPrivate` (and taking 70 away, its
+/// old methods').
+/// Both names of a group are one token for the moves' matching, so that a
+/// move continues past the renamed name (ex: in a method's signature, which
+/// was too short a match on either side of it).
+fn revision_renames<'a>(
+    state: &InferenceState<'a, '_>,
+    namespace: &str,
+) -> HashMap<&'a str, usize> {
+    let mut old_counts = NameUses::new();
+    let mut new_counts = NameUses::new();
+    for (file, input) in state.inputs.iter().enumerate() {
+        if input.namespace != namespace {
+            continue;
+        }
+        let blocks = || state.blocks.iter().filter(|b| b.file as usize == file);
+        add_name_uses(
+            &state.old_tokens[file],
+            &mut blocks().filter(|b| b.removals_real).map(|b| b.old_range()),
+            &mut old_counts,
+        );
+        add_name_uses(
+            &state.new_tokens[file],
+            &mut blocks().map(|b| b.new_range()),
+            &mut new_counts,
+        );
+    }
+    // (Only renames whose names are anchored: see `rename_anchors`.  Their
+    // families' names, which can be used once, need one anchor.)
+    let pairs = paired_renames(&old_counts, &new_counts, 4, true);
+    let anchors = rename_anchors(state, namespace, &pairs);
+    let pairs: Vec<(&'a str, &'a str)> = pairs
+        .into_iter()
+        .zip(anchors)
+        .filter(|(_, anchors)| *anchors >= MIN_RENAME_ANCHORS)
+        .map(|(pair, _)| pair)
+        .collect();
+    let groups = rename_groups(
+        &pairs,
+        &rename_rule_list(&pairs),
+        &old_counts,
+        &new_counts,
+        true,
+    );
+    let mut members: BTreeMap<usize, Vec<&'a str>> = BTreeMap::new();
+    for (&name, &group) in &groups {
+        members.entry(group).or_default().push(name);
+    }
+    let family: Vec<(&'a str, &'a str)> = members
+        .into_iter()
+        .filter(|(group, _)| *group >= pairs.len())
+        .filter_map(|(_, names)| match names.as_slice() {
+            [a, b] => Some(match old_counts.contains_key(a) {
+                true => (*a, *b),
+                false => (*b, *a),
+            }),
+            _ => None,
+        })
+        .collect();
+    let family_anchors = rename_anchors(state, namespace, &family);
+    let mut kept: HashMap<&'a str, usize> = HashMap::new();
+    for (group, (from, to)) in pairs
+        .iter()
+        .chain(
+            family
+                .iter()
+                .zip(&family_anchors)
+                .filter(|(_, a)| **a > 0)
+                .map(|(p, _)| p),
+        )
+        .enumerate()
+    {
+        kept.insert(from, group);
+        kept.insert(to, group);
+    }
+    kept
+}
+
+/// How many of a revision's renames' new name's uses (see `revision_renames`)
+/// a rename's must be anchored by: have the same two tokens before and after
+/// them as one of the old name's had, as a renamed name in code which moved
+/// does (ex: bug 1715547's `GenericPromise > ServiceWorkerPrivateImpl ::
+/// SetSkipWaitingFlag` becoming `... ServiceWorkerPrivate :: ...`), but names
+/// which a big revision (ex: a vendored library's update) took away and
+/// added, and only one subword sets apart, mostly don't (ex: Bug 1371190's
+/// ANGLE update's `GL_INVALID_OPERATION` and `InvalidOperation`).
+const MIN_RENAME_ANCHORS: usize = 4;
+
+/// For each of `pairs` (old name, new name), how many of the new name's uses
+/// in the namespace's blocks' added tokens are anchored (see
+/// `MIN_RENAME_ANCHORS`) by one of the old name's in their removed tokens.
+fn rename_anchors(state: &InferenceState, namespace: &str, pairs: &[(&str, &str)]) -> Vec<usize> {
+    if pairs.is_empty() {
+        return vec![];
+    }
+    let from: HashMap<&str, usize> = pairs
+        .iter()
+        .enumerate()
+        .map(|(i, (a, _))| (*a, i))
+        .collect();
+    let to: HashMap<&str, usize> = pairs
+        .iter()
+        .enumerate()
+        .map(|(i, (_, b))| (*b, i))
+        .collect();
+    // (A token's neighbors, two on each side, or "" past its file's ends.)
+    let around = |lines: &[TokenLine<'_>], i: usize| -> [String; 4] {
+        let at = |j: Option<usize>| {
+            j.and_then(|j| lines.get(j))
+                .map_or(String::new(), |line| line.token.to_string())
+        };
+        [
+            at(i.checked_sub(2)),
+            at(i.checked_sub(1)),
+            at(i.checked_add(1)),
+            at(i.checked_add(2)),
+        ]
+    };
+    let mut contexts: HashSet<(usize, [String; 4])> = HashSet::new();
+    for block in state.blocks.iter().filter(|b| b.removals_real) {
+        let file = block.file as usize;
+        if state.inputs[file].namespace != namespace {
+            continue;
+        }
+        let lines = &state.old_tokens[file];
+        for i in block.old_range() {
+            if let Some(&pair) = from.get(lines[i].token) {
+                contexts.insert((pair, around(lines, i)));
+            }
+        }
+    }
+    let mut anchors = vec![0; pairs.len()];
+    for block in &state.blocks {
+        let file = block.file as usize;
+        if state.inputs[file].namespace != namespace {
+            continue;
+        }
+        let lines = &state.new_tokens[file];
+        for i in block.new_range() {
+            if let Some(&pair) = to.get(lines[i].token)
+                && contexts.contains(&(pair, around(lines, i)))
+            {
+                anchors[pair] += 1;
+            }
+        }
+    }
+    anchors
+}
+
+/// The renames of a file (see `diff_files`) or of a revision (see
+/// `revision_renames`), from the names' uses in the tokens taken away
+/// (`old_counts`) and added (`new_counts`; see `changed_name_uses`): names
+/// taken away at least `MIN_BULK_RENAME_USES` times, more than half of their
+/// uses, each with the name most similar to it (see `subword_similarity`, at
+/// least `MIN_HOLE_SIMILARITY`) of those added, with as many uses to within a
+/// factor of `balance`.  Within a file (2), a name is added if it gains uses;
+/// across a revision (4, `gross`), if it gains at least half as many, by its
+/// uses in the tokens added, as a renamed class can lose uses too: ex: bug
+/// 1715547's ServiceWorkerPrivate, whose old forwarding methods it replaced
+/// with ServiceWorkerPrivateImpl's, and which gained 64 uses, having 134 in
+/// the tokens added; but not Bug 1906312's JSInlineString, which a revision
+/// using more JSExternalStrings (only one subword sets their names apart)
+/// used about as much as before.
+fn paired_renames<'a>(
+    old_counts: &NameUses<'a>,
+    new_counts: &NameUses<'a>,
+    balance: usize,
+    gross: bool,
+) -> Vec<(&'a str, &'a str)> {
     let mut lost: Vec<(&'a str, usize)> = old_counts
         .iter()
+        .filter(|(name, _)| !gross || is_renameable(name))
         .filter_map(|(&name, &was)| {
             let is = new_counts.get(name).copied().unwrap_or(0);
             (was >= is + MIN_BULK_RENAME_USES && is * 2 < was).then(|| (name, was - is))
@@ -636,21 +833,28 @@ fn bulk_renames<'a>(
     lost.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
     let mut gained: Vec<(&'a str, usize)> = new_counts
         .iter()
+        .filter(|(name, _)| !gross || is_renameable(name))
         .filter_map(|(&name, &is)| {
             let was = old_counts.get(name).copied().unwrap_or(0);
-            (is >= was + MIN_BULK_RENAME_USES).then(|| (name, is - was))
+            match gross {
+                true => (is >= MIN_BULK_RENAME_USES && is >= was + MIN_BULK_RENAME_USES / 2)
+                    .then_some((name, is)),
+                false => (is >= was + MIN_BULK_RENAME_USES).then(|| (name, is - was)),
+            }
         })
         .collect();
     gained.sort_by(|a, b| a.0.cmp(b.0));
     let mut groups: HashMap<&'a str, usize> = HashMap::new();
+    let mut pairs: Vec<(&'a str, &'a str)> = vec![];
     for (from, lost_uses) in lost {
         let best = gained
             .iter()
             .filter(|(to, gained_uses)| {
                 !groups.contains_key(to)
-                    && *gained_uses * 2 >= lost_uses
-                    && *gained_uses <= lost_uses * 2
+                    && *gained_uses * balance >= lost_uses
+                    && *gained_uses <= lost_uses * balance
             })
+            .filter(|(to, _)| !gross || is_clean_rename(from, to))
             .map(|&(to, _)| (to, subword_similarity(from, to)))
             .filter(|(_, similarity)| *similarity >= MIN_HOLE_SIMILARITY)
             .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(a.0)));
@@ -658,12 +862,122 @@ fn bulk_renames<'a>(
             let group = groups.len() / 2;
             groups.insert(from, group);
             groups.insert(to, group);
+            pairs.push((from, to));
+        }
+    }
+    pairs
+}
+
+/// The subword rules (see `RenameRule`) by which renames' old names became
+/// their new names, for their families (see `rename_groups`).
+fn rename_rule_list(pairs: &[(&str, &str)]) -> Vec<RenameRule> {
+    let mut list: Vec<RenameRule> = vec![];
+    for (from, to) in pairs {
+        let (rules, shared) = rename_rules(&subword_seq(from), &subword_seq(to));
+        if shared {
+            list.extend(rules);
+        }
+    }
+    list.sort();
+    list.dedup();
+    list
+}
+
+/// Whether a name can be one of a revision's renames (see `paired_renames`,
+/// and `rename_groups`' `strict`; a file's have a rival model; see
+/// `diff_files`): one of at least two subwords of at least 3 characters, as names like `event`,
+/// `result` or `aData` are everywhere, whose uses' counts, added and taken
+/// away, pair them with similar names by chance (ex: bug 1715547's
+/// `result` with `ServiceWorkerOpResult`).
+fn is_renameable(name: &str) -> bool {
+    subword_seq(name)
+        .iter()
+        .filter(|word| word.chars().count() >= 3)
+        .count()
+        >= 2
+}
+
+/// Whether `old` becoming `new` is a rename's (see `paired_renames`, for a
+/// revision's renames, which no rival model checks, as a file's are; see
+/// `diff_files`) rather than two names which share some subwords: by one of `RenameRule`'s rules,
+/// or only adding subwords, or only dropping them (ex:
+/// `RemoteServiceWorkerRegistrationImpl` becoming
+/// `ServiceWorkerRegistration`), but not adding some and dropping others
+/// (ex: bug 1715547's `FetchEventRunnable`, which it removed, and its
+/// `PendingFetchEvent`, which moved from ServiceWorkerPrivateImpl.cpp).
+fn is_clean_rename(old: &str, new: &str) -> bool {
+    let (rules, shared) = rename_rules(&subword_seq(old), &subword_seq(new));
+    let adds = |rule: &RenameRule| {
+        matches!(
+            rule,
+            RenameRule::Prepend(_) | RenameRule::Append(_) | RenameRule::Insert(_)
+        )
+    };
+    let drops = |rule: &RenameRule| {
+        matches!(
+            rule,
+            RenameRule::DropStart(_) | RenameRule::DropEnd(_) | RenameRule::Drop(_)
+        )
+    };
+    shared && (rules.len() == 1 || rules.iter().all(adds) || rules.iter().all(drops))
+}
+
+/// Renames' groups (see `paired_renames`), and their families': other names
+/// taken away (of any number of uses) which became names added by the
+/// revision's renames' rules (`list`; see `rename_rule_list`, `RenameRules`,
+/// by at most two of them), and only those, each its own group, as a revision which renames things
+/// usually renames them alike (see `infer_rename_patterns`): ex: c92c25963c8c
+/// (Bug 2013644)'s urlpattern_glue/src/lib.rs, whose
+/// `urlp_component_get_pattern_string` (used enough to be a rename by
+/// itself) became `urlpattern_component_get_pattern_string`, and so did its
+/// other `urlp_` functions, each used too few times to be one (and in
+/// src/lib.rs, which defines them, each is used too few times, but other
+/// files' renames, ex: `CreateUrlpInput` to `CreateUrlPatternInput`, have
+/// the rules); or a class renamed, and the classes named after it.
+fn rename_groups<'a>(
+    pairs: &[(&'a str, &'a str)],
+    list: &[RenameRule],
+    old_counts: &NameUses<'a>,
+    new_counts: &NameUses<'a>,
+    strict: bool,
+) -> HashMap<&'a str, usize> {
+    let mut groups: HashMap<&'a str, usize> = HashMap::new();
+    for (group, (from, to)) in pairs.iter().enumerate() {
+        groups.insert(from, group);
+        groups.insert(to, group);
+    }
+    if list.is_empty() {
+        return groups;
+    }
+    let rules = RenameRules {
+        set: list.iter().cloned().collect(),
+        list: list.to_vec(),
+    };
+    // (Names only taken away, and only added.)
+    let olds: BTreeSet<&'a str> = old_counts
+        .keys()
+        .filter(|name| !strict || is_renameable(name))
+        .filter(|name| !groups.contains_key(*name) && !new_counts.contains_key(*name))
+        .copied()
+        .collect();
+    let news: BTreeSet<&'a str> = new_counts
+        .keys()
+        .filter(|name| !strict || is_renameable(name))
+        .filter(|name| !groups.contains_key(*name) && !old_counts.contains_key(*name))
+        .copied()
+        .collect();
+    let mut next = pairs.len();
+    for (old, (new, unique)) in rules.candidates(&olds, &news, |_, _| true) {
+        if unique && !groups.contains_key(new) {
+            groups.insert(old, next);
+            groups.insert(new, next);
+            next += 1;
         }
     }
     groups
 }
 
-/// A token line with its bulk renames' names (see `bulk_renames`), as its
+/// A token line with its bulk renames' names (see `changed_name_uses`), as its
 /// token or as segments of its context, their groups' tokens (which no
 /// tokenizer makes, starting with a control character).
 fn unify_renames<'a>(
@@ -698,16 +1012,46 @@ fn unify_renames<'a>(
 
 /// Pass 1: Diff each file to establish the unchanged tokens and blocks.  With
 /// `InferenceConfig::unify_renames`, a file's bulk renames' names are one
-/// token for its diff (see `bulk_renames`), and its tokens which the diff
+/// token for its diff (see `changed_name_uses`), and its tokens which the diff
 /// matches but whose names differ evolved.
 fn diff_files(state: &mut InferenceState, config: &InferenceConfig) {
-    for (file, input) in state.inputs.iter().enumerate() {
-        let mut ops = diff_token_lines(&input.old_lines, &input.new_lines);
-        let mut groups = match (config.unify_renames, input.kind) {
+    let plain: Vec<Vec<DiffOp>> = state
+        .inputs
+        .iter()
+        .map(|input| diff_token_lines(&input.old_lines, &input.new_lines))
+        .collect();
+    // (Each file's names' uses and renames, and the rules of the revision's
+    // renames, for each file's renames' families; see `rename_groups`.)
+    let renamed: Vec<Option<(NameUses, NameUses, Vec<(&str, &str)>)>> = state
+        .inputs
+        .iter()
+        .enumerate()
+        .map(|(file, input)| match (config.unify_renames, input.kind) {
             (true, FileChangeKind::Modified | FileChangeKind::Renamed) => {
-                bulk_renames(&state.old_tokens[file], &state.new_tokens[file], &ops)
+                let (old_counts, new_counts) = changed_name_uses(
+                    &state.old_tokens[file],
+                    &state.new_tokens[file],
+                    &plain[file],
+                );
+                let pairs = paired_renames(&old_counts, &new_counts, 2, false);
+                Some((old_counts, new_counts, pairs))
             }
-            _ => HashMap::new(),
+            _ => None,
+        })
+        .collect();
+    let all_pairs: Vec<(&str, &str)> = renamed
+        .iter()
+        .flatten()
+        .flat_map(|(_, _, pairs)| pairs.iter().copied())
+        .collect();
+    let rules = rename_rule_list(&all_pairs);
+    for (file, input) in state.inputs.iter().enumerate() {
+        let mut ops = plain[file].clone();
+        let mut groups = match &renamed[file] {
+            Some((old_counts, new_counts, pairs)) => {
+                rename_groups(pairs, &rules, old_counts, new_counts, false)
+            }
+            None => HashMap::new(),
         };
         if !groups.is_empty() {
             let unified = |lines: &[&'_ str], tokens: &[TokenLine]| -> Vec<String> {
@@ -748,7 +1092,8 @@ fn diff_files(state: &mut InferenceState, config: &InferenceConfig) {
                     })
                     .sum()
             };
-            match unchanged(&unified_ops) >= unchanged(&ops) + MIN_BULK_RENAME_USES {
+            let keep = unchanged(&unified_ops) >= unchanged(&ops) + MIN_BULK_RENAME_USES;
+            match keep {
                 true => ops = unified_ops,
                 false => groups.clear(),
             }
@@ -917,13 +1262,36 @@ impl ConsumedRuns {
     }
 }
 
+/// A token's text for `infer_big_rock_moves`' matching: its rename's group's
+/// key, if it's one of a rename's names (see `revision_renames`).
+fn rename_key<'k>(renames: &HashMap<&str, usize>, keys: &'k [String], token: &'k str) -> &'k str {
+    match renames.get(token) {
+        Some(&group) => keys[group].as_str(),
+        None => token,
+    }
+}
+
 /// Same-block move candidates are only considered in this many positions at
 /// the start of the removed text.
 const SAME_BLOCK_SCAN_LIMIT: usize = 1_000_001;
 
 /// Pass 2: Suffix-array based move inference within a namespace.
-fn infer_big_rock_moves(state: &mut InferenceState, namespace: &str, config: &InferenceConfig) {
+fn infer_big_rock_moves<'a>(
+    state: &mut InferenceState<'a, '_>,
+    namespace: &str,
+    config: &InferenceConfig,
+) {
     let in_namespace = |file: u32| state.inputs[file as usize].namespace == namespace;
+
+    // (A rename's names are one token here; see `revision_renames`.)
+    let renames = match config.unify_renames {
+        true => revision_renames(state, namespace),
+        false => HashMap::new(),
+    };
+    let rename_keys: Vec<String> = (0..renames.values().max().map_or(0, |max| max + 1))
+        .map(|group| format!("\u{1}{}", group))
+        .collect();
+    let key = |token: &'a str| rename_key(&renames, &rename_keys, token);
 
     // ## Intern tokens and build the text of all removed tokens.
     let mut interned: HashMap<&str, u32> = HashMap::new();
@@ -944,7 +1312,7 @@ fn infer_big_rock_moves(state: &mut InferenceState, namespace: &str, config: &In
         for old_idx in block.old_range() {
             let token = state.old_tokens[file][old_idx].token;
             let next_id = id_is_word.len() as u32;
-            let id = *interned.entry(token).or_insert_with(|| next_id);
+            let id = *interned.entry(key(token)).or_insert_with(|| next_id);
             if id == next_id {
                 id_is_word.push(is_word_token(token));
             }
@@ -972,7 +1340,7 @@ fn infer_big_rock_moves(state: &mut InferenceState, namespace: &str, config: &In
             continue;
         }
         for line in state.old_tokens[file].iter().chain(&state.new_tokens[file]) {
-            if let Some(&id) = interned.get(line.token) {
+            if let Some(&id) = interned.get(key(line.token)) {
                 file_count[id as usize] += 1;
             }
         }
@@ -1005,7 +1373,7 @@ fn infer_big_rock_moves(state: &mut InferenceState, namespace: &str, config: &In
             .clone()
             .map(|new_idx| {
                 interned
-                    .get(state.new_tokens[file][new_idx].token)
+                    .get(key(state.new_tokens[file][new_idx].token))
                     .copied()
                     .unwrap_or(u32::MAX)
             })
@@ -1150,12 +1518,17 @@ fn infer_big_rock_moves(state: &mut InferenceState, namespace: &str, config: &In
                     consumed.consume(p..p + k);
                     for j in 0..k {
                         let source = sources[p + j];
-                        state.record_move(
-                            source.file as usize,
-                            source.old_idx as usize,
-                            file,
-                            new_range.start + i + j,
-                        );
+                        let (from_file, old_idx) = (source.file as usize, source.old_idx as usize);
+                        let new_idx = new_range.start + i + j;
+                        // (A renamed name evolved, where its move took it.)
+                        match state.old_tokens[from_file][old_idx].token
+                            == state.new_tokens[file][new_idx].token
+                        {
+                            true => state.record_move(from_file, old_idx, file, new_idx),
+                            false => {
+                                state.record_evolution_between(from_file, old_idx, file, new_idx)
+                            }
+                        }
                     }
                     let matched_block = sources[p].block;
                     last_match = Some((p + k, matched_block));
@@ -3176,7 +3549,7 @@ mod tests {
     }
 
     #[test]
-    fn test_unified_bulk_renames() {
+    fn test_unified_renames() {
         // (A class renamed, its file's old version having had a small subclass
         // of the new name, whose member the patch moves up into the renamed
         // class, as bug 1416384's patch 3's nsGlobalWindowInner.h: every
@@ -3241,7 +3614,13 @@ mod tests {
 
         // (Without, the head is the old subclass's, and the methods moved,
         // their contexts' names having changed.)
-        let plain = infer_revision(&inputs, &InferenceConfig::default());
+        let plain = infer_revision(
+            &inputs,
+            &InferenceConfig {
+                unify_renames: false,
+                ..InferenceConfig::default()
+            },
+        );
         let origins = &plain[0].origins;
         assert!(matches!(
             origins[first_method],
@@ -3257,7 +3636,75 @@ mod tests {
     }
 
     #[test]
-    fn test_bulk_renames() {
+    fn test_revision_renames_across_files() {
+        // (GadgetHolderImpl's methods moved into GadgetHolder's file as GadgetHolder's, which
+        // forwarded to them, and its file removed, as bug 1715547's
+        // ServiceWorkerPrivateImpl: its methods' signatures, short runs on
+        // either side of the renamed name, are moves too, the name evolved.)
+        let method = |class: &str, i: usize| -> Vec<String> {
+            let mut lines = toks(
+                &format!("{}::Method{}", class, i),
+                &format!("RefPtr < Promise > {class} :: Method{i} ( ) {{"),
+            );
+            lines.extend(toks(
+                &format!("{}::Method{}", class, i),
+                &format!("uint32_t count{i} = mItems{i} . Length ( ) ; return DoTheWork{i} ( count{i} , mOwner{i} ) ; }}"),
+            ));
+            lines
+        };
+        let forward = |i: usize| -> Vec<String> {
+            toks(
+                &format!("GadgetHolder::Forward{}", i),
+                &format!("void GadgetHolder :: Forward{i} ( ) {{ mInner -> Forward{i} ( ) ; }}"),
+            )
+        };
+        let impl_old: Vec<String> = (0..10)
+            .flat_map(|i| method("GadgetHolderImpl", i))
+            .collect();
+        let gadget_old: Vec<String> = (0..5).flat_map(forward).collect();
+        let gadget_new: Vec<String> = (0..10).flat_map(|i| method("GadgetHolder", i)).collect();
+        let empty: Vec<String> = vec![];
+        let inputs = vec![
+            input(FileChangeKind::Deleted, &impl_old, &empty),
+            input(FileChangeKind::Modified, &gadget_old, &gadget_new),
+        ];
+        let unified = infer_revision(
+            &inputs,
+            &InferenceConfig {
+                unify_renames: true,
+                ..InferenceConfig::default()
+            },
+        );
+        // (Method0's signature: `RefPtr`, and its renamed `GadgetHolder`.)
+        let origins = &unified[1].origins;
+        assert!(
+            matches!(origins[0], TokenOrigin::Moved { from_file: 0, .. }),
+            "{:?}",
+            origins[0]
+        );
+        assert!(
+            matches!(origins[4], TokenOrigin::Evolved { from_file: 0, .. }),
+            "{:?}",
+            origins[4]
+        );
+        // (Without, the signature's start is added, and the name came from
+        // another of the file's old names, one of its forwarders'.)
+        let plain = infer_revision(
+            &inputs,
+            &InferenceConfig {
+                unify_renames: false,
+                ..InferenceConfig::default()
+            },
+        );
+        assert_eq!(plain[1].origins[0], TokenOrigin::Added);
+        assert!(!matches!(
+            plain[1].origins[4],
+            TokenOrigin::Moved { from_file: 0, .. } | TokenOrigin::Evolved { from_file: 0, .. }
+        ));
+    }
+
+    #[test]
+    fn test_paired_renames() {
         // (Names in 9 contexts each, taken away and added: a rename; but not
         // dissimilar names, nor ones with too few uses.)
         let make = |class: &str, n: usize| -> Vec<String> {
@@ -3271,10 +3718,13 @@ mod tests {
             let old_lines: Vec<&str> = old.iter().map(String::as_str).collect();
             let new_lines: Vec<&str> = new.iter().map(String::as_str).collect();
             let ops = diff_token_lines(&old_lines, &new_lines);
-            let mut groups: Vec<(String, usize)> = bulk_renames(&old_tokens, &new_tokens, &ops)
-                .into_iter()
-                .map(|(name, group)| (name.to_string(), group))
-                .collect();
+            let (old_counts, new_counts) = changed_name_uses(&old_tokens, &new_tokens, &ops);
+            let pairs = paired_renames(&old_counts, &new_counts, 2, false);
+            let mut groups: Vec<(String, usize)> =
+                rename_groups(&pairs, &[], &old_counts, &new_counts, false)
+                    .into_iter()
+                    .map(|(name, group)| (name.to_string(), group))
+                    .collect();
             groups.sort();
             groups
         };
