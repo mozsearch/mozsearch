@@ -26,9 +26,11 @@
 //!    directly.  Each run of changes becomes a "block" of removed and added
 //!    tokens.  With `InferenceConfig::unify_renames`, a file's bulk renames'
 //!    old and new names (ex: a class's, which is in the context of all of its
-//!    tokens) are one token for its diff, if that keeps more of its tokens
-//!    where they were, and the tokens it matches whose names differ evolved
-//!    (see `changed_name_uses`).
+//!    tokens; see `paired_renames`, `rename_groups`), and its renamed
+//!    contexts (ex: a function's, renamed, its body kept; see
+//!    `context_renames`), are one token for its diff, if that keeps more of
+//!    its tokens where they were, and the tokens it matches whose names
+//!    differ evolved.
 //! 2. "Big rocks" move inference.  In the case of refactorings, we expect a
 //!    meaningful amount of locality when it comes to moved chunks of code.  The
 //!    patch author will likely be performing cut-and-paste in large sections,
@@ -977,22 +979,27 @@ fn rename_groups<'a>(
     groups
 }
 
-/// A token line with its bulk renames' names (see `changed_name_uses`), as its
-/// token or as segments of its context, their groups' tokens (which no
-/// tokenizer makes, starting with a control character).
+/// A token line with its renames' names (see `changed_name_uses`), as its
+/// token or as segments of its context, their groups' tokens, and a renamed
+/// context (see `context_renames`) its group's (which no tokenizer makes,
+/// starting with a control character).
 fn unify_renames<'a>(
     line: &'a str,
     token: &TokenLine,
     groups: &HashMap<&str, usize>,
+    contexts: &HashMap<&str, usize>,
 ) -> Cow<'a, str> {
     let segments: Vec<&str> = token.context.split("::").collect();
-    let context_renamed = segments.iter().any(|segment| groups.contains_key(segment));
+    let context_group = contexts.get(token.context);
+    let context_renamed =
+        context_group.is_some() || segments.iter().any(|segment| groups.contains_key(segment));
     let token_group = groups.get(token.token);
     if !context_renamed && token_group.is_none() {
         return Cow::Borrowed(line);
     }
-    let context: String = match context_renamed {
-        true => segments
+    let context: String = match (context_group, context_renamed) {
+        (Some(group), _) => format!("\u{2}{}", group),
+        (None, true) => segments
             .iter()
             .map(|segment| match groups.get(segment) {
                 Some(group) => format!("\u{1}{}", group),
@@ -1000,7 +1007,7 @@ fn unify_renames<'a>(
             })
             .collect::<Vec<_>>()
             .join("::"),
-        false => token.context.to_string(),
+        (None, false) => token.context.to_string(),
     };
     let middle = &line[token.context.len()..line.len() - token.token.len()];
     let name = match token_group {
@@ -1010,10 +1017,166 @@ fn unify_renames<'a>(
     Cow::Owned(format!("{}{}{}", context, middle, name))
 }
 
+/// A file's renamed contexts (with `InferenceConfig::unify_renames`), as the
+/// old and new contexts' groups' indices: of the tokens its plain diff
+/// (`ops`) changed, diffed without their contexts, the matched content
+/// tokens (identifiers, strings, comments' words) vote for their old context
+/// having become their new one, and a context only the old file has became
+/// the one only the new file has with the most votes, if there are at least
+/// `MIN_BULK_RENAME_USES`, and at least half of its content tokens (each new
+/// context once, the most voted first).  Ex: a function renamed, whose name its body
+/// has once, but whose every token has it as its context (bug 1328180's
+/// layout/style/Declaration.cpp's `GetValue`, which became
+/// `GetPropertyValueInternal`), a class made a template (`BinASTParser`,
+/// becoming `BinASTParser<Tok>`), or code put in a namespace
+/// (`base::internal` becoming `angle::base::internal`).
+fn context_renames<'a>(
+    old: &[&'a str],
+    new: &[&'a str],
+    old_tokens: &[TokenLine<'a>],
+    new_tokens: &[TokenLine<'a>],
+    ops: &[DiffOp],
+) -> HashMap<&'a str, usize> {
+    let mut old_changed: Vec<usize> = vec![];
+    let mut new_changed: Vec<usize> = vec![];
+    for op in ops {
+        match *op {
+            DiffOp::Equal { .. } => {}
+            DiffOp::Delete {
+                old_index, old_len, ..
+            } => old_changed.extend(old_index..old_index + old_len),
+            DiffOp::Insert {
+                new_index, new_len, ..
+            } => new_changed.extend(new_index..new_index + new_len),
+            DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => {
+                old_changed.extend(old_index..old_index + old_len);
+                new_changed.extend(new_index..new_index + new_len);
+            }
+        }
+    }
+    if old_changed.len() < MIN_BULK_RENAME_USES || new_changed.len() < MIN_BULK_RENAME_USES {
+        return HashMap::new();
+    }
+    // (Only if enough of each side's changed tokens have contexts which the
+    // other side's changed tokens don't, as a renamed context's would, which
+    // most changes don't have, so that it costs most files only their changes'
+    // contexts.)
+    let changed_contexts = |tokens: &[TokenLine<'a>], indices: &[usize]| -> HashSet<&'a str> {
+        let mut set = HashSet::new();
+        let mut last = None;
+        for &i in indices {
+            if last != Some(tokens[i].context) {
+                last = Some(tokens[i].context);
+                set.insert(tokens[i].context);
+            }
+        }
+        set
+    };
+    let (old_changed_contexts, new_changed_contexts) = (
+        changed_contexts(old_tokens, &old_changed),
+        changed_contexts(new_tokens, &new_changed),
+    );
+    let unmatched = |tokens: &[TokenLine<'a>], indices: &[usize], other: &HashSet<&'a str>| {
+        indices
+            .iter()
+            .filter(|&&i| !other.contains(tokens[i].context))
+            .count()
+    };
+    if unmatched(old_tokens, &old_changed, &new_changed_contexts) < MIN_BULK_RENAME_USES
+        || unmatched(new_tokens, &new_changed, &old_changed_contexts) < MIN_BULK_RENAME_USES
+    {
+        return HashMap::new();
+    }
+    // (The contexts each side has, looked up only where they change.)
+    let contexts_of = |tokens: &[TokenLine<'a>]| -> HashSet<&'a str> {
+        let mut set = HashSet::new();
+        let mut last = None;
+        for token in tokens {
+            if last != Some(token.context) {
+                last = Some(token.context);
+                set.insert(token.context);
+            }
+        }
+        set
+    };
+    let (old_contexts, new_contexts) = (contexts_of(old_tokens), contexts_of(new_tokens));
+    let bare = |lines: &[&'a str], tokens: &[TokenLine<'a>], indices: &[usize]| -> Vec<&'a str> {
+        indices
+            .iter()
+            .map(|&i| &lines[i][tokens[i].context.len()..])
+            .collect()
+    };
+    let old_bare = bare(old, old_tokens, &old_changed);
+    let new_bare = bare(new, new_tokens, &new_changed);
+    // (Only content tokens vote, and are counted: ex: not a forwarding
+    // method's `( ) { ; }`, which a different method put where it was has.)
+    let is_content_token = |token: &TokenLine| {
+        matches!(
+            token.effective_class(),
+            TokenClass::Identifier | TokenClass::String | TokenClass::Comment | TokenClass::Text
+        )
+    };
+    let mut sizes: HashMap<&'a str, usize> = HashMap::new();
+    for &i in &old_changed {
+        if is_content_token(&old_tokens[i]) {
+            *sizes.entry(old_tokens[i].context).or_default() += 1;
+        }
+    }
+    let mut votes: HashMap<(&'a str, &'a str), usize> = HashMap::new();
+    for op in diff_token_lines(&old_bare, &new_bare) {
+        if let DiffOp::Equal {
+            old_index,
+            new_index,
+            len,
+        } = op
+        {
+            for j in 0..len {
+                let (old_token, new_token) = (
+                    &old_tokens[old_changed[old_index + j]],
+                    &new_tokens[new_changed[new_index + j]],
+                );
+                let (from, to) = (old_token.context, new_token.context);
+                if from != to
+                    && is_content_token(old_token)
+                    && !new_contexts.contains(from)
+                    && !old_contexts.contains(to)
+                {
+                    *votes.entry((from, to)).or_default() += 1;
+                }
+            }
+        }
+    }
+    // (And at least half of the old context's content tokens agree.)
+    let mut ranked: Vec<((&'a str, &'a str), usize)> = votes
+        .into_iter()
+        .filter(|((from, _), n)| {
+            *n >= MIN_BULK_RENAME_USES && *n * 2 >= sizes.get(from).copied().unwrap_or(0)
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let mut groups: HashMap<&'a str, usize> = HashMap::new();
+    let mut next = 0;
+    for ((from, to), _) in ranked {
+        if !groups.contains_key(from) && !groups.contains_key(to) {
+            groups.insert(from, next);
+            groups.insert(to, next);
+            next += 1;
+        }
+    }
+    groups
+}
+
 /// Pass 1: Diff each file to establish the unchanged tokens and blocks.  With
-/// `InferenceConfig::unify_renames`, a file's bulk renames' names are one
-/// token for its diff (see `changed_name_uses`), and its tokens which the diff
-/// matches but whose names differ evolved.
+/// `InferenceConfig::unify_renames`, a file's renames' names (see
+/// `rename_groups`) and its renamed contexts (see `context_renames`) are one
+/// token for its diff, if that keeps more of its tokens where they were (the
+/// rival models; see below), and its tokens which the diff matches but whose
+/// names differ evolved.
 fn diff_files(state: &mut InferenceState, config: &InferenceConfig) {
     let plain: Vec<Vec<DiffOp>> = state
         .inputs
@@ -1053,12 +1216,24 @@ fn diff_files(state: &mut InferenceState, config: &InferenceConfig) {
             }
             None => HashMap::new(),
         };
-        if !groups.is_empty() {
+        let contexts = match &renamed[file] {
+            Some(_) => context_renames(
+                &input.old_lines,
+                &input.new_lines,
+                &state.old_tokens[file],
+                &state.new_tokens[file],
+                &plain[file],
+            ),
+            None => HashMap::new(),
+        };
+        if !groups.is_empty() || !contexts.is_empty() {
             let unified = |lines: &[&'_ str], tokens: &[TokenLine]| -> Vec<String> {
                 lines
                     .iter()
                     .zip(tokens)
-                    .map(|(line, token)| unify_renames(line, token, &groups).into_owned())
+                    .map(|(line, token)| {
+                        unify_renames(line, token, &groups, &contexts).into_owned()
+                    })
                     .collect()
             };
             let old = unified(&input.old_lines, &state.old_tokens[file]);
@@ -2841,7 +3016,8 @@ mod tests {
     fn test_method_rename_recontexts_body() {
         // Renaming a method changes the context of every token in it, so the
         // diff sees the whole method removed and re-added.  We should see the
-        // body tokens as moved and the name as evolved.
+        // body tokens as moved and the name as evolved.  (Too few content
+        // tokens for a renamed context; see `context_renames`.)
         let mut old = toks("%", "class Foo {");
         old.extend(toks("Foo::bar", "void bar ( ) { mCount = mCount + 1 ; }"));
         old.extend(toks("%", "} ;"));
@@ -2857,6 +3033,42 @@ mod tests {
                 .iter()
                 .all(|r| r.fate != RemovedFate::Extinguished)
         );
+    }
+
+    #[test]
+    fn test_renamed_context_keeps_body() {
+        // (A function renamed where it was, its body kept, as bug 1328180's
+        // Declaration.cpp's `GetValue`, which became
+        // `GetPropertyValueInternal`: its name is in its body once, too few
+        // uses for a rename by uses, but every token's context has it.)
+        let body = "uint32_t count = mEntries . Length ( ) ; for ( uint32_t index = 0 ; index < count ; index ++ ) { AppendEntryValue ( mEntries [ index ] , aResult ) ; } return aResult . IsEmpty ( ) ;";
+        let mut old = toks(
+            "Decl::GetValue",
+            &format!("bool GetValue ( nsAString & aResult ) {{ {} }}", body),
+        );
+        old.extend(toks("Decl::Other", "void Other ( ) { }"));
+        let mut new = toks(
+            "Decl::GetPropertyValueInternal",
+            &format!(
+                "bool GetPropertyValueInternal ( nsAString & aResult ) {{ {} }}",
+                body
+            ),
+        );
+        new.extend(toks("Decl::Other", "void Other ( ) { }"));
+        let inputs = vec![input(FileChangeKind::Modified, &old, &new)];
+        let results = infer_revision(&inputs, &InferenceConfig::default());
+        let summary = summarize(&results[0]);
+        // (The body unchanged where it was, the name evolved.)
+        assert_eq!(&summary[..2], "UE", "{}", summary);
+        assert!(!summary.contains('M'), "{}", summary);
+        let plain = infer_revision(
+            &inputs,
+            &InferenceConfig {
+                unify_renames: false,
+                ..InferenceConfig::default()
+            },
+        );
+        assert!(summarize(&plain[0]).contains('M'));
     }
 
     #[test]

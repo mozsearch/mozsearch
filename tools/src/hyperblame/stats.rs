@@ -104,7 +104,21 @@ pub fn compute_revision_stats(
                 .entry(line.context.to_string())
                 .or_default() += 1;
             let (delta, source) = match *origin {
-                TokenOrigin::Unchanged { .. } => continue,
+                // (A token kept where it was, but whose context was renamed
+                // (see inference's `unify_renames`), is its old context's,
+                // as a moved one is, for symbols' evolutions, though it's no
+                // change of its own: ex: a method renamed, its body kept.)
+                TokenOrigin::Unchanged { old_lineno } => {
+                    let old_line = split_token_line(input.old_lines[old_lineno as usize - 1]);
+                    if old_line.context != line.context {
+                        *correspondences[file]
+                            .entry(line.context.to_string())
+                            .or_default()
+                            .entry((file as u32, old_line.context.to_string()))
+                            .or_default() += 1;
+                    }
+                    continue;
+                }
                 TokenOrigin::Added => (Delta::Added, None),
                 TokenOrigin::Moved {
                     from_file,
@@ -348,6 +362,53 @@ mod tests {
         // (Within the file.)
         assert_eq!(baz.evolved_from_path, None);
         assert_eq!(bar.evolved_into_path, None);
+    }
+
+    #[test]
+    fn test_renamed_context_is_evolution() {
+        // (A method renamed with a body big enough for its context to be
+        // renamed (see inference's `context_renames`): its tokens are kept
+        // where they were, but its symbol evolved.)
+        let body = "uint32_t count = mEntries . Length ( ) ; for ( uint32_t index = 0 ; index < count ; index ++ ) { AppendEntryValue ( mEntries [ index ] , aResult ) ; }";
+        let mut old = toks("Foo", "class Foo {");
+        old.extend(toks(
+            "Foo::bar",
+            &format!("void bar ( nsAString & aResult ) {{ {} }}", body),
+        ));
+        old.extend(toks("Foo", "} ;"));
+        let mut new = toks("Foo", "class Foo {");
+        new.extend(toks(
+            "Foo::baz",
+            &format!("void baz ( nsAString & aResult ) {{ {} }}", body),
+        ));
+        new.extend(toks("Foo", "} ;"));
+        let inputs = vec![FileChangeInput {
+            kind: FileChangeKind::Modified,
+            namespace: "cpp",
+            old_lines: old.iter().map(|s| s.as_str()).collect(),
+            new_lines: new.iter().map(|s| s.as_str()).collect(),
+            handler_moves: false,
+        }];
+        let inferences = infer_revision(&inputs, &InferenceConfig::default());
+        assert!(
+            inferences[0]
+                .origins
+                .iter()
+                .all(|o| !matches!(o, TokenOrigin::Moved { .. }))
+        );
+        let stats = compute_revision_stats(
+            KeyRules::V2,
+            &inputs,
+            &inferences,
+            &[syms(&["Foo", "Foo::bar"])],
+            &[syms(&["Foo", "Foo::baz"])],
+            &[Some("a.cpp")],
+            &[Some("a.cpp")],
+        );
+        let group = &stats.file_groups[0].symbol_deltas;
+        assert_eq!(group["Foo::baz"].change, ChangeKind::Evolved);
+        assert_eq!(group["Foo::baz"].evolved_from.as_deref(), Some("Foo::bar"));
+        assert_eq!(group["Foo::bar"].evolved_into.as_deref(), Some("Foo::baz"));
     }
 
     #[test]
