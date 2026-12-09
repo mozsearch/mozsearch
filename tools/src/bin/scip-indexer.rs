@@ -25,7 +25,6 @@ use tools::file_format::analysis::{
     StructuredSuperInfo, StructuredTag, TargetTag, WithLocation,
 };
 use tools::file_format::analysis_manglings::mangle_file;
-use tools::file_format::config;
 use ustr::{Ustr, UstrMap, UstrSet, ustr};
 
 use tree_sitter::StreamingIterator as _;
@@ -48,19 +47,15 @@ fn create_output_dir(output_file: &Path) -> io::Result<()> {
 
 #[derive(Parser)]
 struct ScipIndexerCli {
-    /// Path to the variable-expanded config file
-    #[clap(value_parser)]
-    config_file: String,
-
-    /// The tree in the config file we're cross-referencing
-    #[clap(value_parser)]
-    tree_name: String,
-
-    /// Platform name if this is per-platform.
+    /// Path to the indexed sources (typically $FILES_ROOT)
     #[arg(long, value_parser)]
-    platform: Option<String>,
+    sources_dir: PathBuf,
 
-    /// rustc analysis directories or scip inputs
+    /// Path to the output directory (typically $INDEX_ROOT/analysis or $INDEX_ROOT/analysis-$PLATFORM)
+    #[arg(long, value_parser)]
+    target_dir: PathBuf,
+
+    /// SCIP input files
     #[arg(value_parser)]
     inputs: Vec<PathBuf>,
 }
@@ -700,11 +695,7 @@ fn analyse_symbol(
     }
 }
 
-fn analyze_using_scip(
-    tree_config: &config::TreeConfig,
-    platform: &Option<String>,
-    scip_file: PathBuf,
-) {
+fn analyze_using_scip(config: &ScipIndexerCli, scip_file: &Path) {
     use protobuf::Message;
     use scip::types::*;
 
@@ -1057,10 +1048,7 @@ fn analyze_using_scip(
         }
     }
 
-    let analysis_root = Path::new(&tree_config.paths.index_path).join(match platform {
-        None => "analysis".to_string(),
-        Some(platform) => format!("analysis-{}", platform),
-    });
+    let analysis_root = &config.target_dir;
 
     // We keep track of what SCIP symbols we have emitted structured records
     // for so we can emit what's leftover at the end.
@@ -1090,11 +1078,11 @@ fn analyze_using_scip(
             }
         };
 
-        let source_fname = tree_config.find_source_file(&doc.relative_path);
+        let source_fname = config.sources_dir.join(&doc.relative_path);
         let source_contents = match std::fs::read(source_fname.clone()) {
             Ok(f) => f,
             Err(_) => {
-                error!("Unable to open source file {}", source_fname);
+                error!("Unable to open source file {:?}", source_fname);
                 continue;
             }
         };
@@ -1611,14 +1599,10 @@ fn main() {
 
     let cli = ScipIndexerCli::parse();
 
-    let tree_name = &cli.tree_name;
-    let cfg = config::load(&cli.config_file, false, Some(tree_name), None, None);
-    let tree_config = cfg.trees.get(tree_name).unwrap();
-
-    for file in cli.inputs {
+    for file in &cli.inputs {
         if file.to_str() == Some("null") {
             continue;
         }
-        analyze_using_scip(tree_config, &cli.platform, file);
+        analyze_using_scip(&cli, file);
     }
 }
