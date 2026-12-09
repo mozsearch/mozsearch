@@ -2854,17 +2854,38 @@ fn add_moved_lines(
                 // the same diff hunk: in the same part of it (see
                 // `split_hunk`), or in a part of another definition's (ex: a
                 // removed definition's lines, which another's replaced
-                // beside them).  But one in a part of the same definition's,
-                // which other changes are between, moved: ex: bug 1416384's
-                // patch 3's nsGlobalWindowInner.h's ToSupports, which the
-                // diff removed after nsGlobalWindow's class, and added
-                // (taking nsGlobalWindowInner) after the old
-                // nsGlobalWindowInner's lines, which it removed too, past a
-                // kept line of theirs.)
+                // beside them), or in a part of the same definition's with
+                // no kept line between them (ex: a function's body replaced
+                // by a shorter one, past a declaration added before it).
+                // But one in a part of the same definition's past a kept
+                // line moved: ex: bug 1416384's patch 3's (part 2b's)
+                // nsGlobalWindowInner.h's ToSupports, which the diff removed after
+                // nsGlobalWindow's class, and added (taking
+                // nsGlobalWindowInner) after the old nsGlobalWindowInner's
+                // lines, which it removed too, past the kept end of theirs.)
                 let in_diff_hunk =
                     |at: &At| at.0 == f && file.hunks[at.1].diff_hunk == hunk.diff_hunk;
-                let same_edit =
-                    |at: &At| in_diff_hunk(at) && (at.1 == h || file.hunks[at.1].def != hunk.def);
+                let past_kept = |at: &At| {
+                    let (Some(old), Some(new)) = (file.hunks[at.1].lines[at.2].old, line.new)
+                    else {
+                        return false;
+                    };
+                    file.hunks
+                        .iter()
+                        .filter(|other| other.diff_hunk == hunk.diff_hunk)
+                        .flat_map(|other| &other.lines)
+                        .filter(|kept| kept.kind == " ")
+                        .any(|kept| match (kept.old, kept.new) {
+                            (Some(k_old), Some(k_new)) => {
+                                (k_old > old && k_new < new) || (k_old < old && k_new > new)
+                            }
+                            _ => false,
+                        })
+                };
+                let same_edit = |at: &At| {
+                    in_diff_hunk(at)
+                        && (at.1 == h || file.hunks[at.1].def != hunk.def || !past_kept(at))
+                };
                 let mut found: BTreeMap<At, u32> = BTreeMap::new();
                 for run in &line.now_tokens {
                     let Some(runs) = removed.get(&(run.commit.as_str(), run.path.as_str())) else {
@@ -7690,7 +7711,12 @@ Binary files img.png and img.png differ
                 "addition",
                 "d:ToSupports",
                 vec![
-                    line(" ", 1979, "", vec![]),
+                    // (Its old nsGlobalWindowInner class's kept end, which
+                    // the addition is past.)
+                    HunkLine {
+                        old: Some(2000),
+                        ..line(" ", 1979, "};", vec![])
+                    },
                     line(
                         "+",
                         1980,
@@ -7739,6 +7765,56 @@ Binary files img.png and img.png differ
         assert!(moving.files[1].hunks[0].folded_into_move);
         assert!(!moving.files[1].hunks[1].folded_into_move);
         assert!(!moving.files[0].hunks[0].folded_into_move);
+
+        // (But not where no kept line is between them: UseWidget's body
+        // replaced by a shorter one, past a declaration added before it, in
+        // one block of changes, as the trydelta tree's f00dfeedbeef's
+        // user.cpp.)
+        let kept = |old: u32, new: u32| HunkLine {
+            old: Some(old),
+            new: Some(new),
+            ..line(" ", 0, "", vec![])
+        };
+        let mut editing = patch("r1", &["w.h"], 1, 1);
+        editing.files[0].hunks = vec![
+            hunk(
+                "removal",
+                "d:UseWidget",
+                vec![
+                    kept(5, 5),
+                    line("-", 6, "int UseWidget() {", vec![run(10, 14)]),
+                    line("-", 7, "  Widget widget(3);", vec![run(15, 20)]),
+                    line("-", 8, "  return widget.Size();", vec![run(21, 28)]),
+                    line("-", 9, "}", vec![run(29, 29)]),
+                ],
+            ),
+            hunk(
+                "declaration",
+                "d:FrobbedSize",
+                vec![line("+", 6, "int FrobbedSize(int aSize);", vec![])],
+            ),
+            hunk(
+                "addition",
+                "d:UseWidget",
+                vec![
+                    line(
+                        "+",
+                        7,
+                        "int UseWidget() { return FrobbedSize(3); }",
+                        vec![run(10, 14), run(21, 21), run(27, 29)],
+                    ),
+                    kept(10, 8),
+                ],
+            ),
+        ];
+        let mut moved = vec![];
+        let mut moved_to = vec![];
+        add_moved_lines(&mut moved, &mut moved_to, &mut editing);
+        assert_eq!(
+            editing.files[0].hunks[2].lines[0].moved, None,
+            "edited where it was"
+        );
+        assert!(moved.is_empty());
     }
 
     #[test]
