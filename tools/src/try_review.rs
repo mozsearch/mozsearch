@@ -79,6 +79,13 @@ pub struct FileDiff {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Hunk {
     pub lines: Vec<HunkLine>,
+    /// For a part of a hunk (see `split_hunk`), the new-side line after its
+    /// lines in the hunk, where its last lines are if they're removed ones
+    /// (see `Hunk::new_range`): ex: a part of only removed lines, between two
+    /// others' changes, which has no new-side line of its own (rather than
+    /// the file's first line, before its hunk's own).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_new: Option<u32>,
 }
 
 /// A line of a hunk: kept (" "), removed ("-"), or added ("+"), with its
@@ -271,7 +278,8 @@ impl Hunk {
         let mut next = None;
         let mut range: Option<(u32, u32)> = None;
         // (Walking back, a removed line's position is the next kept or
-        // added line's, or the last one's plus one.)
+        // added line's, or the one after its lines (`next_new`, for a part
+        // of a hunk), else the last one's plus one.)
         // (Blank lines, preprocessor conditionals and comments aside, unless
         // they're all it changes, as they're beside its code: ex: the
         // `#ifdef` and `#endif` around a function it adds; see `glue_line`.)
@@ -289,7 +297,10 @@ impl Hunk {
                         into.push(new);
                     }
                 }
-                None => into.push(next.unwrap_or_else(|| self.last_new() + 1)),
+                None => into.push(
+                    next.or(self.next_new)
+                        .unwrap_or_else(|| self.last_new() + 1),
+                ),
             }
         }
         if positions.is_empty() {
@@ -680,6 +691,7 @@ fn with_context(hunk: &Hunk, context: usize) -> Vec<Hunk> {
         .into_iter()
         .map(|(start, end)| Hunk {
             lines: hunk.lines[start..=end].to_vec(),
+            ..Default::default()
         })
         .collect()
 }
@@ -1670,6 +1682,7 @@ fn split_hunk(entries: &[OutlineEntry], hunk: &Hunk) -> Vec<Hunk> {
             .min(groups.get(g + 1).map_or(usize::MAX, |next| next.1 - 1));
         parts.push(Hunk {
             lines: hunk.lines[start..=end].to_vec(),
+            next_new: Some(next_new.get(end + 1).copied().unwrap_or(last_new + 1)),
         });
     }
     parts
@@ -2772,7 +2785,9 @@ const MOVED_LINES: usize = 6;
 /// path then and indices; see `TokenRun`), as the token-centric history
 /// follows them where they go (rather than by their text, which the move may
 /// change); a removed line of the same diff hunk (see `ReviewHunk::diff_hunk`,
-/// which `split_hunk` may have split) is an edit, not a move.  Each
+/// which `split_hunk` may have split) is an edit, not a move, but for one in
+/// another of its parts of the same definition, which other changes are
+/// between (see `same_edit`).  Each
 /// hunk's moved lines are grouped by the hunk they came from (consecutive
 /// lines, but for blank ones between them), each group with its lines as
 /// they were there (the removed lines it got its tokens from, and those
@@ -2818,37 +2833,55 @@ fn add_moved_lines(
                     continue;
                 }
                 let total: u32 = line.now_tokens.iter().map(|r| r.last - r.first + 1).sum();
+                // (A removed line is the same edit's as this one if it's in
+                // the same diff hunk: in the same part of it (see
+                // `split_hunk`), or in a part of another definition's (ex: a
+                // removed definition's lines, which another's replaced
+                // beside them).  But one in a part of the same definition's,
+                // which other changes are between, moved: ex: bug 1416384's
+                // patch 3's nsGlobalWindowInner.h's ToSupports, which the
+                // diff removed after nsGlobalWindow's class, and added
+                // (taking nsGlobalWindowInner) after the old
+                // nsGlobalWindowInner's lines, which it removed too, past a
+                // kept line of theirs.)
+                let in_diff_hunk =
+                    |at: &At| at.0 == f && file.hunks[at.1].diff_hunk == hunk.diff_hunk;
+                let same_edit =
+                    |at: &At| in_diff_hunk(at) && (at.1 == h || file.hunks[at.1].def != hunk.def);
                 let mut found: BTreeMap<At, u32> = BTreeMap::new();
                 for run in &line.now_tokens {
                     let Some(runs) = removed.get(&(run.commit.as_str(), run.path.as_str())) else {
                         continue;
                     };
-                    // (Its tokens which its own diff hunk removes are an
-                    // edit's, not a move's, even where another file removes
-                    // them too: a copy's lineage has the same tokens, ex: bug
-                    // 1416384's nsGlobalWindowInner.cpp and
-                    // nsGlobalWindowOuter.cpp, copies of nsGlobalWindow.cpp,
-                    // whose EnsureScriptEnvironment patch 13 edited in one
-                    // and removed from the other at once.)
+                    // (Its tokens which its own diff hunk removes are its
+                    // edit's, or its move's within it, not a move's from
+                    // elsewhere, even where another file removes them too: a
+                    // copy's lineage has the same tokens, ex: bug 1416384's
+                    // nsGlobalWindowInner.cpp and nsGlobalWindowOuter.cpp,
+                    // copies of nsGlobalWindow.cpp, whose
+                    // EnsureScriptEnvironment patch 13 edited in one and
+                    // removed from the other at once; and the two .h files'
+                    // ToSupports, which patch 3 moved within each.)
                     let own: Vec<(u32, u32)> = runs
                         .iter()
-                        .filter(|(_, _, at)| {
-                            at.0 == f && file.hunks[at.1].diff_hunk == hunk.diff_hunk
-                        })
+                        .filter(|(_, _, at)| in_diff_hunk(at))
                         .filter_map(|&(first, last, _)| {
                             let (lo, hi) = (run.first.max(first), run.last.min(last));
                             (lo <= hi).then_some((lo, hi))
                         })
                         .collect();
                     for &(first, last, at) in runs {
-                        if at.0 == f && file.hunks[at.1].diff_hunk == hunk.diff_hunk {
+                        if same_edit(&at) {
                             continue;
                         }
                         let (lo, hi) = (run.first.max(first), run.last.min(last));
                         if lo <= hi {
-                            let edited: u32 = (lo..=hi)
-                                .filter(|i| own.iter().any(|&(a, b)| a <= *i && *i <= b))
-                                .count() as u32;
+                            let edited: u32 = match in_diff_hunk(&at) {
+                                true => 0,
+                                false => (lo..=hi)
+                                    .filter(|i| own.iter().any(|&(a, b)| a <= *i && *i <= b))
+                                    .count() as u32,
+                            };
                             let tokens = hi - lo + 1 - edited;
                             if tokens > 0 {
                                 *found.entry(at).or_default() += tokens;
@@ -7448,6 +7481,159 @@ Binary files img.png and img.png differ
     /// between them, and their words' changes marked against where they were),
     /// but not a same hunk's edit, a line with new tokens, nor a lone `}`.
     #[test]
+    fn test_add_moved_lines_same_definition_parts() {
+        // (A diff hunk's parts (see `split_hunk`): ToSupports's removal,
+        // another definition's, and ToSupports's addition, its line taking
+        // the removed one's tokens but one, past the other's change, as bug
+        // 1416384's patch 3's nsGlobalWindowInner.h's; and v.h, a copy of the
+        // same lineage, which removes the same tokens, as nsGlobalWindowOuter.h
+        // did.)
+        let run = |first: u32, last: u32| TokenRun {
+            commit: "c0".to_string(),
+            path: "w.h".to_string(),
+            first,
+            last,
+        };
+        let line = |kind: &str, n: u32, text: &str, tokens: Vec<TokenRun>| HunkLine {
+            kind: kind.to_string(),
+            old: Some(n).filter(|_| kind != "+"),
+            new: Some(n).filter(|_| kind != "-"),
+            text: text.to_string(),
+            then_tokens: match kind {
+                "-" => tokens.clone(),
+                _ => vec![],
+            },
+            now_tokens: match kind {
+                "+" => tokens,
+                _ => vec![],
+            },
+            ..Default::default()
+        };
+        let hunk = |id: &str, def: &str, lines: Vec<HunkLine>| ReviewHunk {
+            id: id.to_string(),
+            def: Some(def.to_string()),
+            section: Section::Definitions,
+            lines,
+            added: 0,
+            removed: 0,
+            moved: vec![],
+            moved_to: vec![],
+            diff_hunk: 7,
+            expand_before: vec![],
+            expand_after: vec![],
+            beyond_before: 0,
+            beyond_after: 0,
+            continues_before: None,
+            continues_after: None,
+            changed_later: vec![],
+            folded_into_move: false,
+        };
+        let mut moving = patch("r1", &["v.h", "w.h"], 1, 1);
+        moving.files[0].hunks = vec![hunk(
+            "copy",
+            "d:ToSupports",
+            vec![
+                line(
+                    "-",
+                    1987,
+                    "ToSupports(nsGlobalWindow *p)",
+                    vec![run(10, 16)],
+                ),
+                line("-", 1988, "{", vec![run(17, 17)]),
+                line(
+                    "-",
+                    1989,
+                    "  return static_cast<nsIDOMEventTarget*>(p);",
+                    vec![run(18, 27)],
+                ),
+            ],
+        )];
+        moving.files[1].hunks = vec![
+            hunk(
+                "removal",
+                "d:ToSupports",
+                vec![
+                    line(
+                        "-",
+                        1987,
+                        "ToSupports(nsGlobalWindow *p)",
+                        vec![run(10, 16)],
+                    ),
+                    line("-", 1988, "{", vec![run(17, 17)]),
+                    line(
+                        "-",
+                        1989,
+                        "  return static_cast<nsIDOMEventTarget*>(p);",
+                        vec![run(18, 27)],
+                    ),
+                ],
+            ),
+            hunk(
+                "other",
+                "d:Outer",
+                vec![line(
+                    "-",
+                    1999,
+                    "class nsGlobalWindowOuter",
+                    vec![run(40, 42)],
+                )],
+            ),
+            hunk(
+                "addition",
+                "d:ToSupports",
+                vec![
+                    line(" ", 1979, "", vec![]),
+                    line(
+                        "+",
+                        1980,
+                        "ToSupports(nsGlobalWindowInner *p)",
+                        vec![run(10, 12), run(14, 16)],
+                    ),
+                    line("+", 1981, "{", vec![run(17, 17)]),
+                    line(
+                        "+",
+                        1982,
+                        "  return static_cast<nsIDOMEventTarget*>(p);",
+                        vec![run(18, 27)],
+                    ),
+                ],
+            ),
+        ];
+        let mut moved = vec![];
+        let mut moved_to = vec![];
+        add_moved_lines(&mut moved, &mut moved_to, &mut moving);
+        let file = &moving.files[1];
+        assert_eq!(
+            file.hunks[2]
+                .lines
+                .iter()
+                .map(|l| l.moved)
+                .collect::<Vec<_>>(),
+            vec![None, Some(0), Some(0), Some(0)],
+            "moved past the other definition's change, within the diff hunk"
+        );
+        // (From its own file's removal: the copy's tokens are those its diff
+        // hunk removes, so they're not a move's from the copy.)
+        assert_eq!(moved.len(), 1);
+        assert_eq!(
+            (moved[0].path.as_str(), moved[0].first, moved[0].last),
+            ("w.h", 1987, 1989)
+        );
+        assert!(moving.files[0].hunks[0].moved_to.is_empty());
+        let group = &file.hunks[2].moved[0];
+        assert_eq!(
+            group.lines[3].now_html.as_deref(),
+            Some(r#"ToSupports(<mark class="tr-word-added">nsGlobalWindowInner</mark> *p)"#),
+            "its word changed against the removed one"
+        );
+        // (So the removal is folded into the move: see `fold_moved_removals`.)
+        fold_moved_removals(&mut moved, &moved_to, &mut moving);
+        assert!(moving.files[1].hunks[0].folded_into_move);
+        assert!(!moving.files[1].hunks[1].folded_into_move);
+        assert!(!moving.files[0].hunks[0].folded_into_move);
+    }
+
+    #[test]
     fn test_add_moved_lines() {
         let run = |commit: &str, path: &str, first: u32, last: u32| TokenRun {
             commit: commit.to_string(),
@@ -7559,10 +7745,11 @@ Binary files img.png and img.png differ
                 vec![line("+", 9, "  }", vec![run("c2", "a.cpp", 30, 30)])],
             ),
             // (A part of a diff hunk split by definitions, whose line is
-            // an edit of a removed line of another part.)
+            // an edit of a removed line of another part, another
+            // definition's.)
             hunk(
                 "hb3",
-                None,
+                Some("d:new"),
                 vec![line(
                     "+",
                     20,
@@ -7572,7 +7759,7 @@ Binary files img.png and img.png differ
             ),
             hunk(
                 "hb4",
-                None,
+                Some("d:old"),
                 vec![line(
                     "-",
                     20,
@@ -8051,6 +8238,41 @@ Binary files img.png and img.png differ
     }
 
     #[test]
+    fn test_split_hunk_part_without_new_lines() {
+        // (A hunk removing a function and, after it, lines outside any
+        // definition: the latter's part has no context, between the
+        // function's change and the hunk's end, nor new-side lines of its
+        // own.)
+        let diff = "diff --git p.cpp p.cpp
+--- p.cpp
++++ p.cpp
+@@ -1,6 +1,3 @@
+ int A() {
+   return 1;
+ }
+-void Old() {}
+-int gGone;
+-int gAlsoGone;
+";
+        let hunk = &parse_diff(diff)[0].hunks[0];
+        let entries: Vec<OutlineEntry> = serde_json::from_value(json!([
+            {"pretty": "A", "name": "A", "kind": "function", "depth": 0, "status": "unchanged", "lines": [1, 3], "from_lines": [1, 3]},
+            {"pretty": "Old", "name": "Old", "kind": "function", "depth": 0, "status": "removed", "from_lines": [4, 4]},
+        ]))
+        .unwrap();
+        let parts = split_hunk(&entries, hunk);
+        assert_eq!(parts.len(), 2);
+        let gone = &parts[1];
+        assert!(gone.lines.iter().all(|line| line.new.is_none()));
+        // (Its position is where its lines were, after the hunk's last line,
+        // rather than the file's first line, which is A's.)
+        assert_eq!(gone.next_new, Some(4));
+        assert_eq!(gone.new_range(), Some((4, 4)));
+        assert!(hunk_entries(&entries, gone).is_empty());
+        assert_eq!(hunk_entries(&entries, &parts[0]), vec![1]);
+    }
+
+    #[test]
     fn test_split_hunk() {
         // (A hunk changing f's signature, and adding g after it.)
         let diff = "diff --git a.cpp a.cpp
@@ -8195,6 +8417,7 @@ Binary files img.png and img.png differ
                     ..Default::default()
                 })
                 .collect(),
+            ..Default::default()
         };
         // (Changes at 2 and 12, with 2 lines of context: two hunks; at 2 and
         // 5: one.)
