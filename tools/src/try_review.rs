@@ -1081,8 +1081,9 @@ pub struct RemovedSummary {
     pub rest_more: usize,
     /// Its known lines which are boilerplate (license headers and modelines,
     /// by the history's tokens' classes; see `boilerplate_lines`) and didn't
-    /// go elsewhere, which the history never follows from file to file (see
-    /// `hyperblame::inference`'s `detach_foreign_boilerplate`), so that they
+    /// go elsewhere, which the history only follows from file to file into
+    /// verbatim copies (see `hyperblame::inference`'s
+    /// `detach_foreign_boilerplate`), so that they
     /// aren't the rest's, nor counted in the copies' shares: as ranges (the
     /// first `SUMMARY_PLACES`), and how many lines.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -5545,11 +5546,12 @@ fn removed_summary_html(
         }
         and_list(&links)
     };
-    // (Its boilerplate, which is never elsewhere, said so where some of its
-    // lines are.)
+    // (Its boilerplate which isn't elsewhere (which it is only in verbatim
+    // copies; see `hyperblame::inference`'s `detach_foreign_boilerplate`),
+    // said so where some of its lines are.)
     if summary.boilerplate_lines > 0 && summary.elsewhere > 0 {
         html.push_str(&format!(
-            "<p>Its license header ({}) stays its own: the history doesn't follow license headers and modelines from file to file, as so many unrelated files share them.</p>",
+            "<p>Its license header ({}) stays its own: the history only follows license headers and modelines from file to file into verbatim copies, as so many unrelated files share them.</p>",
             range_links(&summary.boilerplate, 0)
         ));
     }
@@ -8618,7 +8620,7 @@ Binary files img.png and img.png differ
             html
         );
         assert!(
-            html.contains(r##"<p>Its license header (<a href="/t/explore/bug/1/source-parent/r2/a.cpp#1-5">lines 1&ndash;5</a>) stays its own: the history doesn't follow license headers and modelines from file to file"##),
+            html.contains(r##"<p>Its license header (<a href="/t/explore/bug/1/source-parent/r2/a.cpp#1-5">lines 1&ndash;5</a>) stays its own: the history only follows license headers and modelines from file to file into verbatim copies"##),
             "{}",
             html
         );

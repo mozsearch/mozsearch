@@ -93,7 +93,8 @@
 //!    added (ex: `case "allTabsMenu-searchTabs":`; see `infer_handler_moves`).
 //! 7. Boilerplate (license headers and modelines) is only its own file's: its
 //!    tokens which the passes above found copied, moved or evolved from
-//!    another file are added (see `detach_foreign_boilerplate`).
+//!    another file are added, but for a verbatim copy's, which are its
+//!    source's (see `detach_foreign_boilerplate`).
 //!
 //! ## Future work
 //!
@@ -197,7 +198,7 @@ pub enum FileChangeKind {
     /// that tokens which were removed from the original file are treated as
     /// moved, and tokens which still exist in the original file (ex: a true
     /// copy) are treated as copied, but boilerplate, which is only its own
-    /// file's (see `detach_foreign_boilerplate`).
+    /// file's, unless it's a verbatim copy (see `detach_foreign_boilerplate`).
     Copied,
 }
 
@@ -1994,11 +1995,17 @@ fn finalize(mut state: InferenceState) -> Vec<FileInference> {
 /// then didn't keep as copies), got those files' tri-license blocks' history,
 /// which in 2014 `dom/indexedDB/ActorsParent.cpp` got with their code, so that
 /// its MPL 2 header's tokens' history began with `layout/build/nsLayoutCID.h`'s
-/// 2001 relicensing.
+/// 2001 relicensing.  But a verbatim copy (see `VERBATIM_COPY_SHARE`) is its
+/// source's, header and all, as its code is: ex: bug 1416384's part 1, which
+/// copied `dom/base/nsGlobalWindow.h` (and .cpp) to nsGlobalWindowInner.h and
+/// nsGlobalWindowOuter.h, whose headers' history began there, rather than
+/// with nsGlobalWindow.h's, as their code's did.
 fn detach_foreign_boilerplate(state: &mut InferenceState) {
     for file in 0..state.inputs.len() {
-        // (A copy's old version is its source's.)
+        // (A copy's old version is its source's, whose boilerplate is a
+        // verbatim copy's, as its own old version's is a file's.)
         let copied = state.inputs[file].kind == FileChangeKind::Copied;
+        let foreign = copied && !is_verbatim_copy(state, file);
         for new_idx in 0..state.origins[file].len() {
             let from = match state.origins[file][new_idx] {
                 TokenOrigin::Added => continue,
@@ -2012,7 +2019,7 @@ fn detach_foreign_boilerplate(state: &mut InferenceState) {
                     old_lineno,
                 } => Some((from_file as usize, old_lineno as usize - 1)),
             };
-            let own = !copied && from.is_none_or(|(from_file, _)| from_file == file);
+            let own = !foreign && from.is_none_or(|(from_file, _)| from_file == file);
             if own || state.new_tokens[file][new_idx].effective_class() != TokenClass::Boilerplate {
                 continue;
             }
@@ -2022,6 +2029,40 @@ fn detach_foreign_boilerplate(state: &mut InferenceState) {
             state.origins[file][new_idx] = TokenOrigin::Added;
         }
     }
+}
+
+/// The least share of a copied file's content tokens (see `PairingSupport`)
+/// which must be unchanged from its source (or moved within it) for it to be
+/// a verbatim copy, whose boilerplate is its source's (see
+/// `detach_foreign_boilerplate`): a file copied to be edited later (ex: bug
+/// 1416384's part 1's copies of nsGlobalWindow.h), rather than one which
+/// git's similarity paired with an unrelated file sharing its header, whose
+/// pairing `pairing::keeps_copy` keeps when most of its content is the
+/// source's, nor a copy edited into something else in the same revision.
+const VERBATIM_COPY_SHARE: f64 = 0.9;
+
+/// Whether a copied file is a verbatim copy of its source (see
+/// `VERBATIM_COPY_SHARE`), by its tokens' origins (but its boilerplate's).
+fn is_verbatim_copy(state: &InferenceState, file: usize) -> bool {
+    let (mut content, mut kept) = (0usize, 0usize);
+    for (token, origin) in state.new_tokens[file].iter().zip(&state.origins[file]) {
+        if !matches!(
+            token.effective_class(),
+            TokenClass::Identifier | TokenClass::String | TokenClass::Comment | TokenClass::Text
+        ) {
+            continue;
+        }
+        content += 1;
+        let from_source = match *origin {
+            TokenOrigin::Unchanged { .. } => true,
+            TokenOrigin::Moved { from_file, .. } => from_file as usize == file,
+            TokenOrigin::Evolved { .. } | TokenOrigin::Added => false,
+        };
+        if from_source {
+            kept += 1;
+        }
+    }
+    content > 0 && kept as f64 >= VERBATIM_COPY_SHARE * content as f64
 }
 
 #[cfg(test)]
@@ -2817,6 +2858,47 @@ mod tests {
                 old_lineno: license.len() as u32 + 1
             }
         );
+
+        // A verbatim copy (see `VERBATIM_COPY_SHARE`): its header is its
+        // source's, as its code is.
+        let source = "void frobnicateWidgets ( int widgetCount , int limit ) { \
+                      log ( widgetCount ) ; return widgetCount * twice ( limit , widgetCount ) ; }";
+        let (old, new) = (code(source), code(source));
+        let inputs = vec![input(FileChangeKind::Copied, &old, &new)];
+        let results = infer_revision(&inputs, &InferenceConfig::default());
+        for (idx, origin) in results[0].origins.iter().enumerate() {
+            assert_eq!(
+                *origin,
+                TokenOrigin::Unchanged {
+                    old_lineno: idx as u32 + 1
+                },
+                "{}",
+                new[idx]
+            );
+        }
+        // (And one edited a little, keeping 11 of its 12 content tokens.)
+        let edited = source.replace("log", "trace");
+        let new = code(&edited);
+        let inputs = vec![input(FileChangeKind::Copied, &old, &new)];
+        let results = infer_revision(&inputs, &InferenceConfig::default());
+        for idx in 0..license.len() {
+            assert!(
+                matches!(results[0].origins[idx], TokenOrigin::Unchanged { .. }),
+                "{}",
+                new[idx]
+            );
+        }
+        // (But not one edited more: 9 of its 12.)
+        let edited = source
+            .replace("log", "trace")
+            .replace("twice", "thrice")
+            .replace("frobnicateWidgets", "wobbleWidgets");
+        let new = code(&edited);
+        let inputs = vec![input(FileChangeKind::Copied, &old, &new)];
+        let results = infer_revision(&inputs, &InferenceConfig::default());
+        for idx in 0..license.len() {
+            assert_eq!(results[0].origins[idx], TokenOrigin::Added, "{}", new[idx]);
+        }
 
         // Code moved from a deleted file to an added one: the code is moved,
         // and the header added, its old tokens extinguished.
