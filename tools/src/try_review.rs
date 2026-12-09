@@ -1423,6 +1423,23 @@ pub struct ReviewHunk {
     pub folded_into_move: bool,
 }
 
+impl ReviewHunk {
+    /// Where it is in its file, to order it among its definition's hunks and
+    /// definitions (see `children_html`): its first new-side line (its
+    /// removed lines before it are there), or for a hunk only removing lines,
+    /// its first old-side line; ex: a hunk whose definition's head it
+    /// replaces (see `merge_replacements`), whose removed lines are first,
+    /// at their old lines (bug 1416384's patch 3's nsGlobalWindowInner.h's
+    /// 263, beside 218), which would have put it after its definition's
+    /// definitions.
+    fn position(&self) -> Option<u32> {
+        self.lines
+            .iter()
+            .find_map(|line| line.new)
+            .or_else(|| self.lines.iter().find_map(|line| line.old))
+    }
+}
+
 /// A stable hash (FNV-1a, 64 bits) of a hunk's changed lines, for its id.
 fn hunk_hash(path: &str, hunk: &Hunk) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
@@ -5809,7 +5826,7 @@ fn file_html(
         // order; hunks and definitions interleave by their first lines.)
         let mut items: Vec<(u32, String)> = vec![];
         for hunk in hunks.iter().filter(|h| h.def.as_deref() == parent) {
-            let first = hunk.lines.iter().find_map(|l| l.new.or(l.old)).unwrap_or(0);
+            let first = hunk.position().unwrap_or(0);
             items.push((
                 first,
                 hunk_html(tree, rev, stack, patch_index, file, hunk, false),
@@ -5837,7 +5854,7 @@ fn file_html(
                     }
                     false
                 })
-                .filter_map(|h| h.lines.iter().find_map(|l| l.new.or(l.old)))
+                .filter_map(|h| h.position())
                 .min()
                 .unwrap_or(order as u32);
             let status = match def.status.as_str() {
@@ -9180,6 +9197,28 @@ Binary files img.png and img.png differ
             row.contains(r#"class="source-line-with-number tr-line tr-added tr-later tr-later-removed tr-moved" data-later="7" data-moved="4""#),
             "{}",
             row
+        );
+    }
+
+    #[test]
+    fn test_hunk_position() {
+        // (A hunk replacing its definition's head: its removed lines first,
+        // at their old lines, are where its added lines are.)
+        let mut head = kind_hunk("h", Some("d:C"), "-", 263, &["class Old : public A,"]);
+        head.lines.extend(
+            kind_hunk("h", None, "+", 218, &["class C : public A,"])
+                .lines
+                .into_iter(),
+        );
+        assert_eq!(head.position(), Some(218));
+        // (So it's before C's methods after it, at 244, rather than after.)
+        assert!(
+            head.position() < kind_hunk("m", None, "+", 244, &["  static C* Cast();"]).position()
+        );
+        // (A hunk only removing lines is at its old lines.)
+        assert_eq!(
+            kind_hunk("r", None, "-", 1985, &["};"]).position(),
+            Some(1985)
         );
     }
 
