@@ -56,9 +56,6 @@ struct ScipIndexerCli {
     #[clap(value_parser)]
     tree_name: String,
 
-    #[arg(long, value_parser)]
-    subtree_name: Option<String>,
-
     /// Platform name if this is per-platform.
     #[arg(long, value_parser)]
     platform: Option<String>,
@@ -485,12 +482,8 @@ struct SymbolAnalysis {
     contributes_to_parent: bool,
 }
 
-fn symbol_name(lang_name: &str, subtree_name: Option<&str>, scip_symbol: &str) -> Ustr {
-    if let Some(subtree_name) = subtree_name {
-        ustr(&format!("S_{}_{}_{}", lang_name, subtree_name, scip_symbol))
-    } else {
-        ustr(&format!("S_{}_{}", lang_name, scip_symbol))
-    }
+fn symbol_name(lang_name: &str, scip_symbol: &str) -> Ustr {
+    ustr(&format!("S_{}_{}", lang_name, scip_symbol))
 }
 
 fn analyse_symbol(
@@ -498,7 +491,6 @@ fn analyse_symbol(
     enclosing: Option<Ustr>,
     lang: &ScipLang,
     lang_name: &str,
-    subtree_name: Option<&str>,
     relative_path: &str,
     doc_name: Option<&str>,
 ) -> SymbolAnalysis {
@@ -685,14 +677,13 @@ fn analyse_symbol(
     // previously used by mozsearch and used as a convention on MDN
     // URLs.
     let pretty = ustr(&pretty_pieces.join("::"));
-    let norm_sym = symbol_name(lang_name, subtree_name, &sym_pieces.join(""));
+    let norm_sym = symbol_name(lang_name, &sym_pieces.join(""));
 
     // Infer a parent sym if it seems to be a slice
     let parent_sym = enclosing.or_else(|| {
         if prev_kind == Some("class") && sym_pieces.len() >= 2 {
             Some(symbol_name(
                 lang_name,
-                subtree_name,
                 &sym_pieces[..sym_pieces.len() - 1].join(""),
             ))
         } else {
@@ -711,7 +702,6 @@ fn analyse_symbol(
 
 fn analyze_using_scip(
     tree_config: &config::TreeConfig,
-    subtree_name: Option<&str>,
     platform: &Option<String>,
     scip_file: PathBuf,
 ) {
@@ -880,7 +870,6 @@ fn analyze_using_scip(
                             None,
                             &lang,
                             lang_name,
-                            subtree_name,
                             &doc.relative_path,
                             None,
                         );
@@ -898,7 +887,6 @@ fn analyze_using_scip(
                     enclosing_symbol,
                     &lang,
                     lang_name,
-                    subtree_name,
                     &doc.relative_path,
                     display_name,
                 );
@@ -919,7 +907,6 @@ fn analyze_using_scip(
                         None,
                         &lang,
                         lang_name,
-                        subtree_name,
                         &doc.relative_path,
                         None,
                     );
@@ -1204,7 +1191,6 @@ fn analyze_using_scip(
                     true,
                     symbol_name(
                         lang_name,
-                        subtree_name,
                         &format!(
                             "{}/#{}",
                             sanitize_symbol(&doc.relative_path),
@@ -1230,15 +1216,8 @@ fn analyze_using_scip(
                         }
                     };
 
-                    let symbol_info = analyse_symbol(
-                        &symbol,
-                        None,
-                        &lang,
-                        lang_name,
-                        subtree_name,
-                        &doc.relative_path,
-                        None,
-                    );
+                    let symbol_info =
+                        analyse_symbol(&symbol, None, &lang, lang_name, &doc.relative_path, None);
 
                     let fake = AnalysisStructured {
                         structured: StructuredTag::Structured,
@@ -1640,11 +1619,6 @@ fn main() {
         if file.to_str() == Some("null") {
             continue;
         }
-        analyze_using_scip(
-            tree_config,
-            cli.subtree_name.as_deref(),
-            &cli.platform,
-            file,
-        );
+        analyze_using_scip(tree_config, &cli.platform, file);
     }
 }
