@@ -8532,9 +8532,11 @@ textarea.monospace {
    (A line a later patch changes: the outer slot's bar.  Purple, 5:1 on
    white and 4.5:1 on the lines' tints (dark: 5.6:1, 4.8:1), for WCAG's 3:1;
    and one a later patch only removes, red (5.4:1, 4.8:1; dark: 5.6:1,
-   4.8:1), its bar dashed, so that it isn't only its color which says so.
-   Not yellow, beside the moved lines' gold: orange and gold were 3.3 apart
-   (ΔE, OKLab) for protanopes; purple and red are 26-28 apart.) */
+   4.8:1), solid as the others are, as dashes were too busy beside the code
+   (its popup's note, and its group's heading, say so in words), but dashed
+   where more contrast is asked for (see below).  Not yellow, beside the
+   moved lines' gold: orange and gold were 3.3 apart (ΔE, OKLab) for
+   protanopes; purple and red are 26-28 apart.) */
 .tr-blame {
   box-sizing: content-box;
   padding-inline-end: 7px;
@@ -8563,7 +8565,7 @@ textarea.monospace {
   --tr-later-bar: linear-gradient(var(--tr-later-color), var(--tr-later-color));
 }
 .tr-later.tr-later-removed {
-  --tr-later-bar: repeating-linear-gradient(to bottom, var(--tr-later-removed-color) 0 4px, transparent 4px 7px);
+  --tr-later-bar: linear-gradient(var(--tr-later-removed-color), var(--tr-later-removed-color));
 }
 
 /* (In a later removal's lines, a line which changed since the hunk's patch,
@@ -8655,7 +8657,7 @@ textarea.monospace {
   font-size: 0.9em;
 }
 .tr-later-removed > .tr-later-head {
-  border-inline-start: 3px dashed var(--tr-later-removed-color);
+  border-inline-start-color: var(--tr-later-removed-color);
 }
 
 /* A review's line's notes, at the top of its blame strip's popup (see
@@ -8677,7 +8679,41 @@ textarea.monospace {
   border-inline-start-color: var(--tr-moved-color);
 }
 .tr-line-note-later-removed {
-  border-inline-start: 3px dashed var(--tr-later-removed-color);
+  border-inline-start-color: var(--tr-later-removed-color);
+}
+
+/* (Where more contrast is asked for, a later removal's bars dashed, so that
+   it isn't only their color which tells them from a later change's: beside
+   its lines, its group's heading and its popup's note, each drawn as the
+   lines' are, so that their dashes are the same.  In forced colors, which
+   drop backgrounds' gradients (and so the lines' bars), the heading's and
+   the note's borders dashed instead.) */
+:root {
+  --tr-later-removed-dashes: repeating-linear-gradient(
+    to bottom,
+    var(--tr-later-removed-color) 0 4px,
+    transparent 4px 7px
+  );
+}
+@media (prefers-contrast: more) {
+  .tr-later.tr-later-removed {
+    --tr-later-bar: var(--tr-later-removed-dashes);
+  }
+  .tr-later-removed > .tr-later-head,
+  .tr-line-note-later-removed {
+    border-inline-start-color: transparent;
+    background-image: var(--tr-later-removed-dashes);
+    background-origin: border-box;
+    background-position: left top;
+    background-size: 3px 100%;
+    background-repeat: no-repeat;
+  }
+}
+@media (forced-colors: active) {
+  .tr-later-removed > .tr-later-head,
+  .tr-line-note-later-removed {
+    border-inline-start-style: dashed;
+  }
 }
 
 /* (On the popup's background, as its commits' are, and their code one block,
