@@ -3039,11 +3039,17 @@ fn add_moved_lines(
                 ..Default::default()
             })
             .collect();
-        // (Its moved lines say so here too, but not the blank ones between
-        // them.)
+        // (Its moved lines say so here too, and the blank lines between
+        // them, which have no tokens to have moved, as a blame strip's blank
+        // lines take their neighbors' commit, but not those between two
+        // moves, which stay apart; see `blank_lines_between`.)
         let index = moved.len();
-        let is_moved = |l: usize| sources.contains_key(&(group.at.0, group.at.1, l));
         let hunk = &patch.files[group.at.0].hunks[group.at.1];
+        let moved_here: BTreeSet<usize> = (group.first..=group.last)
+            .filter(|l| sources.contains_key(&(group.at.0, group.at.1, *l)))
+            .collect();
+        let blank_here = blank_lines_between(&hunk.lines, &moved_here, "+");
+        let is_moved = |l: usize| moved_here.contains(&l) || blank_here.contains(&l);
         let is: Vec<HunkLine> = (group.first..=group.last)
             .map(|l| {
                 let line = &hunk.lines[l];
@@ -3103,8 +3109,10 @@ fn add_moved_lines(
                     .find(|def| def.id == id)
                     .map(|def| def.pretty.clone())
             }),
+            // (Without the blank lines between its lines.)
             lines: here
                 .iter()
+                .filter(|line| !line.text.trim().is_empty())
                 .take(MOVED_LINES)
                 .map(|line| note_line_html(line.now_html.as_ref(), line))
                 .collect(),
@@ -3115,12 +3123,14 @@ fn add_moved_lines(
         let moved_lines: Vec<usize> = (group.first..=group.last)
             .filter(|l| is_moved(*l))
             .collect();
-        let from_lines: Vec<usize> = group
+        let from_lines: BTreeSet<usize> = group
             .sources
             .iter()
             .copied()
             .filter(|&l| from_hunk.lines[l].kind == "-")
             .collect();
+        let from_blank = blank_lines_between(&from_hunk.lines, &from_lines, "-");
+        let from_lines: Vec<usize> = from_lines.union(&from_blank).copied().collect();
         sources_moved.push((group.from, from_lines, moved_to.len()));
         moved_to.push(to);
         moved.push(from.clone());
@@ -3151,6 +3161,35 @@ fn add_moved_lines(
             hunk.moved_to.push(moved_to[index].clone());
         }
     }
+}
+
+/// The lines of `lines` between two of the `marked` ones (indices, ex: a
+/// move's lines in a hunk) which are all blank lines of the kind `kind` ("+"
+/// or "-"), and so are marked with them (ex: a moved function's blank lines,
+/// which have no tokens and so no history of their own); but not lines
+/// before the first or after the last, nor any between two marked lines if
+/// a line between them isn't blank (or isn't of the kind), which keeps two
+/// moves apart (each is marked by itself).
+fn blank_lines_between(
+    lines: &[HunkLine],
+    marked: &BTreeSet<usize>,
+    kind: &str,
+) -> BTreeSet<usize> {
+    let mut blank = BTreeSet::new();
+    let marked: Vec<usize> = marked.iter().copied().collect();
+    for pair in marked.windows(2) {
+        let between = pair[0] + 1..pair[1];
+        if !between.is_empty()
+            && between.clone().all(|l| {
+                lines
+                    .get(l)
+                    .is_some_and(|line| line.kind == kind && line.text.trim().is_empty())
+            })
+        {
+            blank.extend(between);
+        }
+    }
+    blank
 }
 
 /// Folds the hunks of `patch` which only remove lines it moved to other hunks
@@ -6735,6 +6774,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_blank_lines_between() {
+        let line = |kind: &str, text: &str| HunkLine {
+            kind: kind.to_string(),
+            text: text.to_string(),
+            ..Default::default()
+        };
+        let lines = vec![
+            line("+", "a();"),
+            line("+", ""),
+            line("+", "b();"),
+            line("+", "  "),
+            line("+", "c();"),
+            line("+", ""),
+            line("+", "d();"),
+            line(" ", ""),
+            line("+", "e();"),
+        ];
+        // (Not past the last marked line.)
+        let marked: BTreeSet<usize> = [0, 2, 4].into_iter().collect();
+        assert_eq!(
+            blank_lines_between(&lines, &marked, "+"),
+            [1, 3].into_iter().collect()
+        );
+        // (Two moves' lines, each marked by itself: no blank line between
+        // them is either's.)
+        let first: BTreeSet<usize> = [0, 2].into_iter().collect();
+        let second: BTreeSet<usize> = [4, 6].into_iter().collect();
+        assert_eq!(
+            blank_lines_between(&lines, &first, "+"),
+            [1].into_iter().collect()
+        );
+        assert_eq!(
+            blank_lines_between(&lines, &second, "+"),
+            [5].into_iter().collect()
+        );
+        // (A kept blank line keeps them apart, and a non-blank line.)
+        let marked: BTreeSet<usize> = [6, 8].into_iter().collect();
+        assert!(blank_lines_between(&lines, &marked, "+").is_empty());
+        let marked: BTreeSet<usize> = [0, 4].into_iter().collect();
+        assert!(blank_lines_between(&lines, &marked, "+").is_empty());
+    }
+
     /// A change's words which the other side doesn't have are marked in its
     /// lines' HTML (around their tags, whose attributes can have `>`), each
     /// line's words with its own line's; but not a rewrite's, nor a long
@@ -8017,8 +8099,8 @@ Binary files img.png and img.png differ
         };
         assert_eq!(
             lines(1, 0),
-            vec![None, Some(0), None, Some(0), None, None],
-            "b.cpp's lines from A::f moved, but not its blank and new lines"
+            vec![None, Some(0), Some(0), Some(0), None, None],
+            "b.cpp's lines from A::f moved, with the blank line between them, but not its new lines"
         );
         assert_eq!(lines(1, 1), vec![None], "a lone `}}` isn't a move");
         assert_eq!(
@@ -8059,7 +8141,7 @@ Binary files img.png and img.png differ
                 ("-", Some(2), None, None),
                 ("-", Some(3), None, None),
                 ("+", None, Some(2), Some(0)),
-                ("+", None, Some(3), None),
+                ("+", None, Some(3), Some(0)),
                 ("+", None, Some(4), Some(0)),
             ],
             "as they were there, and as they are here"
