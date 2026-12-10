@@ -57,6 +57,14 @@ pub const CACHE_FILE: &str = "stale-anchors.json";
 /// change ids) discards the cache.
 const CACHE_VERSION: u32 = 1;
 
+/// The lookup's version, which changing (ex: when it finds definitions it
+/// didn't) discards the cache's anchors which an older lookup didn't find,
+/// so that they're searched again, but not the others.  (2: revisions
+/// without the spec's source in its format, ex: a CSS spec's before it was
+/// Bikeshed's, are probed for ids in its directory's HTML files; see
+/// `probe_ids`.)
+const LOOKUP_VERSION: u32 = 2;
+
 /// The most tokens of a definition we follow.
 const MAX_TOKENS: usize = 8;
 
@@ -138,8 +146,15 @@ pub struct Entry {
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub struct Cache {
     pub version: u32,
+    /// The lookup's version (see `LOOKUP_VERSION`; 1 if there's none).
+    #[serde(default = "first_lookup")]
+    pub lookup: u32,
     #[serde(default)]
     pub anchors: BTreeMap<String, Entry>,
+}
+
+fn first_lookup() -> u32 {
+    1
 }
 
 impl Cache {
@@ -155,10 +170,16 @@ impl Cache {
             .ok()
             .and_then(|text| serde_json::from_str::<Cache>(&text).ok())
             .filter(|cache| cache.version == CACHE_VERSION);
-        cache.unwrap_or(Cache {
+        let mut cache = cache.unwrap_or(Cache {
             version: CACHE_VERSION,
+            lookup: LOOKUP_VERSION,
             anchors: BTreeMap::new(),
-        })
+        });
+        if cache.lookup < LOOKUP_VERSION {
+            cache.anchors.retain(|_, entry| entry.defined.is_some());
+            cache.lookup = LOOKUP_VERSION;
+        }
+        cache
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -623,6 +644,13 @@ fn probe(
         Some(String::from_utf8_lossy(blob.content()).into_owned())
     };
     let shortname = spec.shortname();
+    // (A revision without the spec's source, ex: a CSS spec's before it was
+    // Bikeshed's, whose `Overview.src.html` had the ids: the ids in its
+    // directory's HTML files.)
+    if read(&source_path).is_none() {
+        let dir = Path::new(&source_path).parent().unwrap_or(Path::new(""));
+        return Some(probe_ids(repo, &tree, dir, anchors));
+    }
     let files: Vec<(String, Vec<Record>)> = match format {
         SpecFormat::Wattsi => {
             let Some(source) = read(&source_path) else {
@@ -690,6 +718,66 @@ fn probe(
         }
     }
     Some(probe)
+}
+
+/// The definitions of `anchors` in a revision's directory `dir` by their ids
+/// (`id=`, or old specs' `<a name=...>`) in its HTML files (`.html`, `.htm`,
+/// `.src`, `.xml`, and the HTML Standard's `source`), those whose names have
+/// "src" first (ex: `Overview.src.html`, rather than the `Overview.html`
+/// generated from it).
+fn probe_ids(repo: &Repository, tree: &git2::Tree, dir: &Path, anchors: &HashSet<String>) -> Probe {
+    lazy_static::lazy_static! {
+        static ref ID: regex::Regex = regex::Regex::new(
+            r#"(?i)\b(?:id|name)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#
+        ).unwrap();
+    }
+    let mut probe = Probe::new();
+    let subtree = if dir.as_os_str().is_empty() {
+        Some(tree.clone())
+    } else {
+        tree.get_path(dir)
+            .ok()
+            .and_then(|entry| repo.find_tree(entry.id()).ok())
+    };
+    let Some(subtree) = subtree else {
+        return probe;
+    };
+    let mut files: Vec<(String, Oid)> = vec![];
+    let _ = subtree.walk(git2::TreeWalkMode::PreOrder, |parent, entry| {
+        let name = entry.name().unwrap_or_default();
+        let lower = name.to_ascii_lowercase();
+        let html = [".html", ".htm", ".src", ".xml"]
+            .iter()
+            .any(|ext| lower.ends_with(ext))
+            || lower == "source";
+        if entry.kind() == Some(git2::ObjectType::Blob) && html {
+            files.push((
+                dir.join(parent).join(name).to_string_lossy().into_owned(),
+                entry.id(),
+            ));
+        }
+        git2::TreeWalkResult::Ok
+    });
+    files.sort_by_key(|(path, _)| (!path.contains("src"), path.clone()));
+    for (path, id) in files {
+        let Ok(blob) = repo.find_blob(id) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(blob.content());
+        let lines = Lines::new(&text);
+        for captures in ID.captures_iter(&text) {
+            let Some(value) = captures.get(1).or(captures.get(2)).or(captures.get(3)) else {
+                continue;
+            };
+            if anchors.contains(value.as_str()) && !probe.contains_key(value.as_str()) {
+                probe.insert(
+                    value.as_str().to_string(),
+                    (path.clone(), lines.location(&value.range())),
+                );
+            }
+        }
+    }
+    probe
 }
 
 /// A directory of a revision written out to a temporary directory, which is
@@ -905,6 +993,63 @@ mod tests {
     }
 
     #[test]
+    fn test_probe_ids() {
+        // (A Bikeshed spec's revision from before it was Bikeshed's: its
+        // directory's HTML files' ids, `Overview.src.html`'s first, and old
+        // `<a name>`s.)
+        let dir = std::env::temp_dir().join(format!("stale-probe-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = Repository::init(&dir).unwrap();
+        let mut index = repo.index().unwrap();
+        for (path, text) in [
+            (
+                "css-x/Overview.html",
+                "<p><dfn id=\"border-top-color\">border-top-color</dfn>\n",
+            ),
+            (
+                "css-x/Overview.src.html",
+                "<h2>X</h2>\n<p>The <dfn id=\"border-top-color\">border-top-color</dfn> and <a name='old-name'></a>.\n",
+            ),
+        ] {
+            let oid = repo.blob(text.as_bytes()).unwrap();
+            let mut entry = git2::IndexEntry {
+                ctime: git2::IndexTime::new(0, 0),
+                mtime: git2::IndexTime::new(0, 0),
+                dev: 0,
+                ino: 0,
+                mode: 0o100644,
+                uid: 0,
+                gid: 0,
+                file_size: text.len() as u32,
+                id: oid,
+                flags: 0,
+                flags_extended: 0,
+                path: path.as_bytes().to_vec(),
+            };
+            entry.flags = path.len() as u16;
+            index.add(&entry).unwrap();
+        }
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::now("t", "t@example.com").unwrap();
+        let rev = repo
+            .commit(Some("HEAD"), &sig, &sig, "old", &tree, &[])
+            .unwrap();
+        let spec: SpecEntry =
+            toml::from_str("name = \"css-x\"\nformat = \"bikeshed\"\nsource = \"Overview.bs\"\n")
+                .unwrap();
+        let anchors: HashSet<String> = ["border-top-color", "old-name", "missing"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let probe = probe(&spec, &SpecsConfig::default(), &repo, rev, &anchors).unwrap();
+        assert_eq!(probe.len(), 2);
+        assert_eq!(probe["border-top-color"].0, "css-x/Overview.src.html");
+        assert_eq!(probe["border-top-color"].1.lineno, 2);
+        assert_eq!(probe["old-name"].0, "css-x/Overview.src.html");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn test_cache() {
         let dir = std::env::temp_dir().join(format!("stale-cache-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -944,6 +1089,17 @@ mod tests {
         cache.save(&path).unwrap();
         let loaded = Cache::load(&path);
         assert_eq!(loaded.anchors, cache.anchors);
+        // An older lookup's anchors which it didn't find are searched again
+        // (but the others aren't).
+        let mut older: Cache =
+            serde_json::from_str(&serde_json::to_string(&cache).unwrap()).unwrap();
+        older.lookup = 1;
+        older.save(&path).unwrap();
+        let reloaded = Cache::load(&path);
+        assert_eq!(reloaded.lookup, LOOKUP_VERSION);
+        assert!(reloaded.anchors.contains_key("SPEC_x_a"));
+        assert!(!reloaded.anchors.contains_key("SPEC_x_never"));
+        cache.save(&path).unwrap();
         // Another version's cache is discarded.
         std::fs::write(
             &path,
