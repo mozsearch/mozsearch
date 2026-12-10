@@ -1237,7 +1237,8 @@ input_file: inputs/fancy/format-symbol/field-layout/platform_specific_field.cpp/
           },
           "jumps": {
             "def": "field-layout/platform_specific_field.cpp#31"
-          }
+          },
+          "return_type_uses": 1
         }
       },
       "platforms": [

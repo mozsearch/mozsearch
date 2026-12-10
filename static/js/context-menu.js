@@ -1937,10 +1937,10 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
           }));
         }
 
-        // A type's fields, globals and functions' (or specs' algorithms')
-        // parameters (see crossref's `field-type-uses`, `var-type-uses` and
-        // `param-type-uses`), if any (see the jumpref's counts), searched by
-        // its symbol.
+        // A type's fields, globals, functions returning it and functions' (or
+        // specs' algorithms') parameters (see crossref's `field-type-uses`,
+        // `var-type-uses`, `return-type-uses` and `param-type-uses`), if any
+        // (see the jumpref's counts), searched by its symbol.
         if (symInfo.field_type_uses > 0) {
           jumpMenuItems.push(new MenuItem({
             html: this.fmt("Fields of type <strong>_</strong>", symInfo.pretty) +
@@ -1955,6 +1955,15 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
             html: this.fmt("Globals of type <strong>_</strong>", symInfo.pretty) +
               ` (${symInfo.var_type_uses})`,
             href: queryUrl(tree, `var-type-sym:${sym}`),
+            icon: "search",
+            section: "symbol-searches",
+          }));
+        }
+        if (symInfo.return_type_uses > 0) {
+          jumpMenuItems.push(new MenuItem({
+            html: this.fmt("Functions returning <strong>_</strong>", symInfo.pretty) +
+              ` (${symInfo.return_type_uses})`,
+            href: queryUrl(tree, `return-type-sym:${sym}`),
             icon: "search",
             section: "symbol-searches",
           }));

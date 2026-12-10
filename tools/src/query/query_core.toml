@@ -456,6 +456,31 @@ args.var-types = true
 [[term.var-type-sym.group.semantic-search]]
 command = "crossref-expand"
 
+# The functions whose return types mention a type (ex: `return-type:Foo` for
+# `already_AddRefed<Foo> Create()`), their definitions and declarations (see
+# crossref-lookup's `--return-types`).
+[term.return-type]
+[[term.return-type.group.semantic-search]]
+command = "search-identifiers"
+args.positional = "$0"
+args.exact-match = true
+args.types-only = true
+[[term.return-type.group.semantic-search]]
+command = "crossref-lookup"
+args.return-types = true
+[[term.return-type.group.semantic-search]]
+command = "crossref-expand"
+
+[term.return-type-sym]
+[[term.return-type-sym.group.semantic-search]]
+command = "search-identifiers"
+args.add-sym = "$0"
+[[term.return-type-sym.group.semantic-search]]
+command = "crossref-lookup"
+args.return-types = true
+[[term.return-type-sym.group.semantic-search]]
+command = "crossref-expand"
+
 # `field-type:` and `param-type:` (and `var-type:`, above) of a symbol, rather
 # than of an identifier's symbols, as the context menu's "Fields of type",
 # "Functions taking" and "Globals of type" search (ex:

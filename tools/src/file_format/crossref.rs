@@ -124,6 +124,23 @@ pub struct CrossrefData {
         rename = "var-type-uses-total"
     )]
     pub var_type_uses_total: Option<usize>,
+    /// The functions whose return types mention this type (at most 1000 of
+    /// them, by symbol), ex: `already_AddRefed<Foo> Create()` for Foo, for
+    /// the query language's `return-type:`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "return-type-uses"
+    )]
+    pub return_type_uses: Option<Vec<Ustr>>,
+    /// How many functions' return types mention this type, if
+    /// `return_type_uses` isn't all of them.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "return-type-uses-total"
+    )]
+    pub return_type_uses_total: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<AnalysisStructured>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

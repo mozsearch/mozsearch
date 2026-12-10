@@ -1,0 +1,1366 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(frb).unwrap()"
+input_file: inputs/web/query/execution/field-type/query__return_type__ipcresult__json
+---
+{
+  "path_kind_results": [
+    {
+      "path_kind": "normal",
+      "file_names": [],
+      "kind_groups": [
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestBasicChild::RecvHello",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestBasic.cpp",
+              "line_spans": [
+                {
+                  "key_line": 15,
+                  "line_range": [
+                    15,
+                    15
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-15\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"15\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_type\" data-symbols=\"T_mozilla::_ipdltest::TestBasicChild\" data-confidences=\"[&quot;concrete&quot;]\">TestBasicChild</span>::<span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest14TestBasicChild9RecvHelloEv\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvHello</mark></span>() {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest",
+                  "contextsym": "NS_mozilla::_ipdltest",
+                  "hits": [
+                    [
+                      26,
+                      35
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresChild::RecvStart",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 423,
+                  "line_range": [
+                    423,
+                    423
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-423\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"423\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest23TestDataStructuresChild9RecvStartEv\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvStart</mark></span>() final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresChild",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresChild",
+                  "hits": [
+                    [
+                      10,
+                      19
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestArrayOfActor",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 72,
+                  "line_range": [
+                    72,
+                    74
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-72\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"72\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent20RecvTestArrayOfActorEO8nsTArrayINS_7NotNullIPNS0_28PTestDataStructuresSubParentEEEEPS7_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestArrayOfActor</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-73\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"73\"></div>\n  <code role=\"cell\" class=\"source-line\">      <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"T_mozilla::NotNull\" data-confidences=\"[&quot;concrete&quot;]\">NotNull</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::PTestDataStructuresSubParent\" data-confidences=\"[&quot;concrete&quot;]\">PTestDataStructuresSubParent</span>*>>&amp;&amp; <span data-symbols=\"V_20dd8f94c74f0d2b_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-74\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"74\"></div>\n  <code role=\"cell\" class=\"source-line\">      <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"T_mozilla::NotNull\" data-confidences=\"[&quot;concrete&quot;]\">NotNull</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::PTestDataStructuresSubParent\" data-confidences=\"[&quot;concrete&quot;]\">PTestDataStructuresSubParent</span>*>>* <span data-symbols=\"V_20dd8f94c74f0d2b_1\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      30
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestArrayOfInt",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 62,
+                  "line_range": [
+                    62,
+                    63
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-62\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"62\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent18RecvTestArrayOfIntEO8nsTArrayIiEPS3_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestArrayOfInt</mark></span>(<span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_reserved\" >int</span>>&amp;&amp; <span data-symbols=\"V_6a2b87e77a185600_0\" data-confidences=\"[&quot;concrete&quot;]\">ia</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-63\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"63\"></div>\n  <code role=\"cell\" class=\"source-line\">                               <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_reserved\" >int</span>>* <span data-symbols=\"V_6a2b87e77a185600_1\" data-confidences=\"[&quot;concrete&quot;]\">oa</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      28
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestArrayOfUnion",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 92,
+                  "line_range": [
+                    92,
+                    93
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-92\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"92\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent20RecvTestArrayOfUnionEO8nsTArrayINS_4_foo9IntDoubleEEPS5_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestArrayOfUnion</mark></span>(<span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDouble\" data-confidences=\"[&quot;concrete&quot;]\">IntDouble</span>>&amp;&amp; <span data-symbols=\"V_c486c303fb728415_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-93\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"93\"></div>\n  <code role=\"cell\" class=\"source-line\">                                 <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDouble\" data-confidences=\"[&quot;concrete&quot;]\">IntDouble</span>>* <span data-symbols=\"V_c486c303fb728415_1\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      30
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestArrayOfUnionWithActors",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 193,
+                  "line_range": [
+                    193,
+                    194
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-193\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"193\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent30RecvTestArrayOfUnionWithActorsEO8nsTArrayINS_4_foo6ActorsEEPS5_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestArrayOfUnionWithActors</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-194\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"194\"></div>\n  <code role=\"cell\" class=\"source-line\">      <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>>&amp;&amp; <span data-symbols=\"V_6dd22564cf65ca17_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>, <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>>* <span data-symbols=\"V_6dd22564cf65ca17_1\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      40
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestArrayOfUnionWithArray",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 131,
+                  "line_range": [
+                    131,
+                    133
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-131\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"131\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent29RecvTestArrayOfUnionWithArrayEO8nsTArrayINS_4_foo15IntDoubleArraysEEPS5_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestArrayOfUnionWithArray</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-132\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"132\"></div>\n  <code role=\"cell\" class=\"source-line\">      <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>>&amp;&amp; <span data-symbols=\"V_0e7bc0cad9e453f0_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-133\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"133\"></div>\n  <code role=\"cell\" class=\"source-line\">      <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>>* <span data-symbols=\"V_0e7bc0cad9e453f0_1\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      39
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestArrayOfUnions",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 236,
+                  "line_range": [
+                    236,
+                    237
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-236\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"236\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent21RecvTestArrayOfUnionsEO8nsTArrayINS_4_foo6UnionsEEPS5_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestArrayOfUnions</mark></span>(<span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>>&amp;&amp; <span data-symbols=\"V_a26a15eaeb135f9a_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-237\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"237\"></div>\n  <code role=\"cell\" class=\"source-line\">                                  <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>>* <span data-symbols=\"V_a26a15eaeb135f9a_1\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      31
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestNsIntRegion",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 392,
+                  "line_range": [
+                    392,
+                    392
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-392\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"392\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent19RecvTestNsIntRegionEO8nsTArrayINS_3gfx14IntRegionTypedINS3_12UnknownUnitsEEEE\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestNsIntRegion</mark></span>(<span class=\"syn_type\" data-symbols=\"TA_RegionArray\" data-confidences=\"[&quot;concrete&quot;]\">RegionArray</span>&amp;&amp; <span data-symbols=\"V_03c56f2164d5b4b5_0\" data-confidences=\"[&quot;concrete&quot;]\">ra</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      29
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestStruct",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 257,
+                  "line_range": [
+                    257,
+                    257
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-257\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"257\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent14RecvTestStructERKNS_4_foo10SIntDoubleEPS3_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestStruct</mark></span>(<span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::SIntDouble\" data-confidences=\"[&quot;concrete&quot;]\">SIntDouble</span>&amp; <span data-symbols=\"V_45628f3a3f0fa613_0\" data-confidences=\"[&quot;concrete&quot;]\">i</span>, <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::SIntDouble\" data-confidences=\"[&quot;concrete&quot;]\">SIntDouble</span>* <span data-symbols=\"V_45628f3a3f0fa613_1\" data-confidences=\"[&quot;concrete&quot;]\">o</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      24
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestStructWithActor",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 158,
+                  "line_range": [
+                    158,
+                    159
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-158\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"158\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent23RecvTestStructWithActorERKNS_4_foo12ActorWrapperEPS3_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestStructWithActor</mark></span>(<span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::ActorWrapper\" data-confidences=\"[&quot;concrete&quot;]\">ActorWrapper</span>&amp; <span data-symbols=\"V_8a7039445af50ecb_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-159\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"159\"></div>\n  <code role=\"cell\" class=\"source-line\">                                    <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::ActorWrapper\" data-confidences=\"[&quot;concrete&quot;]\">ActorWrapper</span>* <span data-symbols=\"V_8a7039445af50ecb_1\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      33
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestStructWithActors",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 285,
+                  "line_range": [
+                    285,
+                    286
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-285\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"285\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent24RecvTestStructWithActorsERKNS_4_foo7SActorsEPS3_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestStructWithActors</mark></span>(<span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::SActors\" data-confidences=\"[&quot;concrete&quot;]\">SActors</span>&amp; <span data-symbols=\"V_c16e9f0a461ed3bc_0\" data-confidences=\"[&quot;concrete&quot;]\">i</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-286\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"286\"></div>\n  <code role=\"cell\" class=\"source-line\">                                     <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::SActors\" data-confidences=\"[&quot;concrete&quot;]\">SActors</span>* <span data-symbols=\"V_c16e9f0a461ed3bc_1\" data-confidences=\"[&quot;concrete&quot;]\">o</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      34
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestStructWithArrays",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 264,
+                  "line_range": [
+                    264,
+                    265
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-264\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"264\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent24RecvTestStructWithArraysERKNS_4_foo16SIntDoubleArraysEPS3_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestStructWithArrays</mark></span>(<span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::SIntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">SIntDoubleArrays</span>&amp; <span data-symbols=\"V_0cad1bf081f30e46_0\" data-confidences=\"[&quot;concrete&quot;]\">i</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-265\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"265\"></div>\n  <code role=\"cell\" class=\"source-line\">                                     <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::SIntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">SIntDoubleArrays</span>* <span data-symbols=\"V_0cad1bf081f30e46_1\" data-confidences=\"[&quot;concrete&quot;]\">o</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      34
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestStructWithUnions",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 359,
+                  "line_range": [
+                    359,
+                    360
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-359\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"359\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent24RecvTestStructWithUnionsERKNS_4_foo10WithUnionsEPS3_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestStructWithUnions</mark></span>(<span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithUnions\" data-confidences=\"[&quot;concrete&quot;]\">WithUnions</span>&amp; <span data-symbols=\"V_0d5f5b81627b7489_0\" data-confidences=\"[&quot;concrete&quot;]\">i</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-360\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"360\"></div>\n  <code role=\"cell\" class=\"source-line\">                                     <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithUnions\" data-confidences=\"[&quot;concrete&quot;]\">WithUnions</span>* <span data-symbols=\"V_0d5f5b81627b7489_1\" data-confidences=\"[&quot;concrete&quot;]\">o</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      34
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestStructs",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 301,
+                  "line_range": [
+                    301,
+                    301
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-301\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"301\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent15RecvTestStructsERKNS_4_foo7StructsEPS3_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestStructs</mark></span>(<span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Structs\" data-confidences=\"[&quot;concrete&quot;]\">Structs</span>&amp; <span data-symbols=\"V_63e8b6c696f05272_0\" data-confidences=\"[&quot;concrete&quot;]\">i</span>, <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Structs\" data-confidences=\"[&quot;concrete&quot;]\">Structs</span>* <span data-symbols=\"V_63e8b6c696f05272_1\" data-confidences=\"[&quot;concrete&quot;]\">o</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      25
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestUnion",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 81,
+                  "line_range": [
+                    81,
+                    82
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-81\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"81\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent13RecvTestUnionERKNS_4_foo9IntDoubleES5_PS3_S6_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestUnion</mark></span>(<span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDouble\" data-confidences=\"[&quot;concrete&quot;]\">IntDouble</span>&amp; <span data-symbols=\"V_2838319102287bd2_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>, <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDouble\" data-confidences=\"[&quot;concrete&quot;]\">IntDouble</span>&amp; <span data-symbols=\"V_2838319102287bd2_1\" data-confidences=\"[&quot;concrete&quot;]\">i2</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-82\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"82\"></div>\n  <code role=\"cell\" class=\"source-line\">                          <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDouble\" data-confidences=\"[&quot;concrete&quot;]\">IntDouble</span>* <span data-symbols=\"V_2838319102287bd2_2\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>, <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDouble\" data-confidences=\"[&quot;concrete&quot;]\">IntDouble</span>* <span data-symbols=\"V_2838319102287bd2_3\" data-confidences=\"[&quot;concrete&quot;]\">o2</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      23
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestUnionWithActors",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 169,
+                  "line_range": [
+                    169,
+                    171
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-169\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"169\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent23RecvTestUnionWithActorsERKNS_4_foo6ActorsES5_S5_PS3_S6_S6_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestUnionWithActors</mark></span>(<span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>&amp; <span data-symbols=\"V_32071731ee24e4bd_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>, <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>&amp; <span data-symbols=\"V_32071731ee24e4bd_1\" data-confidences=\"[&quot;concrete&quot;]\">i2</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-170\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"170\"></div>\n  <code role=\"cell\" class=\"source-line\">                                    <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>&amp; <span data-symbols=\"V_32071731ee24e4bd_2\" data-confidences=\"[&quot;concrete&quot;]\">i3</span>, <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>* <span data-symbols=\"V_32071731ee24e4bd_3\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>, <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>* <span data-symbols=\"V_32071731ee24e4bd_4\" data-confidences=\"[&quot;concrete&quot;]\">o2</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-171\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"171\"></div>\n  <code role=\"cell\" class=\"source-line\">                                    <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>* <span data-symbols=\"V_32071731ee24e4bd_5\" data-confidences=\"[&quot;concrete&quot;]\">o3</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      33
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestUnionWithArray",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 105,
+                  "line_range": [
+                    105,
+                    109
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-105\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"105\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent22RecvTestUnionWithArrayERKNS_4_foo15IntDoubleArraysES5_S5_PS3_S6_S6_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestUnionWithArray</mark></span>(<span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>&amp; <span data-symbols=\"V_9902fa8b54e84019_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-106\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"106\"></div>\n  <code role=\"cell\" class=\"source-line\">                                   <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>&amp; <span data-symbols=\"V_9902fa8b54e84019_1\" data-confidences=\"[&quot;concrete&quot;]\">i2</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-107\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"107\"></div>\n  <code role=\"cell\" class=\"source-line\">                                   <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>&amp; <span data-symbols=\"V_9902fa8b54e84019_2\" data-confidences=\"[&quot;concrete&quot;]\">i3</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-108\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"108\"></div>\n  <code role=\"cell\" class=\"source-line\">                                   <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>* <span data-symbols=\"V_9902fa8b54e84019_3\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>, <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>* <span data-symbols=\"V_9902fa8b54e84019_4\" data-confidences=\"[&quot;concrete&quot;]\">o2</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-109\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"109\"></div>\n  <code role=\"cell\" class=\"source-line\">                                   <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>* <span data-symbols=\"V_9902fa8b54e84019_5\" data-confidences=\"[&quot;concrete&quot;]\">o3</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      32
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestUnionWithCxx",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 386,
+                  "line_range": [
+                    386,
+                    386
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-386\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"386\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent20RecvTestUnionWithCxxEO8nsTArrayINS_4_foo2OpEE\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestUnionWithCxx</mark></span>(<span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Op\" data-confidences=\"[&quot;concrete&quot;]\">Op</span>>&amp;&amp; <span data-symbols=\"V_81864ef1fb4d0403_0\" data-confidences=\"[&quot;concrete&quot;]\">sa</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      30
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestUnionWithStructs",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 321,
+                  "line_range": [
+                    321,
+                    325
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-321\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"321\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent24RecvTestUnionWithStructsERKNS_4_foo11WithStructsES5_S5_S5_S5_PS3_S6_S6_S6_S6_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestUnionWithStructs</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-322\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"322\"></div>\n  <code role=\"cell\" class=\"source-line\">      <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>&amp; <span data-symbols=\"V_ec71c4669eb93950_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>, <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>&amp; <span data-symbols=\"V_ec71c4669eb93950_1\" data-confidences=\"[&quot;concrete&quot;]\">i2</span>, <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>&amp; <span data-symbols=\"V_ec71c4669eb93950_2\" data-confidences=\"[&quot;concrete&quot;]\">i3</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-323\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"323\"></div>\n  <code role=\"cell\" class=\"source-line\">      <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>&amp; <span data-symbols=\"V_ec71c4669eb93950_3\" data-confidences=\"[&quot;concrete&quot;]\">i4</span>, <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>&amp; <span data-symbols=\"V_ec71c4669eb93950_4\" data-confidences=\"[&quot;concrete&quot;]\">i5</span>, <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>* <span data-symbols=\"V_ec71c4669eb93950_5\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-324\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"324\"></div>\n  <code role=\"cell\" class=\"source-line\">      <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>* <span data-symbols=\"V_ec71c4669eb93950_6\" data-confidences=\"[&quot;concrete&quot;]\">o2</span>, <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>* <span data-symbols=\"V_ec71c4669eb93950_7\" data-confidences=\"[&quot;concrete&quot;]\">o3</span>, <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>* <span data-symbols=\"V_ec71c4669eb93950_8\" data-confidences=\"[&quot;concrete&quot;]\">o4</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-325\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"325\"></div>\n  <code role=\"cell\" class=\"source-line\">      <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>* <span data-symbols=\"V_ec71c4669eb93950_9\" data-confidences=\"[&quot;concrete&quot;]\">o5</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      34
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::TestDataStructuresParent::RecvTestUnions",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "ipdl/TestDataStructures.cpp",
+              "line_spans": [
+                {
+                  "key_line": 211,
+                  "line_range": [
+                    211,
+                    213
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-211\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"211\"></div>\n  <code role=\"cell\" class=\"source-line\">  <span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24TestDataStructuresParent14RecvTestUnionsERKNS_4_foo6UnionsES5_S5_S5_PS3_S6_S6_S6_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestUnions</mark></span>(<span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>&amp; <span data-symbols=\"V_43dee377c1268ddb_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>, <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>&amp; <span data-symbols=\"V_43dee377c1268ddb_1\" data-confidences=\"[&quot;concrete&quot;]\">i2</span>, <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>&amp; <span data-symbols=\"V_43dee377c1268ddb_2\" data-confidences=\"[&quot;concrete&quot;]\">i3</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-212\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"212\"></div>\n  <code role=\"cell\" class=\"source-line\">                           <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>&amp; <span data-symbols=\"V_43dee377c1268ddb_3\" data-confidences=\"[&quot;concrete&quot;]\">i4</span>, <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>* <span data-symbols=\"V_43dee377c1268ddb_4\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>, <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>* <span data-symbols=\"V_43dee377c1268ddb_5\" data-confidences=\"[&quot;concrete&quot;]\">o2</span>, <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>* <span data-symbols=\"V_43dee377c1268ddb_6\" data-confidences=\"[&quot;concrete&quot;]\">o3</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-213\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"213\"></div>\n  <code role=\"cell\" class=\"source-line\">                           <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>* <span data-symbols=\"V_43dee377c1268ddb_7\" data-confidences=\"[&quot;concrete&quot;]\">o4</span>) final override {\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::TestDataStructuresParent",
+                  "hits": [
+                    [
+                      10,
+                      24
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Declarations",
+          "pretty": "mozilla::_ipdltest::TestBasicChild::RecvHello",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "mozilla/_ipdltest/TestBasicChild.h",
+              "line_spans": [
+                {
+                  "key_line": 16,
+                  "line_range": [
+                    16,
+                    16
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-16\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"16\"></div>\n  <code role=\"cell\" class=\"source-line\">  mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest14TestBasicChild9RecvHelloEv\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvHello</mark></span>();\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::TestBasicChild",
+                  "contextsym": "T_mozilla::_ipdltest::TestBasicChild",
+                  "hits": [
+                    [
+                      24,
+                      33
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path_kind": "generated",
+      "file_names": [],
+      "kind_groups": [
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresChild::RecvPTestDataStructuresSubConstructor",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipdl/PTestDataStructuresChild.cpp",
+              "line_spans": [
+                {
+                  "key_line": 28,
+                  "line_range": [
+                    28,
+                    30
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-28\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"28\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >auto</span> <span class=\"syn_type\" data-symbols=\"T_mozilla::_ipdltest::PTestDataStructuresChild\" data-confidences=\"[&quot;concrete&quot;]\">PTestDataStructuresChild</span>::<span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24PTestDataStructuresChild37RecvPTestDataStructuresSubConstructorEPNS0_27PTestDataStructuresSubChildERKi\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvPTestDataStructuresSubConstructor</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-29\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"29\"></div>\n  <code role=\"cell\" class=\"source-line\">        <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresChild::PTestDataStructuresSubChild\" data-confidences=\"[&quot;concrete&quot;]\">PTestDataStructuresSubChild</span>* <span data-symbols=\"V_8302e1bb0d3ce2b1_0\" data-confidences=\"[&quot;concrete&quot;]\">actor</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-30\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"30\"></div>\n  <code role=\"cell\" class=\"source-line\">        <span class=\"syn_reserved\" >const</span> <span class=\"syn_reserved\" >int</span>&amp; <span data-symbols=\"V_8302e1bb0d3ce2b1_1\" data-confidences=\"[&quot;concrete&quot;]\">i</span>) -> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest",
+                  "contextsym": "NS_mozilla::_ipdltest",
+                  "hits": [
+                    [
+                      31,
+                      68
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresChild::RecvStart",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresChild.h",
+              "line_spans": [
+                {
+                  "key_line": 108,
+                  "line_range": [
+                    107,
+                    108
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-107\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"107\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-108\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"108\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24PTestDataStructuresChild9RecvStartEv\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvStart</mark></span>() = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresChild",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresChild",
+                  "hits": [
+                    [
+                      0,
+                      9
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestArrayOfActor",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 112,
+                  "line_range": [
+                    111,
+                    114
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-111\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"111\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-112\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"112\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent20RecvTestArrayOfActorEO8nsTArrayINS_7NotNullIPNS0_28PTestDataStructuresSubParentEEEEPS7_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestArrayOfActor</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-113\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"113\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;mozilla::<span class=\"syn_type\" data-symbols=\"T_mozilla::NotNull\" data-confidences=\"[&quot;concrete&quot;]\">NotNull</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::PTestDataStructuresSubParent\" data-confidences=\"[&quot;concrete&quot;]\">PTestDataStructuresSubParent</span>*>>&amp;&amp; <span data-symbols=\"V_95dd00961ac86494_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-114\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"114\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;mozilla::<span class=\"syn_type\" data-symbols=\"T_mozilla::NotNull\" data-confidences=\"[&quot;concrete&quot;]\">NotNull</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::PTestDataStructuresSubParent\" data-confidences=\"[&quot;concrete&quot;]\">PTestDataStructuresSubParent</span>*>>* <span data-symbols=\"V_95dd00961ac86494_1\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      20
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestArrayOfInt",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 108,
+                  "line_range": [
+                    107,
+                    110
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-107\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"107\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-108\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"108\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent18RecvTestArrayOfIntEO8nsTArrayIiEPS3_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestArrayOfInt</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-109\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"109\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_reserved\" >int</span>>&amp;&amp; <span data-symbols=\"V_a26969aed071e22d_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-110\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"110\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_reserved\" >int</span>>* <span data-symbols=\"V_a26969aed071e22d_1\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      18
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestArrayOfUnion",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 122,
+                  "line_range": [
+                    121,
+                    124
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-121\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"121\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-122\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"122\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent20RecvTestArrayOfUnionEO8nsTArrayINS_4_foo9IntDoubleEEPS5_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestArrayOfUnion</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-123\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"123\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDouble\" data-confidences=\"[&quot;concrete&quot;]\">IntDouble</span>>&amp;&amp; <span data-symbols=\"V_787d3437fc518c60_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-124\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"124\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDouble\" data-confidences=\"[&quot;concrete&quot;]\">IntDouble</span>>* <span data-symbols=\"V_787d3437fc518c60_1\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      20
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestArrayOfUnionWithActors",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 150,
+                  "line_range": [
+                    149,
+                    152
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-149\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"149\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-150\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"150\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent30RecvTestArrayOfUnionWithActorsEO8nsTArrayINS_4_foo6ActorsEEPS5_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestArrayOfUnionWithActors</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-151\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"151\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>>&amp;&amp; <span data-symbols=\"V_642f4e8f45052944_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-152\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"152\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>>* <span data-symbols=\"V_642f4e8f45052944_1\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      30
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestArrayOfUnionWithArray",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 134,
+                  "line_range": [
+                    133,
+                    136
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-133\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"133\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-134\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"134\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent29RecvTestArrayOfUnionWithArrayEO8nsTArrayINS_4_foo15IntDoubleArraysEEPS5_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestArrayOfUnionWithArray</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-135\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"135\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>>&amp;&amp; <span data-symbols=\"V_4fd89d869da40f71_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-136\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"136\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>>* <span data-symbols=\"V_4fd89d869da40f71_1\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      29
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestArrayOfUnions",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 164,
+                  "line_range": [
+                    163,
+                    166
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-163\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"163\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-164\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"164\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent21RecvTestArrayOfUnionsEO8nsTArrayINS_4_foo6UnionsEEPS5_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestArrayOfUnions</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-165\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"165\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>>&amp;&amp; <span data-symbols=\"V_6f1f8021d9d621f7_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-166\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"166\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>>* <span data-symbols=\"V_6f1f8021d9d621f7_1\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      21
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestNsIntRegion",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 202,
+                  "line_range": [
+                    201,
+                    202
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-201\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"201\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-202\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"202\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent19RecvTestNsIntRegionEO8nsTArrayINS_3gfx14IntRegionTypedINS3_12UnknownUnitsEEEE\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestNsIntRegion</mark></span>(<span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::nsIntRegion\" data-confidences=\"[&quot;concrete&quot;]\">nsIntRegion</span>>&amp;&amp; <span data-symbols=\"V_d24bb6ae9e31f37a_0\" data-confidences=\"[&quot;concrete&quot;]\">ops</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      19
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestStruct",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 168,
+                  "line_range": [
+                    167,
+                    170
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-167\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"167\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-168\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"168\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent14RecvTestStructERKNS_4_foo10SIntDoubleEPS3_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestStruct</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-169\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"169\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::SIntDouble\" data-confidences=\"[&quot;concrete&quot;]\">SIntDouble</span>&amp; <span data-symbols=\"V_c9aff968d698e28a_0\" data-confidences=\"[&quot;concrete&quot;]\">i</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-170\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"170\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::SIntDouble\" data-confidences=\"[&quot;concrete&quot;]\">SIntDouble</span>* <span data-symbols=\"V_c9aff968d698e28a_1\" data-confidences=\"[&quot;concrete&quot;]\">o</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      14
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestStructWithActor",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 138,
+                  "line_range": [
+                    137,
+                    140
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-137\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"137\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-138\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"138\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent23RecvTestStructWithActorERKNS_4_foo12ActorWrapperEPS3_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestStructWithActor</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-139\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"139\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::ActorWrapper\" data-confidences=\"[&quot;concrete&quot;]\">ActorWrapper</span>&amp; <span data-symbols=\"V_5fc7e5a3bded45a0_0\" data-confidences=\"[&quot;concrete&quot;]\">a1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-140\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"140\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::ActorWrapper\" data-confidences=\"[&quot;concrete&quot;]\">ActorWrapper</span>* <span data-symbols=\"V_5fc7e5a3bded45a0_1\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      23
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestStructWithActors",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 176,
+                  "line_range": [
+                    175,
+                    178
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-175\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"175\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-176\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"176\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent24RecvTestStructWithActorsERKNS_4_foo7SActorsEPS3_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestStructWithActors</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-177\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"177\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::SActors\" data-confidences=\"[&quot;concrete&quot;]\">SActors</span>&amp; <span data-symbols=\"V_a4779414c1bc7885_0\" data-confidences=\"[&quot;concrete&quot;]\">i</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-178\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"178\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::SActors\" data-confidences=\"[&quot;concrete&quot;]\">SActors</span>* <span data-symbols=\"V_a4779414c1bc7885_1\" data-confidences=\"[&quot;concrete&quot;]\">o</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      24
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestStructWithArrays",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 172,
+                  "line_range": [
+                    171,
+                    174
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-171\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"171\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-172\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"172\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent24RecvTestStructWithArraysERKNS_4_foo16SIntDoubleArraysEPS3_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestStructWithArrays</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-173\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"173\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::SIntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">SIntDoubleArrays</span>&amp; <span data-symbols=\"V_4ede07c8962b428f_0\" data-confidences=\"[&quot;concrete&quot;]\">i</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-174\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"174\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::SIntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">SIntDoubleArrays</span>* <span data-symbols=\"V_4ede07c8962b428f_1\" data-confidences=\"[&quot;concrete&quot;]\">o</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      24
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestStructWithUnions",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 196,
+                  "line_range": [
+                    195,
+                    198
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-195\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"195\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-196\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"196\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent24RecvTestStructWithUnionsERKNS_4_foo10WithUnionsEPS3_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestStructWithUnions</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-197\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"197\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithUnions\" data-confidences=\"[&quot;concrete&quot;]\">WithUnions</span>&amp; <span data-symbols=\"V_c5b971729c550bd4_0\" data-confidences=\"[&quot;concrete&quot;]\">i</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-198\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"198\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithUnions\" data-confidences=\"[&quot;concrete&quot;]\">WithUnions</span>* <span data-symbols=\"V_c5b971729c550bd4_1\" data-confidences=\"[&quot;concrete&quot;]\">o</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      24
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestStructs",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 180,
+                  "line_range": [
+                    179,
+                    182
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-179\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"179\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-180\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"180\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent15RecvTestStructsERKNS_4_foo7StructsEPS3_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestStructs</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-181\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"181\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Structs\" data-confidences=\"[&quot;concrete&quot;]\">Structs</span>&amp; <span data-symbols=\"V_1612110d398bff5d_0\" data-confidences=\"[&quot;concrete&quot;]\">i</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-182\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"182\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Structs\" data-confidences=\"[&quot;concrete&quot;]\">Structs</span>* <span data-symbols=\"V_1612110d398bff5d_1\" data-confidences=\"[&quot;concrete&quot;]\">o</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      15
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestUnion",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 116,
+                  "line_range": [
+                    115,
+                    120
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-115\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"115\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-116\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"116\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent13RecvTestUnionERKNS_4_foo9IntDoubleES5_PS3_S6_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestUnion</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-117\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"117\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDouble\" data-confidences=\"[&quot;concrete&quot;]\">IntDouble</span>&amp; <span data-symbols=\"V_e2b212e2b5f64ea5_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-118\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"118\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDouble\" data-confidences=\"[&quot;concrete&quot;]\">IntDouble</span>&amp; <span data-symbols=\"V_e2b212e2b5f64ea5_1\" data-confidences=\"[&quot;concrete&quot;]\">i2</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-119\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"119\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDouble\" data-confidences=\"[&quot;concrete&quot;]\">IntDouble</span>* <span data-symbols=\"V_e2b212e2b5f64ea5_2\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-120\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"120\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDouble\" data-confidences=\"[&quot;concrete&quot;]\">IntDouble</span>* <span data-symbols=\"V_e2b212e2b5f64ea5_3\" data-confidences=\"[&quot;concrete&quot;]\">o2</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      13
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestUnionWithActors",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 142,
+                  "line_range": [
+                    141,
+                    148
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-141\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"141\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-142\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"142\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent23RecvTestUnionWithActorsERKNS_4_foo6ActorsES5_S5_PS3_S6_S6_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestUnionWithActors</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-143\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"143\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>&amp; <span data-symbols=\"V_38c035e7988bee70_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-144\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"144\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>&amp; <span data-symbols=\"V_38c035e7988bee70_1\" data-confidences=\"[&quot;concrete&quot;]\">i2</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-145\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"145\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>&amp; <span data-symbols=\"V_38c035e7988bee70_2\" data-confidences=\"[&quot;concrete&quot;]\">i3</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-146\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"146\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>* <span data-symbols=\"V_38c035e7988bee70_3\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-147\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"147\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>* <span data-symbols=\"V_38c035e7988bee70_4\" data-confidences=\"[&quot;concrete&quot;]\">o2</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-148\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"148\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Actors\" data-confidences=\"[&quot;concrete&quot;]\">Actors</span>* <span data-symbols=\"V_38c035e7988bee70_5\" data-confidences=\"[&quot;concrete&quot;]\">o3</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      23
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestUnionWithArray",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 126,
+                  "line_range": [
+                    125,
+                    132
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-125\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"125\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-126\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"126\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent22RecvTestUnionWithArrayERKNS_4_foo15IntDoubleArraysES5_S5_PS3_S6_S6_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestUnionWithArray</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-127\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"127\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>&amp; <span data-symbols=\"V_204d1dc6247efdbe_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-128\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"128\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>&amp; <span data-symbols=\"V_204d1dc6247efdbe_1\" data-confidences=\"[&quot;concrete&quot;]\">i2</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-129\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"129\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>&amp; <span data-symbols=\"V_204d1dc6247efdbe_2\" data-confidences=\"[&quot;concrete&quot;]\">i3</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-130\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"130\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>* <span data-symbols=\"V_204d1dc6247efdbe_3\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-131\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"131\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>* <span data-symbols=\"V_204d1dc6247efdbe_4\" data-confidences=\"[&quot;concrete&quot;]\">o2</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-132\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"132\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::IntDoubleArrays\" data-confidences=\"[&quot;concrete&quot;]\">IntDoubleArrays</span>* <span data-symbols=\"V_204d1dc6247efdbe_5\" data-confidences=\"[&quot;concrete&quot;]\">o3</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      22
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestUnionWithCxx",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 200,
+                  "line_range": [
+                    199,
+                    200
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-199\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"199\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-200\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"200\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent20RecvTestUnionWithCxxEO8nsTArrayINS_4_foo2OpEE\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestUnionWithCxx</mark></span>(<span class=\"syn_type\" data-symbols=\"T_nsTArray\" data-confidences=\"[&quot;concrete&quot;]\">nsTArray</span>&lt;<span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Op\" data-confidences=\"[&quot;concrete&quot;]\">Op</span>>&amp;&amp; <span data-symbols=\"V_f9e94702a46f8370_0\" data-confidences=\"[&quot;concrete&quot;]\">ops</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      20
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestUnionWithStructs",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 184,
+                  "line_range": [
+                    183,
+                    194
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-183\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"183\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-184\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"184\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent24RecvTestUnionWithStructsERKNS_4_foo11WithStructsES5_S5_S5_S5_PS3_S6_S6_S6_S6_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestUnionWithStructs</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-185\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"185\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>&amp; <span data-symbols=\"V_c3b32bea12674d1f_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-186\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"186\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>&amp; <span data-symbols=\"V_c3b32bea12674d1f_1\" data-confidences=\"[&quot;concrete&quot;]\">i2</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-187\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"187\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>&amp; <span data-symbols=\"V_c3b32bea12674d1f_2\" data-confidences=\"[&quot;concrete&quot;]\">i3</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-188\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"188\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>&amp; <span data-symbols=\"V_c3b32bea12674d1f_3\" data-confidences=\"[&quot;concrete&quot;]\">i4</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-189\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"189\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>&amp; <span data-symbols=\"V_c3b32bea12674d1f_4\" data-confidences=\"[&quot;concrete&quot;]\">i5</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-190\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"190\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>* <span data-symbols=\"V_c3b32bea12674d1f_5\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-191\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"191\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>* <span data-symbols=\"V_c3b32bea12674d1f_6\" data-confidences=\"[&quot;concrete&quot;]\">o2</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-192\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"192\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>* <span data-symbols=\"V_c3b32bea12674d1f_7\" data-confidences=\"[&quot;concrete&quot;]\">o3</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-193\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"193\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>* <span data-symbols=\"V_c3b32bea12674d1f_8\" data-confidences=\"[&quot;concrete&quot;]\">o4</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-194\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"194\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::WithStructs\" data-confidences=\"[&quot;concrete&quot;]\">WithStructs</span>* <span data-symbols=\"V_c3b32bea12674d1f_9\" data-confidences=\"[&quot;concrete&quot;]\">o5</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      24
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::RecvTestUnions",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 154,
+                  "line_range": [
+                    153,
+                    162
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-153\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"153\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-154\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"154\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent14RecvTestUnionsERKNS_4_foo6UnionsES5_S5_S5_PS3_S6_S6_S6_\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvTestUnions</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-155\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"155\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>&amp; <span data-symbols=\"V_58dc0c50edfe6e14_0\" data-confidences=\"[&quot;concrete&quot;]\">i1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-156\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"156\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>&amp; <span data-symbols=\"V_58dc0c50edfe6e14_1\" data-confidences=\"[&quot;concrete&quot;]\">i2</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-157\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"157\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>&amp; <span data-symbols=\"V_58dc0c50edfe6e14_2\" data-confidences=\"[&quot;concrete&quot;]\">i3</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-158\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"158\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>&amp; <span data-symbols=\"V_58dc0c50edfe6e14_3\" data-confidences=\"[&quot;concrete&quot;]\">i4</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-159\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"159\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>* <span data-symbols=\"V_58dc0c50edfe6e14_4\" data-confidences=\"[&quot;concrete&quot;]\">o1</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-160\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"160\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>* <span data-symbols=\"V_58dc0c50edfe6e14_5\" data-confidences=\"[&quot;concrete&quot;]\">o2</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-161\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"161\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>* <span data-symbols=\"V_58dc0c50edfe6e14_6\" data-confidences=\"[&quot;concrete&quot;]\">o3</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-162\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"162\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresParent::Unions\" data-confidences=\"[&quot;concrete&quot;]\">Unions</span>* <span data-symbols=\"V_58dc0c50edfe6e14_7\" data-confidences=\"[&quot;concrete&quot;]\">o4</span>) = 0;\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      14
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::Recv__delete__",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipdl/PTestDataStructuresParent.cpp",
+              "line_spans": [
+                {
+                  "key_line": 27,
+                  "line_range": [
+                    27,
+                    27
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-27\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"27\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >auto</span> <span class=\"syn_type\" data-symbols=\"T_mozilla::_ipdltest::PTestDataStructuresParent\" data-confidences=\"[&quot;concrete&quot;]\">PTestDataStructuresParent</span>::<span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent14Recv__delete__Ev\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">Recv__delete__</mark></span>() -> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest",
+                  "contextsym": "NS_mozilla::_ipdltest",
+                  "hits": [
+                    [
+                      32,
+                      46
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresSubParent::Recv__delete__",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipdl/PTestDataStructuresSubParent.cpp",
+              "line_spans": [
+                {
+                  "key_line": 25,
+                  "line_range": [
+                    25,
+                    25
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-25\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"25\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >auto</span> <span class=\"syn_type\" data-symbols=\"T_mozilla::_ipdltest::PTestDataStructuresSubParent\" data-confidences=\"[&quot;concrete&quot;]\">PTestDataStructuresSubParent</span>::<span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest28PTestDataStructuresSubParent14Recv__delete__Ev\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">Recv__delete__</mark></span>() -> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest",
+                  "contextsym": "NS_mozilla::_ipdltest",
+                  "hits": [
+                    [
+                      35,
+                      49
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Declarations",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresChild::RecvPTestDataStructuresSubConstructor",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresChild.h",
+              "line_spans": [
+                {
+                  "key_line": 104,
+                  "line_range": [
+                    103,
+                    106
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-103\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"103\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-104\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"104\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest24PTestDataStructuresChild37RecvPTestDataStructuresSubConstructorEPNS0_27PTestDataStructuresSubChildERKi\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">RecvPTestDataStructuresSubConstructor</mark></span>(\n</code>\n</div>\n\n<div role=\"row\" id=\"line-105\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"105\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_type\" data-symbols=\"TA_mozilla::_ipdltest::PTestDataStructuresChild::PTestDataStructuresSubChild\" data-confidences=\"[&quot;concrete&quot;]\">PTestDataStructuresSubChild</span>* <span data-symbols=\"V_8302e1bb0d3ce2b1_0\" data-confidences=\"[&quot;concrete&quot;]\">actor</span>,\n</code>\n</div>\n\n<div role=\"row\" id=\"line-106\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"106\"></div>\n  <code role=\"cell\" class=\"source-line\">            <span class=\"syn_reserved\" >const</span> <span class=\"syn_reserved\" >int</span>&amp; <span data-symbols=\"V_8302e1bb0d3ce2b1_1\" data-confidences=\"[&quot;concrete&quot;]\">i</span>);\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresChild",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresChild",
+                  "hits": [
+                    [
+                      0,
+                      37
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Declarations",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresParent::Recv__delete__",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresParent.h",
+              "line_spans": [
+                {
+                  "key_line": 106,
+                  "line_range": [
+                    105,
+                    106
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-105\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"105\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-106\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"106\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest25PTestDataStructuresParent14Recv__delete__Ev\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">Recv__delete__</mark></span>();\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresParent",
+                  "hits": [
+                    [
+                      0,
+                      14
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Declarations",
+          "pretty": "mozilla::_ipdltest::PTestDataStructuresSubParent::Recv__delete__",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "__GENERATED__/ipc/ipdl/_ipdlheaders/mozilla/_ipdltest/PTestDataStructuresSubParent.h",
+              "line_spans": [
+                {
+                  "key_line": 74,
+                  "line_range": [
+                    73,
+                    74
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-73\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"73\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_reserved\" >virtual</span> mozilla::ipc::<span class=\"syn_type\" data-symbols=\"T_mozilla::ipc::IPCResult\" data-confidences=\"[&quot;concrete&quot;]\">IPCResult</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-74\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"74\"></div>\n  <code role=\"cell\" class=\"source-line\">    <span class=\"syn_def\" data-symbols=\"_ZN7mozilla9_ipdltest28PTestDataStructuresSubParent14Recv__delete__Ev\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">Recv__delete__</mark></span>();\n</code>\n</div>\n",
+                  "context": "mozilla::_ipdltest::PTestDataStructuresSubParent",
+                  "contextsym": "T_mozilla::_ipdltest::PTestDataStructuresSubParent",
+                  "hits": [
+                    [
+                      0,
+                      14
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "content_type": "text/html"
+}

@@ -64,7 +64,8 @@ input_file: inputs/fancy/format-symbol/field-layout/empty.cpp/field_layout__empt
           },
           "jumps": {
             "def": "field-layout/empty.cpp#7"
-          }
+          },
+          "return_type_uses": 1
         }
       },
       "platforms": [

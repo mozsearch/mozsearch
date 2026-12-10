@@ -327,6 +327,31 @@ struct FieldMemberUseTable {
     /// The namespace-scope variables whose types mention each type, for
     /// `var-type:` queries (see `CrossrefData::var_type_uses`).
     type_globals: UstrMap<Vec<Ustr>>,
+    /// The functions whose return types mention each type, for
+    /// `return-type:` queries (see `CrossrefData::return_type_uses`).
+    type_returners: UstrMap<Vec<Ustr>>,
+}
+
+/// The return type of a function type as clang prints it (ex:
+/// `already_AddRefed<Foo>` of `already_AddRefed<Foo> (int, bool) const`, `Bar`
+/// of `auto (int) -> Bar`): the text before its parameters' `(`, which isn't
+/// in template arguments.
+fn return_type(function_type: &str) -> Option<&str> {
+    let mut depth = 0i32;
+    let open = function_type.char_indices().find_map(|(i, c)| {
+        match c {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            '(' if depth == 0 => return Some(i),
+            _ => {}
+        }
+        None
+    })?;
+    let ret = function_type[..open].trim();
+    if ret == "auto" {
+        return function_type.rsplit_once("->").map(|(_, ret)| ret.trim());
+    }
+    (!ret.is_empty()).then_some(ret)
 }
 
 /// The most fields (or functions) a type's `field-type-uses` (or
@@ -966,12 +991,21 @@ impl ExpansionRecord {
     }
 }
 
-/// A (non-local) variable's definition's or declaration's symbol and type,
-/// if `obj` is the source record of one (`def,variable` or `decl,variable`,
+/// Where a function's structured record has its function type while crossref
+/// reads it (see `read_targets_and_structured`), until
+/// `process_class_fields` takes it out.
+const FUNCTION_TYPE_KEY: &str = "crossrefFunctionType";
+
+/// A (non-local) variable's or function's definition's or declaration's
+/// symbol and type (for a function, its function type, ex: `nsresult (int)`),
+/// if `obj` is the source record of one (`def,variable`, `decl,function`, ...,
 /// with a `type`).
 fn var_type_record(obj: &Value) -> Option<(Ustr, Ustr)> {
     let syntax = obj.get("syntax")?.as_str()?;
-    if !(syntax == "def,variable" || syntax == "decl,variable") {
+    if !matches!(
+        syntax,
+        "def,variable" | "decl,variable" | "def,function" | "decl,function"
+    ) {
         return None;
     }
     let ty = obj.get("type")?.as_str()?;
@@ -999,8 +1033,9 @@ fn read_targets_and_structured(
         Target(AnalysisTarget),
         Structured(AnalysisStructured),
         Expansion(ExpansionRecord),
-        /// A variable's definition's (or declaration's) type, from its source
-        /// record, which its structured record doesn't have: `(sym, type)`.
+        /// A variable's (or function's) definition's or declaration's type,
+        /// from its source record, which its structured record doesn't have:
+        /// `(sym, type)`.
         VarType(Ustr, Ustr),
     }
     let records = read_analysis(analysis_fname, &mut |obj, loc, size| {
@@ -1029,11 +1064,23 @@ fn read_targets_and_structured(
         }
         // (A variable's structured record gets its type from its source
         // record at the same location, for `var-type:` and static members'
-        // `field-type:`; see `process_class_fields`.)
+        // `field-type:`, and a function's its function type, for
+        // `return-type:`, but only until `process_class_fields` reads it
+        // (`FUNCTION_TYPE_KEY`), since every function's jumpref would have
+        // it.)
         for (sym, ty) in var_types {
             for record in these_structured.iter_mut() {
-                if record.sym == sym && record.type_pretty.is_none() {
-                    record.type_pretty = Some(ty);
+                if record.sym != sym {
+                    continue;
+                }
+                match record.kind.as_str() {
+                    "function" | "method" => {
+                        record
+                            .extra
+                            .insert(FUNCTION_TYPE_KEY.to_string(), Value::String(ty.to_string()));
+                    }
+                    _ if record.type_pretty.is_none() => record.type_pretty = Some(ty),
+                    _ => {}
                 }
             }
         }
@@ -2160,6 +2207,25 @@ fn process_class_fields(
         };
         for type_sym in type_symbols(&type_pretty, id_table) {
             table.entry(type_sym).or_default().push(meta.sym);
+        }
+    }
+
+    // ### Functions' return types (from their function types, from their
+    // definitions' source records, which they don't keep; see
+    // `FUNCTION_TYPE_KEY`).
+    for meta in meta_table.values_mut() {
+        let Some(Value::String(function_type)) = meta.extra.remove(FUNCTION_TYPE_KEY) else {
+            continue;
+        };
+        let Some(ret) = return_type(&function_type) else {
+            continue;
+        };
+        for type_sym in type_symbols(ret, id_table) {
+            field_member_use_table
+                .type_returners
+                .entry(type_sym)
+                .or_default()
+                .push(meta.sym);
         }
     }
 
@@ -3965,6 +4031,16 @@ fn write_crossref_and_jumpref_thread(
                 globals.truncate(MAX_FIELD_TYPE_USES);
             }
             crossref_data.var_type_uses = Some(globals);
+        }
+        if let Some(returners) = field_member_use_table.type_returners.get(id) {
+            let mut returners = returners.clone();
+            returners.sort();
+            returners.dedup();
+            if returners.len() > MAX_FIELD_TYPE_USES {
+                crossref_data.return_type_uses_total = Some(returners.len());
+                returners.truncate(MAX_FIELD_TYPE_USES);
+            }
+            crossref_data.return_type_uses = Some(returners);
         }
         if let Some(functions) = field_member_use_table.param_functions.get(id) {
             let mut functions = functions.clone();

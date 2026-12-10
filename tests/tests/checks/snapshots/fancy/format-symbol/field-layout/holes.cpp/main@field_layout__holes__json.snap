@@ -372,7 +372,8 @@ input_file: inputs/fancy/format-symbol/field-layout/holes.cpp/field_layout__hole
           },
           "jumps": {
             "def": "field-layout/holes.cpp#14"
-          }
+          },
+          "return_type_uses": 1
         }
       },
       "platforms": [

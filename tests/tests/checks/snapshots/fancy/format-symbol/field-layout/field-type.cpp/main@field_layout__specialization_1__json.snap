@@ -159,7 +159,8 @@ input_file: inputs/fancy/format-symbol/field-layout/field-type.cpp/field_layout_
           },
           "jumps": {
             "def": "field-layout/template-base.cpp#15"
-          }
+          },
+          "return_type_uses": 1
         }
       },
       "platforms": [

@@ -937,7 +937,8 @@ input_file: inputs/fancy/format-symbol/field-layout/field-type.cpp/field_layout_
           },
           "jumps": {
             "def": "field-layout/field-type.cpp#36"
-          }
+          },
+          "return_type_uses": 1
         },
         "T_field_layout::field_type::Type1": {
           "sym": "T_field_layout::field_type::Type1",

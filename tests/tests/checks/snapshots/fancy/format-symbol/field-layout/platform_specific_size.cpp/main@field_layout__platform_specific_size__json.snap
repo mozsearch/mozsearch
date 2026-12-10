@@ -177,7 +177,8 @@ input_file: inputs/fancy/format-symbol/field-layout/platform_specific_size.cpp/f
           },
           "jumps": {
             "def": "field-layout/platform_specific_size.cpp#19"
-          }
+          },
+          "return_type_uses": 1
         }
       },
       "platforms": [

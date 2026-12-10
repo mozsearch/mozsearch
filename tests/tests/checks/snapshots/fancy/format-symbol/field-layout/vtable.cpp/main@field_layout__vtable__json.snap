@@ -839,7 +839,8 @@ input_file: inputs/fancy/format-symbol/field-layout/vtable.cpp/field_layout__vta
           },
           "jumps": {
             "def": "field-layout/vtable.cpp#45"
-          }
+          },
+          "return_type_uses": 1
         }
       },
       "platforms": [

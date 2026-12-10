@@ -311,7 +311,8 @@ input_file: inputs/fancy/format-symbol/field-layout/bitfields.cpp/field_layout__
           },
           "jumps": {
             "def": "field-layout/bitfields.cpp#7"
-          }
+          },
+          "return_type_uses": 1
         }
       },
       "platforms": [

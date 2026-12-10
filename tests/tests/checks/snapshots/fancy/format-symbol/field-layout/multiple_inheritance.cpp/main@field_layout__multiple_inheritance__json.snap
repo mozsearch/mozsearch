@@ -1531,7 +1531,8 @@ input_file: inputs/fancy/format-symbol/field-layout/multiple_inheritance.cpp/fie
           },
           "jumps": {
             "def": "field-layout/multiple_inheritance.cpp#45"
-          }
+          },
+          "return_type_uses": 1
         }
       },
       "platforms": [
