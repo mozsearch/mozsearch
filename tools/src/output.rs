@@ -473,6 +473,7 @@ pub fn generate_footer(
         "page-data.js",
         "search.js",
         "context-menu.js",
+        "inlay-hints.js",
         "panel.js",
         "code-highlighter.js",
         "blame.js",

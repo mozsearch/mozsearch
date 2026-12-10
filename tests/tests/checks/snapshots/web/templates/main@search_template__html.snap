@@ -84,6 +84,7 @@ input_file: inputs/web/templates/search_template__html
 <script src="/tests/static/js/page-data.js"></script>
 <script src="/tests/static/js/search.js"></script>
 <script src="/tests/static/js/context-menu.js"></script>
+<script src="/tests/static/js/inlay-hints.js"></script>
 <script src="/tests/static/js/panel.js"></script>
 <script src="/tests/static/js/code-highlighter.js"></script>
 <script src="/tests/static/js/blame.js"></script>

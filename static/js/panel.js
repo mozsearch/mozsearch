@@ -1010,6 +1010,11 @@ var Panel = new (class Panel {
       items.push(this.createBlameLens());
     }
 
+    // (Listings with inlay hints; see inlay-hints.js.)
+    if (typeof InlayHints !== "undefined" && InlayHints.url) {
+      items.push(this.createHintsLens());
+    }
+
     if (items.length > 0) {
       const h4 = document.createElement("h4");
       h4.textContent = "Lenses";
@@ -1058,6 +1063,51 @@ var Panel = new (class Panel {
 
     li.append(more, modes);
     return li;
+  }
+
+  /**
+   * The inlay hints' lens: "Hints", and beside it a button for each of their
+   * modes (see inlay-hints.js), whose choice is their setting.
+   */
+  createHintsLens() {
+    const li = document.createElement("li");
+    li.classList.add("lens", "lens-hints");
+
+    const label = document.createElement("span");
+    label.textContent = "Hints";
+    label.title = "Inlay hints: the types and parameters' names which the code doesn't spell out";
+
+    const modes = document.createElement("span");
+    modes.className = "lens-modes";
+    modes.setAttribute("role", "group");
+    modes.setAttribute("aria-label", "Inlay hints");
+    this.hintsModeButtons = SETTING_DEFS.inlayHints.mode.choices.map(([mode, title]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = mode;
+      button.title = title;
+      button.dataset.mode = mode;
+      button.addEventListener("click", () => this.setHintsMode(mode));
+      return button;
+    });
+    modes.append(...this.hintsModeButtons);
+    this.updateHintsModeButtons();
+
+    li.append(label, modes);
+    return li;
+  }
+
+  setHintsMode(mode) {
+    InlayHints.apply(mode);
+    Settings.__setValueFromIdSpace("inlay-hints--mode", mode);
+    this.updateHintsModeButtons();
+  }
+
+  updateHintsModeButtons() {
+    const mode = Settings.inlayHints.mode;
+    for (const button of this.hintsModeButtons) {
+      button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+    }
   }
 
   setBlameMode(mode) {

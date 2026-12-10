@@ -575,6 +575,17 @@ for repo in config['trees']:
         'gunzip on;',
     ])
 
+    # The inlay hints of the tip's source listings; see `inlay_hints`.
+    location(f'/{repo}/inlay-hints', [
+        f'root {doc_root};',
+        'try_files /inlay-hints/$uri =404;',
+        'types { }',
+        'default_type application/json;',
+        'add_header Cache-Control "must-revalidate";',
+        'gzip_static always;',
+        'gunzip on;',
+    ])
+
     location(f'/{repo}/file-lists', [
         f'root {doc_root};',
         'try_files /file-lists/$uri =404;',

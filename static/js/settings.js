@@ -174,6 +174,20 @@ const SETTING_DEFS = {
       introducedIn: 10,
     },
   },
+  inlayHints: {
+    // How many inlay hints the "Hints" lens shows: the types and parameters'
+    // names which the code doesn't spell out (see inlay-hints.js).
+    mode: {
+      default: "off",
+      choices: [
+        ["off", "Off"],
+        ["some", "Some: inferred types (ex: auto's) and literal arguments' parameters"],
+        ["more", "More: every argument's parameter, and longer types"],
+        ["all", "All: every hint, with types in full"],
+      ],
+      introducedIn: 12,
+    },
+  },
 };
 
 const QUALITY_ORDERING = [
@@ -246,7 +260,7 @@ const WIDGET_DEFS = {
  *   distracting and that they likely would want to actually process the new
  *   settings later on.
  */
-const SETTINGS_VERSION = 11;
+const SETTINGS_VERSION = 12;
 
 /**
  * Convert a "camelCaseString" to "camel-case-string".

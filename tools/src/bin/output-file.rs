@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
@@ -33,6 +33,7 @@ use tools::format::{
     hyperblame_files, imported_spec_files, rendered_url, spec_globals,
     tests_firefox_dev_panel_item, tree_specs,
 };
+use tools::inlay_hints::inlay_hints;
 use tools::languages;
 use tools::semantic_coverage::SemanticCoverage;
 use tools::templating::info_boxes::InfoBoxes;
@@ -57,6 +58,19 @@ fn write_hyperblame_files(dir: &str, files: Vec<(String, String)>) {
         writer.write_all(contents.as_bytes()).unwrap();
         writer.finish().unwrap();
     }
+}
+
+/// Write a static JSON file at `path` gzipped, with the empty file nginx's
+/// `try_files` needs to find it (as `write_hyperblame_files` does).
+fn write_static_json(path: &str, contents: &str) {
+    if let Some(dir) = Path::new(path).parent() {
+        fs::create_dir_all(dir).unwrap();
+    }
+    File::create(path).unwrap();
+    let file = File::create(format!("{}.gz", path)).unwrap();
+    let mut writer = GzEncoder::new(BufWriter::new(file), Compression::default());
+    writer.write_all(contents.as_bytes()).unwrap();
+    writer.finish().unwrap();
 }
 
 /// A review-context.toml rule's load's link (see `metadata-analyze`), what
@@ -335,7 +349,18 @@ fn main() {
         let pre_analysis_load = Instant::now();
         let analysis_fname = format!("{}/analysis/{}", tree_config.paths.index_path, path);
         let analysis_bytes = fs::metadata(&analysis_fname).map_or(0, |meta| meta.len());
-        let analysis = read_analysis(&analysis_fname, &mut read_source);
+        // (And the locations of definitions' target records, since C++
+        // locals' source records don't say which are definitions; for the
+        // inlay hints, see `inlay_hints`.)
+        let mut def_locations = HashSet::new();
+        let analysis = read_analysis(&analysis_fname, &mut |obj, loc, i_size| {
+            if obj.get("target").is_some()
+                && obj.get("kind").and_then(|k| k.as_str()) == Some("def")
+            {
+                def_locations.insert((loc.lineno, loc.col_start));
+            }
+            read_source(obj, loc, i_size)
+        });
         writeln!(
             stdout,
             "  Analysis load duration: {}us",
@@ -845,6 +870,24 @@ fn main() {
         // since output.sh's parallel stops every job at the first which fails.
         // (The panic's message and backtrace go to stderr, as usual.)
         let formatted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // The file's inlay hints, if it has any, which its page loads
+            // when the "Hints" lens is on (see `inlay_hints`).
+            let pre_inlay_hints = Instant::now();
+            let inlay_hints_url = inlay_hints(&path, &input, &analysis, &def_locations, &jumprefs)
+                .map(|hints| {
+                    write_static_json(
+                        &format!("{}/inlay-hints/{}.json", tree_config.paths.index_path, path),
+                        &serde_json::to_string(&hints).unwrap(),
+                    );
+                    format!("/{}/inlay-hints/{}.json", tree_name, url_encode_path(&path))
+                });
+            writeln!(
+                stdout,
+                "  Inlay hints duration: {}us",
+                pre_inlay_hints.elapsed().as_micros() as u64
+            )
+            .unwrap();
+
             let formatted = file_extras(
                 &cfg,
                 tree_name,
@@ -857,6 +900,7 @@ fn main() {
             )
             .and_then(|mut extras| {
                 extras.views = views;
+                extras.inlay_hints = inlay_hints_url;
                 format_file_data(
                     &cfg,
                     tree_name,

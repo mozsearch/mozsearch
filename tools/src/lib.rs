@@ -123,6 +123,8 @@ pub mod history_stop;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hyperblame;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod inlay_hints;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod js_environments;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod jvm_docs;

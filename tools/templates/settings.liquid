@@ -205,6 +205,28 @@
           </select>
         </form>
       </section>
+
+      <section>
+        <h3>Inlay Hints</h3>
+        <p>
+          Listings of code with semantic analysis can show what the code
+          doesn't spell out, like editors' inlay hints: the types of
+          declarations whose types are inferred (ex: C++'s <code>auto</code>
+          variables, JavaScript's and Rust's <code>let</code>s), and the names
+          of the parameters which calls' arguments are passed as (ex:
+          <code>aForce:</code> before a <code>true</code>), unless the
+          argument already says it.  "Some" shows the hints which say the most
+          for the least room, "More" every argument's parameter and longer
+          types, and "All" every hint, with types in full; hovering over a
+          hint gives its full type, and clicking a type's hint its menu.  You
+          can also change this from the "Hints" lens of the navigation panel.
+        </p>
+        <form>
+          <label for="inlay-hints--mode">Show inlay hints:</label>
+          <select id="inlay-hints--mode">
+          </select>
+        </form>
+      </section>
     </section>
 
     <section>

@@ -814,6 +814,10 @@ pub struct FileExtras {
     /// `output::view_switcher_html`).
     #[serde(default)]
     pub views: Vec<output::FileView>,
+    /// The URL of the file's inlay hints, if it has them (see
+    /// `inlay_hints`), which the page loads when its "Hints" lens is on.
+    #[serde(default)]
+    pub inlay_hints: Option<String>,
     #[serde(skip)]
     pub blame_lines_duration_us: u64,
     #[serde(skip)]
@@ -932,6 +936,7 @@ pub fn file_extras(
         stack,
         rebased_file,
         views: vec![],
+        inlay_hints: None,
         blame_lines_duration_us,
         commit_info_duration_us,
     })
@@ -976,6 +981,9 @@ pub fn format_file_data(
             r#" data-stack="{}""#,
             stack.replace('&', "&amp;").replace('"', "&quot;")
         )
+    });
+    let inlay_hints_attribute = extras.inlay_hints.as_ref().map_or_else(String::new, |url| {
+        format!(r#" data-inlay-hints="{}""#, escape_attr(url))
     });
     let pre_format_code = Instant::now();
     let (output_lines, sym_json) =
@@ -1086,8 +1094,8 @@ pub fn format_file_data(
     }
 
     let f = F::Seq(vec![F::T(format!(
-        "<div id=\"file\" class=\"file\" role=\"table\"{}{}>",
-        slug, stack_attribute
+        "<div id=\"file\" class=\"file\" role=\"table\"{}{}{}>",
+        slug, stack_attribute, inlay_hints_attribute
     ))]);
 
     output::generate_formatted(writer, &f, 0).unwrap();

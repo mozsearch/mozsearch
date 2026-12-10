@@ -50,6 +50,9 @@ table {
 
   --outdated-citation-color: #b07800;
   --stale-citation-color: #c4321b;
+  /* Inlay hints (see inlay-hints.js). */
+  --inlay-hint-foreground: #5b5b66;
+  --inlay-hint-background: #f0f0f4;
   /* Colors of CI test results, the same as on https://tests.firefox.dev/ */
   --test-results-failures: #ff8c00;
   --test-results-timeouts: #ffc107;
@@ -325,6 +328,8 @@ table {
 
     --outdated-citation-color: #d29922;
     --stale-citation-color: #f47067;
+    --inlay-hint-foreground: #bfbfc9;
+    --inlay-hint-background: #2b2a33;
     --test-results-skips: #8b949e;
 
     --table-header-color: var(--page-foreground);
@@ -1375,6 +1380,47 @@ html.fancy-bar-resizing {
   gap: 0.5rem;
   /* Align with the items of the other sections. */
   padding: 0.25rem 0.5rem 0.25rem 30px;
+}
+/* Inlay hints: types and parameters' names which the code doesn't spell
+   out, shown at the "Hints" lens's level (see inlay-hints.js): empty spans
+   whose text is generated, so that it isn't the line's (for selections and
+   copies), and doesn't make lines taller. */
+.inlay-hint {
+  display: none;
+}
+html.inlay-hints-1 .inlay-hint[data-v="1"],
+html.inlay-hints-2 .inlay-hint:is([data-v="1"], [data-v="2"]),
+html.inlay-hints-3 .inlay-hint {
+  display: inline;
+}
+.inlay-hint::before {
+  font-size: 85%;
+  color: var(--inlay-hint-foreground);
+  background-color: var(--inlay-hint-background);
+  border-radius: 3px;
+  padding: 0 3px;
+  white-space: pre;
+  user-select: none;
+}
+.inlay-hint-type::before {
+  content: ": " attr(data-t);
+  margin-inline-start: 1px;
+}
+html.inlay-hints-3 .inlay-hint-type[data-f]::before {
+  content: ": " attr(data-f);
+}
+.inlay-hint-param::before {
+  content: attr(data-t) ":";
+  margin-inline-end: 3px;
+}
+.inlay-hint[data-symbols] {
+  cursor: pointer;
+}
+@media (forced-colors: active) {
+  .inlay-hint::before {
+    color: GrayText;
+    background-color: Canvas;
+  }
 }
 /* The analysis records widget (see panel.js's createRecordsWidget). */
 .panel .debug-records {
