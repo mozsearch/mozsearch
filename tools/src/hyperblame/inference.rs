@@ -61,6 +61,13 @@
 //!      from recently in this added run (a stack, so that if "A B C D E F G"
 //!      became "A B C 1 2 3 D E F G" we'll resume the A-G run after the new
 //!      tokens), the same diff block, the same file, the same context.
+//!    - In two rounds: first, a longest match shorter than `LOCAL_MATCH_LEN`
+//!      only from where it's local (continuing the run's matches, its block,
+//!      its context; see `match_segment`), and then, for the rest, from
+//!      anywhere, so that a run's short match from elsewhere doesn't take the
+//!      removed tokens which another run's change replaced in place (ex: a
+//!      sentence reordered in each of many algorithms, whose runs then each
+//!      took the next algorithm's).
 //! 3. Local re-contexting.  For the tokens left over in each block, we re-diff
 //!    the removed and added tokens without their contexts.  This catches short
 //!    runs of tokens whose context changed which were too short to satisfy the
@@ -1537,183 +1544,342 @@ fn infer_big_rock_moves<'a>(
     let sa = SuffixArray::new(&text);
     let mut consumed = ConsumedRuns::new(text.len());
 
-    for block_idx in added_runs {
-        let (file, new_range) = {
-            let b = &state.blocks[block_idx];
-            (b.file as usize, b.new_range())
-        };
-        // Tokens that don't exist in the removed text can't match, so they get
-        // an id that will never be found.
-        let query: Vec<u32> = new_range
-            .clone()
-            .map(|new_idx| {
-                interned
-                    .get(key(state.new_tokens[file][new_idx].token))
-                    .copied()
-                    .unwrap_or(u32::MAX)
-            })
-            .collect();
-        // word_prefix[i] is the number of word tokens in query[..i], and
-        // rarity_prefix[i] the rarity of query[..i] (see
-        // `InferenceConfig::cross_file_min_rarity`).
-        let mut word_prefix = vec![0u32; query.len() + 1];
-        let mut rarity_prefix = vec![0f64; query.len() + 1];
-        // (Whether each token is an identifier or a string.)
-        let mut is_identifier = vec![false; query.len()];
-        for (i, &id) in query.iter().enumerate() {
-            let is_word = id != u32::MAX && id_is_word[id as usize];
-            word_prefix[i + 1] = word_prefix[i] + is_word as u32;
-            is_identifier[i] = is_word
-                && matches!(
-                    state.new_tokens[file][new_range.start + i].effective_class(),
-                    TokenClass::Identifier | TokenClass::String
-                );
-            rarity_prefix[i + 1] = rarity_prefix[i]
-                + if is_identifier[i] {
-                    1.0 / file_count[id as usize] as f64
-                } else {
-                    0.0
-                };
-        }
-        let distinct_identifiers = |range: std::ops::Range<usize>| {
-            let mut ids: Vec<u32> = range
-                .filter(|&j| is_identifier[j])
-                .map(|j| query[j])
+    let mut runs: Vec<AddedRun> = added_runs
+        .into_iter()
+        .map(|block_idx| {
+            let (file, new_range) = {
+                let b = &state.blocks[block_idx];
+                (b.file as usize, b.new_range())
+            };
+            // Tokens that don't exist in the removed text can't match, so they
+            // get an id that will never be found.
+            let query: Vec<u32> = new_range
+                .clone()
+                .map(|new_idx| {
+                    interned
+                        .get(key(state.new_tokens[file][new_idx].token))
+                        .copied()
+                        .unwrap_or(u32::MAX)
+                })
                 .collect();
-            ids.sort_unstable();
-            ids.dedup();
-            ids.len()
-        };
-
-        // The end position in the text of the last match and the block it was in.
-        let mut last_match: Option<(usize, u32)> = None;
-        // Recently matched blocks, most recent last.
-        let mut recent_blocks: Vec<u32> = vec![];
-
-        let mut i = 0;
-        while i < query.len() {
-            let ranges = sa.match_ranges(&query[i..], query.len() - i);
-            let mut accepted: Option<(usize, usize)> = None;
-            for k in (2..=ranges.len()).rev() {
-                let words = word_prefix[i + k] - word_prefix[i];
-                if !(words >= 2 || (words >= 1 && k >= 3)) {
-                    continue;
-                }
-                let (lo, hi) = ranges[k - 1];
-                // (A match from another file has to be long or have a rare
-                // word; see `InferenceConfig::cross_file_min_len`.)
-                let distinctive = k >= config.cross_file_min_len
-                    || rarity_prefix[i + k] - rarity_prefix[i] >= config.cross_file_min_rarity
-                    || distinct_identifiers(i..i + k) >= config.cross_file_min_identifiers;
-                // (Whether the text at `p`, which starts with `query[i..i +
-                // k]`, can be the match.  Checking that each candidate's text
-                // matches, and that none of it is consumed, token by token,
-                // was quadratic in the matches' lengths, which in the HTML
-                // Standard's revisions which edited all of its `source` and
-                // the `index` generated from it, which repeat each other, are
-                // hundreds of thousands of tokens: a revision took 10 minutes.)
-                let is_usable_match = |p: usize| -> bool {
-                    consumed.unconsumed_from(p) >= p + k
-                        && (distinctive || sources[p].file as usize == file)
-                };
-                // (For positions which aren't from the suffix array's range
-                // of matches.)
-                let is_usable = |p: usize| -> bool {
-                    p + k <= text.len() && text[p..p + k] == query[i..i + k] && is_usable_match(p)
-                };
-
-                let mut candidates: Vec<usize> = (lo..hi.min(lo + config.max_candidates))
-                    .map(|r| sa.suffix(r))
-                    .filter(|&p| is_usable_match(p))
-                    .collect();
-                if hi - lo > config.max_candidates {
-                    // Make sure we consider the positions our fitness function
-                    // most favors even if they were not in the capped range.
-                    if let Some((end, _)) = last_match {
-                        for p in end..(end + 16).min(text.len()) {
-                            if is_usable(p) {
-                                candidates.push(p);
-                            }
-                        }
-                    }
-                    // Same-block candidates, from whichever is smaller: the
-                    // block's positions or the positions which match.  (Only
-                    // within the first SAME_BLOCK_SCAN_LIMIT positions of the
-                    // text, which is how far this used to scan.)
-                    if let Some(&(start, end)) = block_text.get(&(block_idx as u32)) {
-                        let end = end.min(SAME_BLOCK_SCAN_LIMIT);
-                        if end.saturating_sub(start) <= hi - lo {
-                            candidates.extend((start..end).filter(|&p| is_usable(p)));
-                        } else {
-                            candidates.extend(
-                                (lo..hi)
-                                    .map(|r| sa.suffix(r))
-                                    .filter(|&p| p >= start && p < end && is_usable_match(p)),
-                            );
-                        }
-                    }
-                }
-                if candidates.is_empty() {
-                    continue;
-                }
-
-                let fitness = |p: usize| {
-                    let source = sources[p];
-                    let (continuation, distance) = match last_match {
-                        Some((end, last_block)) if source.block == last_block && p >= end => {
-                            (0, p - end)
-                        }
-                        _ => match recent_blocks.iter().rev().position(|b| *b == source.block) {
-                            Some(depth) => (1, depth),
-                            None => (2, 0),
-                        },
+            // word_prefix[i] is the number of word tokens in query[..i], and
+            // rarity_prefix[i] the rarity of query[..i] (see
+            // `InferenceConfig::cross_file_min_rarity`).
+            let mut word_prefix = vec![0u32; query.len() + 1];
+            let mut rarity_prefix = vec![0f64; query.len() + 1];
+            // (Whether each token is an identifier or a string.)
+            let mut is_identifier = vec![false; query.len()];
+            for (i, &id) in query.iter().enumerate() {
+                let is_word = id != u32::MAX && id_is_word[id as usize];
+                word_prefix[i + 1] = word_prefix[i] + is_word as u32;
+                is_identifier[i] = is_word
+                    && matches!(
+                        state.new_tokens[file][new_range.start + i].effective_class(),
+                        TokenClass::Identifier | TokenClass::String
+                    );
+                rarity_prefix[i + 1] = rarity_prefix[i]
+                    + if is_identifier[i] {
+                        1.0 / file_count[id as usize] as f64
+                    } else {
+                        0.0
                     };
-                    let same_block = (source.block as usize != block_idx) as u8;
-                    let same_file = (source.file as usize != file) as u8;
-                    let same_context =
-                        (state.old_tokens[source.file as usize][source.old_idx as usize].context
-                            != state.new_tokens[file][new_range.start + i].context)
-                            as u8;
-                    (
-                        continuation,
-                        distance,
-                        same_block,
-                        same_file,
-                        same_context,
-                        p,
-                    )
+            }
+            let len = query.len();
+            AddedRun {
+                block_idx,
+                file,
+                new_range,
+                query,
+                word_prefix,
+                rarity_prefix,
+                is_identifier,
+                match_end: vec![None; len],
+                recent_blocks: vec![],
+            }
+        })
+        .collect();
+
+    // Two rounds: first, matches shorter than `LOCAL_MATCH_LEN` only from
+    // where they're local (see `match_segment`), then from anywhere, for
+    // what's left, so that a run's short match from elsewhere doesn't take
+    // the removed tokens another run's change replaced in place (ex: the
+    // whatwg/infra#728 conversions' "a <a for=/>node</a> <var>node</var>"
+    // becoming "<var>node</var> (a <a for=/>node</a>)" in each of the DOM
+    // Standard's algorithms, whose diff makes the old and new "a <a
+    // for=/>node</a>" adjacent blocks: the runs matched first, the bigger
+    // ones, took other algorithms' old ones, which then took others', each
+    // from the next algorithm).
+    for local in [true, false] {
+        for run in &mut runs {
+            let mut i = 0;
+            while i < run.query.len() {
+                if run.match_end[i].is_some() {
+                    i += 1;
+                    continue;
+                }
+                let end = run.match_end[i..]
+                    .iter()
+                    .position(Option::is_some)
+                    .map_or(run.query.len(), |n| i + n);
+                // (The match before the segment, which it may continue.)
+                let last_match = match i {
+                    0 => None,
+                    _ => run.match_end[i - 1],
                 };
-                let best = candidates.into_iter().min_by_key(|&p| fitness(p)).unwrap();
-                accepted = Some((best, k));
-                break;
+                match_segment(
+                    state,
+                    config,
+                    &sa,
+                    &text,
+                    &sources,
+                    &block_text,
+                    &mut consumed,
+                    run,
+                    i..end,
+                    last_match,
+                    local,
+                );
+                i = end;
+            }
+        }
+    }
+}
+
+/// Matches shorter than this, in `infer_big_rock_moves`' first round, are
+/// only from where they're local (see `match_segment`); longer ones are moves
+/// from anywhere.
+const LOCAL_MATCH_LEN: usize = 16;
+
+/// How many unchanged tokens can be between adjacent blocks, for
+/// `adjacent_blocks`.
+const ADJACENT_BLOCKS_GAP: u32 = 16;
+
+/// Whether two blocks are a file's consecutive changes with at most
+/// `ADJACENT_BLOCKS_GAP` unchanged tokens between them (ex: a phrase's
+/// removal and its addition after a kept token, as a sentence reordered),
+/// rather than other changes' further away (ex: the next algorithm's).
+fn adjacent_blocks(blocks: &[Block], a: usize, b: usize) -> bool {
+    let (a, b) = (a.min(b), a.max(b));
+    if b != a + 1 || blocks[a].file != blocks[b].file {
+        return false;
+    }
+    let a_end = blocks[a].old_start + blocks[a].old_len;
+    blocks[b].old_start.saturating_sub(a_end) <= ADJACENT_BLOCKS_GAP
+}
+
+/// An added run's query for `infer_big_rock_moves`, and its matching.
+struct AddedRun {
+    block_idx: usize,
+    file: usize,
+    new_range: std::ops::Range<usize>,
+    query: Vec<u32>,
+    word_prefix: Vec<u32>,
+    rarity_prefix: Vec<f64>,
+    is_identifier: Vec<bool>,
+    /// For each token of the run which matched, the end of its match in the
+    /// text (after it) and the block it was in.
+    match_end: Vec<Option<(usize, u32)>>,
+    /// Recently matched blocks, most recent last.
+    recent_blocks: Vec<u32>,
+}
+
+impl AddedRun {
+    fn distinct_identifiers(&self, range: std::ops::Range<usize>) -> usize {
+        let mut ids: Vec<u32> = range
+            .filter(|&j| self.is_identifier[j])
+            .map(|j| self.query[j])
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.len()
+    }
+}
+
+/// Match `run`'s tokens in `range` (none of which matched yet), from the
+/// longest match at each position, choosing between a match's positions by
+/// fitness (see the module's documentation), and with `local`, if the
+/// longest is shorter than `LOCAL_MATCH_LEN`, only from positions which are
+/// local to the run (continuing its matches, or in its block, or in the same
+/// context of its file, or at its top level (ex: in a file without contexts),
+/// in an adjacent block (see `adjacent_blocks`)), leaving it, if it has none,
+/// for the second round.
+#[allow(clippy::too_many_arguments)]
+fn match_segment(
+    state: &mut InferenceState,
+    config: &InferenceConfig,
+    sa: &SuffixArray,
+    text: &[u32],
+    sources: &[TextSource],
+    block_text: &HashMap<u32, (usize, usize)>,
+    consumed: &mut ConsumedRuns,
+    run: &mut AddedRun,
+    range: std::ops::Range<usize>,
+    mut last_match: Option<(usize, u32)>,
+    local: bool,
+) {
+    let (block_idx, file, new_start) = (run.block_idx, run.file, run.new_range.start);
+    let mut i = range.start;
+    while i < range.end {
+        let ranges = sa.match_ranges(&run.query[i..range.end], range.end - i);
+        let mut accepted: Option<(usize, usize)> = None;
+        // (With `local`, a longest match which is short and only from
+        // elsewhere, which the second round matches, as it's not local.)
+        let mut deferred = 0;
+        for k in (2..=ranges.len()).rev() {
+            let words = run.word_prefix[i + k] - run.word_prefix[i];
+            if !(words >= 2 || (words >= 1 && k >= 3)) {
+                continue;
+            }
+            let (lo, hi) = ranges[k - 1];
+            // (A match from another file has to be long or have a rare
+            // word; see `InferenceConfig::cross_file_min_len`.)
+            let distinctive = k >= config.cross_file_min_len
+                || run.rarity_prefix[i + k] - run.rarity_prefix[i] >= config.cross_file_min_rarity
+                || run.distinct_identifiers(i..i + k) >= config.cross_file_min_identifiers;
+            // (Whether the text at `p`, which starts with `query[i..i + k]`,
+            // can be the match.  Checking that each candidate's text matches,
+            // and that none of it is consumed, token by token, was quadratic
+            // in the matches' lengths, which in the HTML Standard's revisions
+            // which edited all of its `source` and the `index` generated from
+            // it, which repeat each other, are hundreds of thousands of
+            // tokens: a revision took 10 minutes.)
+            let is_usable_match = |p: usize| -> bool {
+                consumed.unconsumed_from(p) >= p + k
+                    && (distinctive || sources[p].file as usize == file)
+            };
+            // (For positions which aren't from the suffix array's range of
+            // matches.)
+            let is_usable = |p: usize| -> bool {
+                p + k <= text.len() && text[p..p + k] == run.query[i..i + k] && is_usable_match(p)
+            };
+            // (Whether a match this short is only local; see `match_segment`.)
+            let local_only = local && k < LOCAL_MATCH_LEN;
+
+            let mut candidates: Vec<usize> = (lo..hi.min(lo + config.max_candidates))
+                .map(|r| sa.suffix(r))
+                .filter(|&p| is_usable_match(p))
+                .collect();
+            if hi - lo > config.max_candidates {
+                // Make sure we consider the positions our fitness function
+                // most favors even if they were not in the capped range.
+                if let Some((end, _)) = last_match {
+                    for p in end..(end + 16).min(text.len()) {
+                        if is_usable(p) {
+                            candidates.push(p);
+                        }
+                    }
+                }
+                // Same-block candidates (and for local matches, the adjacent
+                // blocks'), from whichever is smaller: the block's positions
+                // or the positions which match.  (Only within the first
+                // SAME_BLOCK_SCAN_LIMIT positions of the text, which is how
+                // far this used to scan.)
+                let near: &[usize] = match local_only {
+                    true => &[block_idx, block_idx.wrapping_sub(1), block_idx + 1],
+                    false => &[block_idx],
+                };
+                for &near_block in near {
+                    let Some(&(start, end)) = block_text.get(&(near_block as u32)) else {
+                        continue;
+                    };
+                    let end = end.min(SAME_BLOCK_SCAN_LIMIT);
+                    if end.saturating_sub(start) <= hi - lo {
+                        candidates.extend((start..end).filter(|&p| is_usable(p)));
+                    } else {
+                        candidates.extend(
+                            (lo..hi)
+                                .map(|r| sa.suffix(r))
+                                .filter(|&p| p >= start && p < end && is_usable_match(p)),
+                        );
+                    }
+                }
             }
 
-            match accepted {
-                Some((p, k)) => {
-                    consumed.consume(p..p + k);
-                    for j in 0..k {
-                        let source = sources[p + j];
-                        let (from_file, old_idx) = (source.file as usize, source.old_idx as usize);
-                        let new_idx = new_range.start + i + j;
-                        // (A renamed name evolved, where its move took it.)
-                        match state.old_tokens[from_file][old_idx].token
-                            == state.new_tokens[file][new_idx].token
-                        {
-                            true => state.record_move(from_file, old_idx, file, new_idx),
-                            false => {
-                                state.record_evolution_between(from_file, old_idx, file, new_idx)
-                            }
-                        }
+            let new_context = state.new_tokens[file][new_start + i].context;
+            let fitness = |p: usize| {
+                let source = sources[p];
+                let (continuation, distance) = match last_match {
+                    Some((end, last_block)) if source.block == last_block && p >= end => {
+                        (0, p - end)
                     }
-                    let matched_block = sources[p].block;
-                    last_match = Some((p + k, matched_block));
-                    recent_blocks.retain(|b| *b != matched_block);
-                    recent_blocks.push(matched_block);
-                    i += k;
+                    _ => match run
+                        .recent_blocks
+                        .iter()
+                        .rev()
+                        .position(|b| *b == source.block)
+                    {
+                        Some(depth) => (1, depth),
+                        None => (2, 0),
+                    },
+                };
+                let same_block = (source.block as usize != block_idx) as u8;
+                let same_file = (source.file as usize != file) as u8;
+                let same_context = (state.old_tokens[source.file as usize][source.old_idx as usize]
+                    .context
+                    != new_context) as u8;
+                (
+                    continuation,
+                    distance,
+                    same_block,
+                    same_file,
+                    same_context,
+                    p,
+                )
+            };
+            if candidates.is_empty() {
+                continue;
+            }
+            if local_only {
+                candidates.retain(|&p| {
+                    let source = sources[p];
+                    let (continuation, _, same_block, same_file, same_context, _) = fitness(p);
+                    continuation < 2
+                        || same_block == 0
+                        || (same_file == 0
+                            && same_context == 0
+                            && (new_context != "%"
+                                || adjacent_blocks(
+                                    &state.blocks,
+                                    source.block as usize,
+                                    block_idx,
+                                )))
+                });
+                // (Not a shorter local match instead, which would split the
+                // longer one from elsewhere, which may be a move.)
+                if candidates.is_empty() {
+                    deferred = k;
+                    break;
                 }
-                None => {
-                    i += 1;
+            }
+            let best = candidates.into_iter().min_by_key(|&p| fitness(p)).unwrap();
+            accepted = Some((best, k));
+            break;
+        }
+
+        match accepted {
+            Some((p, k)) => {
+                consumed.consume(p..p + k);
+                let matched_block = sources[p].block;
+                for j in 0..k {
+                    let source = sources[p + j];
+                    let (from_file, old_idx) = (source.file as usize, source.old_idx as usize);
+                    let new_idx = new_start + i + j;
+                    // (A renamed name evolved, where its move took it.)
+                    match state.old_tokens[from_file][old_idx].token
+                        == state.new_tokens[file][new_idx].token
+                    {
+                        true => state.record_move(from_file, old_idx, file, new_idx),
+                        false => state.record_evolution_between(from_file, old_idx, file, new_idx),
+                    }
+                    run.match_end[i + j] = Some((p + j + 1, matched_block));
                 }
+                last_match = Some((p + k, matched_block));
+                run.recent_blocks.retain(|b| *b != matched_block);
+                run.recent_blocks.push(matched_block);
+                i += k;
+            }
+            None => {
+                i += deferred.max(1);
             }
         }
     }
@@ -3576,6 +3742,57 @@ mod tests {
                 .iter()
                 .all(|r| r.fate == RemovedFate::Extinguished)
         );
+    }
+
+    #[test]
+    fn test_short_moves_stay_local() {
+        // (As whatwg/infra#728's conversions of the DOM Standard's algorithms:
+        // each algorithm's "a node node" became "node ( a node )", whose diff
+        // makes the old and new "a node" adjacent blocks, and an unrelated
+        // bigger addition, matched first, has an "a node" too.  Its match
+        // isn't local, so it doesn't take an algorithm's own, which would
+        // take the next algorithm's, and so on.)
+        let mut old = toks("big", "x1 x2 x3 x4 x5 x6 x7 x8 x9 .");
+        for (name, prep) in [("insert", "into"), ("append", "to"), ("move", "into")] {
+            old.extend(toks(
+                name,
+                &format!(
+                    "to {} a node <var node </var> {} a node <var parent </var> .",
+                    name, prep
+                ),
+            ));
+        }
+        let mut new = toks(
+            "big",
+            "y1 y2 y3 y4 y5 y6 y7 y8 y9 y10 y11 y12 given <var x </var> ( a node ) .",
+        );
+        for (name, prep) in [("insert", "into"), ("append", "to"), ("move", "into")] {
+            new.extend(toks(
+                name,
+                &format!(
+                    "to {} <var node </var> ( a node ) {} <var parent </var> ( a node ) .",
+                    name, prep
+                ),
+            ));
+        }
+        let inputs = vec![input(FileChangeKind::Modified, &old, &new)];
+        let results = infer_revision(&inputs, &InferenceConfig::default());
+        let mut moved = 0;
+        for (new_idx, origin) in results[0].origins.iter().enumerate() {
+            let new_context = split_token_line(&new[new_idx]).context;
+            if let TokenOrigin::Moved { old_lineno, .. } = *origin {
+                let old_context = split_token_line(&old[old_lineno as usize - 1]).context;
+                if new_context != "big" {
+                    assert_eq!(
+                        old_context, new_context,
+                        "{}'s token {}",
+                        new_context, new_idx
+                    );
+                    moved += 1;
+                }
+            }
+        }
+        assert!(moved >= 6, "{}", summarize(&results[0]));
     }
 
     #[test]
