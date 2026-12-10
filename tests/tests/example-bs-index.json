@@ -239,7 +239,7 @@
    "href": "https://webidl.spec.whatwg.org/#idl-undefined",
    "type": "interface",
    "for": [],
-   "lt": "undefined",
+   "lt": null,
    "spec": null,
    "syntax": null,
    "text": "undefined",
