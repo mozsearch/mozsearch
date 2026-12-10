@@ -188,8 +188,7 @@ fn main() {
         _ => HashMap::new(),
     };
     // The specs' exported definitions as they're added, for --terms-out.
-    let mut all_exports: std::collections::BTreeMap<String, Vec<xref::Export>> =
-        Default::default();
+    let mut all_exports: std::collections::BTreeMap<String, Vec<xref::Export>> = Default::default();
     // The biblios of the specs whose biblios others load, by their URLs.
     let mut biblios: HashMap<&str, ecmarkup::Biblio> = HashMap::new();
     // The ecmarkup specs' clauses' names, for citations of their sections
@@ -274,7 +273,7 @@ fn main() {
                 write_records_to(analysis_root, out_root, &path, records);
                 spec_files.insert(path.clone());
                 println!(
-                    "{}: {} headings, {} dfns, {} anchors, {} cross-references ({} unresolved), {} links, in {:.2}s",
+                    "{}: {} headings, {} dfns, {} anchors, {} cross-references ({} unresolved), {} links, {} variables' occurrences ({} parameters, {} variables undeclared), in {:.2}s",
                     path,
                     stats.headings,
                     stats.dfns,
@@ -282,6 +281,9 @@ fn main() {
                     stats.references,
                     stats.unresolved,
                     stats.links,
+                    stats.variables,
+                    stats.parameters,
+                    stats.undeclared,
                     started.elapsed().as_secs_f64()
                 );
             }
@@ -369,7 +371,7 @@ fn main() {
                     spec_files.insert(file);
                 }
                 println!(
-                    "{} (and {} included files): {} dfns, {} headings, {} anchors, {} links ({} to specs which aren't the tree's), {} without positions, in {:.2}s",
+                    "{} (and {} included files): {} dfns, {} headings, {} anchors, {} links ({} to specs which aren't the tree's), {} without positions, {} variables' occurrences ({} parameters, {} variables undeclared), in {:.2}s",
                     path,
                     file_count - 1,
                     stats.dfns,
@@ -378,6 +380,9 @@ fn main() {
                     stats.links,
                     stats.external,
                     stats.unplaced,
+                    stats.variables,
+                    stats.parameters,
+                    stats.undeclared,
                     analysis.seconds
                 );
             }

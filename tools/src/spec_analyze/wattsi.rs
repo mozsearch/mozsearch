@@ -44,6 +44,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use super::algorithm_vars::{
+    algorithm_vars, signature_params, var_pendings, var_structured_record,
+};
 use super::markup::{Doc, NodeKind};
 use super::xref::Export;
 use super::{
@@ -142,6 +145,12 @@ pub struct Stats {
     pub references: usize,
     pub unresolved: usize,
     pub links: usize,
+    /// Algorithms' variables' occurrences, the parameters of their
+    /// signatures, and the variables which their algorithms don't declare
+    /// (see `algorithm_vars`).
+    pub variables: usize,
+    pub parameters: usize,
+    pub undeclared: usize,
 }
 
 struct Wattsi<'a, 'd> {
@@ -897,6 +906,34 @@ pub fn analyze(src: &str, shortname: &str, config: &SpecsConfig) -> (Vec<Record>
         section_at(pos)
     };
 
+    // Algorithms' variables, and their signatures' parameters (from the
+    // cross-references, for the parameters' types), whose contexts are their
+    // `<var>`s'.
+    let algorithm_ranges: Vec<(std::ops::Range<usize>, InContext)> = algorithms
+        .iter()
+        .map(|(start, end, context)| (*start..*end, context.clone()))
+        .collect();
+    let var_refs: Vec<(std::ops::Range<usize>, &str)> = pending
+        .iter()
+        .filter(|p| !p.def && !matches!(p.what, "reference" | "anchor" | "section"))
+        .map(|p| (doc.nodes[p.node].range.clone(), p.sym.as_str()))
+        .collect();
+    let vars = algorithm_vars(src, false, &algorithm_ranges, &var_refs);
+    let var_records = var_pendings(&vars, &algorithm_ranges, shortname);
+    let params = signature_params(&vars, &algorithm_ranges);
+    stats.variables = vars.records.len();
+    stats.parameters = vars.signatures.values().map(|s| s.params.len()).sum();
+    stats.undeclared = vars.undeclared;
+    // (The `<var>`s, by where their names start.)
+    let var_nodes: HashMap<usize, usize> = (1..doc.nodes.len())
+        .filter(|&node| doc.is(node, "var"))
+        .map(|node| {
+            let range = doc.content_range(node);
+            let text = &src[range.clone()];
+            (range.start + (text.len() - text.trim_start().len()), node)
+        })
+        .collect();
+
     // Structured records: definitions' kinds (algorithms' are callable),
     // parents, and anchors' URLs.
     let algorithm_syms: std::collections::HashSet<&str> = algorithms
@@ -990,6 +1027,30 @@ pub fn analyze(src: &str, shortname: &str, config: &SpecsConfig) -> (Vec<Record>
             {
                 value["algorithm"] = serde_json::Value::Bool(true);
             }
+            if let Some(params) = params.get(&p.sym)
+                && let Some(Record::Structured(_, value)) = records.last_mut()
+            {
+                value["params"] = params.clone();
+            }
+        }
+    }
+    for v in var_records {
+        let Some(&node) = var_nodes.get(&v.range.start) else {
+            continue;
+        };
+        let context = context_at(node);
+        let loc = lines.location(&v.range);
+        spec_records(
+            &mut records,
+            loc,
+            v.def,
+            v.what,
+            &v.pretty,
+            &v.sym,
+            &context,
+        );
+        if let Some(fields) = v.structured {
+            records.push(var_structured_record(loc, &v.pretty, &v.sym, fields));
         }
     }
     sort_records(&mut records);
@@ -1403,7 +1464,8 @@ mod tests {
 <p>Not a step: <span>poke</span>.
 "#;
         let (records, _) = analyze(src, "t", &SpecsConfig::default());
-        // (Not the cross-references' anchors'.)
+        // (Not the cross-references' anchors'; and the variables' are their
+        // `<var>`s', ex: the parameter `thing`'s, and `x`'s in step 1.)
         let contexts: Vec<String> = summary(&records)
             .into_iter()
             .filter(|s| !s.contains("@3A"))
@@ -1414,6 +1476,8 @@ mod tests {
             vec![
                 "Algorithms (SPEC_t_algorithms)",
                 "poke (SPEC_t_poke)",
+                "poke (SPEC_t_poke)",
+                "poke step 1 (SPEC_t_poke)",
                 "poke step 1 (SPEC_t_poke)",
                 "poke step 2.3 (SPEC_t_poke)",
                 "poke step 2.7 (SPEC_t_poke)",

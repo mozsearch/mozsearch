@@ -34,6 +34,9 @@ use lazy_static::lazy_static;
 use regex::Regex;
 use serde::Deserialize;
 
+use super::algorithm_vars::{
+    algorithm_vars, signature_params, var_pendings, var_structured_record,
+};
 use super::markup::Doc;
 use super::xref::Export;
 use super::{
@@ -207,6 +210,12 @@ pub struct Stats {
     pub external: usize,
     /// Definitions and links whose positions aren't in the source.
     pub unplaced: usize,
+    /// Algorithms' variables' occurrences, the parameters of their
+    /// signatures, and the variables which their algorithms don't declare
+    /// (see `algorithm_vars`).
+    pub variables: usize,
+    pub parameters: usize,
+    pub undeclared: usize,
 }
 
 /// A record to write.
@@ -593,7 +602,12 @@ fn analyze_placed(
                 // or bibliography references.)
                 pending
                     .iter()
-                    .filter(|p| !matches!(p.what.as_str(), "anchor" | "section" | "biblio" | "reference"))
+                    .filter(|p| {
+                        !matches!(
+                            p.what.as_str(),
+                            "anchor" | "section" | "biblio" | "reference"
+                        )
+                    })
                     .map(|p| (p.range.start, p.sym.as_str(), p.pretty.as_str())),
             )
         {
@@ -634,6 +648,26 @@ fn analyze_placed(
         }
         section_at(pos)
     };
+
+    // Algorithms' variables, and their signatures' parameters (from their
+    // references, for the parameters' types).
+    let var_refs: Vec<(Range<usize>, &str)> = pending
+        .iter()
+        .filter(|p| {
+            !p.def
+                && !matches!(
+                    p.what.as_str(),
+                    "anchor" | "section" | "biblio" | "reference"
+                )
+        })
+        .map(|p| (p.range.clone(), p.sym.as_str()))
+        .collect();
+    let vars = algorithm_vars(src, true, &algorithms, &var_refs);
+    let var_records = var_pendings(&vars, &algorithms, shortname);
+    let params = signature_params(&vars, &algorithms);
+    stats.variables = vars.records.len();
+    stats.parameters = vars.signatures.values().map(|s| s.params.len()).sum();
+    stats.undeclared = vars.undeclared;
 
     // Structured records: definitions' kinds (algorithms' are callable),
     // parents, and anchors' URLs.
@@ -704,6 +738,22 @@ fn analyze_placed(
             {
                 value["algorithm"] = serde_json::Value::Bool(true);
             }
+            if let Some(params) = params.get(&p.sym)
+                && let Some(Record::Structured(_, value)) = records.last_mut()
+            {
+                value["params"] = params.clone();
+            }
+        }
+    }
+    for v in var_records {
+        let Some((file, loc)) = place(&v.range) else {
+            continue;
+        };
+        let context = context_at(v.range.start);
+        let records = &mut per_file[file];
+        spec_records(records, loc, v.def, v.what, &v.pretty, &v.sym, &context);
+        if let Some(fields) = v.structured {
+            records.push(var_structured_record(loc, &v.pretty, &v.sym, fields));
         }
     }
     for records in &mut per_file {
