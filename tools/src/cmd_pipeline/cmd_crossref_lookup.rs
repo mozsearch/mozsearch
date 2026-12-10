@@ -23,6 +23,13 @@ pub struct CrossrefLookup {
     #[clap(long, action)]
     methods: bool,
 
+    /// If the looked up symbol is a type which fields' types mention (ex:
+    /// `nsTArray<RefPtr<Foo>>`'s mention nsTArray, RefPtr and Foo), instead
+    /// of adding the type to the set, add those fields (the query language's
+    /// `field-type:`; see crossref's `field-type-uses`).
+    #[clap(long, action)]
+    field_types: bool,
+
     /// Discards symbols whose pretty identifier is not an exact match for the
     /// symbol's `from_ident`.  This allows us to discard symbols from
     /// search-identifiers which were not an absolute identifier match.
@@ -94,6 +101,30 @@ impl PipelineCommand for CrossrefLookupCommand {
             if let (true, Some(pretty)) = (self.args.exact_match, from_ident)
                 && pretty.to_lowercase() != crossref_info.get_pretty().to_lowercase()
             {
+                continue;
+            }
+            if self.args.field_types {
+                for field_sym in crossref_info
+                    .crossref_info
+                    .field_type_uses
+                    .clone()
+                    .unwrap_or_default()
+                {
+                    let Some(field_info) = server.crossref_lookup(&field_sym).await? else {
+                        unknown_symbols.push(field_sym);
+                        continue;
+                    };
+                    let fallback = fallback_pretty(server, &field_sym, &field_info).await?;
+                    symbol_crossref_infos.push(SymbolCrossrefInfo {
+                        symbol: field_sym,
+                        crossref_info: field_info,
+                        relation: SymbolRelation::Queried,
+                        quality: crossref_info.quality.clone(),
+                        overloads_hit: vec![],
+                        flags: SymbolMetaFlags::default(),
+                        fallback_pretty: fallback,
+                    });
+                }
                 continue;
             }
             if self.args.methods

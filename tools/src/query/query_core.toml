@@ -399,6 +399,22 @@ command = "augment-results"
 args.before = "$0"
 args.after = "$0"
 
+# The fields whose types mention a type (ex: `field-type:Foo` for an
+# `nsTArray<RefPtr<Foo>>` field, as for a `Foo*`), their definitions and uses
+# (see crossref-lookup's `--field-types`).
+[term.field-type]
+[[term.field-type.group.semantic-search]]
+command = "search-identifiers"
+args.positional = "$0"
+args.exact-match = true
+args.types-only = true
+[[term.field-type.group.semantic-search]]
+command = "crossref-lookup"
+args.exact-match = true
+args.field-types = true
+[[term.field-type.group.semantic-search]]
+command = "crossref-expand"
+
 [term.field-layout]
 [[term.field-layout.group.semantic-lookup]]
 command = "search-identifiers"

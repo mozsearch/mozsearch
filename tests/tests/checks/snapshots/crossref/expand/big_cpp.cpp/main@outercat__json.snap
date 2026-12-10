@@ -807,6 +807,9 @@ input_file: inputs/crossref/expand/big_cpp.cpp/outercat__json
             ]
           }
         ],
+        "field-type-uses": [
+          "F_<T_outerNS::OuterCat>_mOwner"
+        ],
         "meta": {
           "structured": 1,
           "pretty": "outerNS::Human",
@@ -1033,6 +1036,9 @@ input_file: inputs/crossref/expand/big_cpp.cpp/outercat__json
               }
             ]
           }
+        ],
+        "field-type-uses": [
+          "F_<T_outerNS::OuterCat>_mFavoriteCouch"
         ],
         "meta": {
           "structured": 1,
@@ -1650,6 +1656,9 @@ input_file: inputs/crossref/expand/big_cpp.cpp/outercat__json
               }
             ]
           }
+        ],
+        "field-type-uses": [
+          "F_<T_outerNS::StackArtHolder>_mHeldArt"
         ],
         "meta": {
           "structured": 1,

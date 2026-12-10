@@ -309,10 +309,53 @@ fn namespace_structured(sym: Ustr, pretty: Ustr, parent_sym: Option<Ustr>) -> An
     }
 }
 
-// Maps the (raw) symbol corresponding to a type to a BTreeMap whose key
-// is the class referencing the type and whose values are a vec of tuples of
-// the form (field pretty, pointer kind).
-type FieldMemberUseTable = BTreeMap<Ustr, BTreeMap<Ustr, Vec<(Ustr, OntologyPointerKind)>>>;
+/// The fields which use types, by type (see `process_class_fields`).
+#[derive(Default)]
+struct FieldMemberUseTable {
+    /// Maps the (raw) symbol corresponding to a type to a BTreeMap whose key
+    /// is the class referencing the type and whose values are a vec of tuples
+    /// of the form (field pretty, pointer kind).
+    member_uses: BTreeMap<Ustr, BTreeMap<Ustr, Vec<(Ustr, OntologyPointerKind)>>>,
+    /// The fields whose types mention each type, ex: nsTArray's, RefPtr's and
+    /// Foo's for an `nsTArray<RefPtr<Foo>>` field, for `field-type:` queries
+    /// (see `CrossrefData::field_type_uses`).
+    type_fields: UstrMap<Vec<Ustr>>,
+}
+
+/// The most fields a type's `field-type-uses` lists (see
+/// `CrossrefData::field_type_uses`).
+const MAX_FIELD_TYPE_USES: usize = 1000;
+
+/// Words in types which aren't types' names.
+const TYPE_KEYWORDS: &[&str] = &[
+    "class", "struct", "enum", "union", "const", "volatile", "unsigned", "signed", "typename",
+];
+
+/// The type symbols which a field's type (its structured record's `type`,
+/// canonical, ex: `class nsTArray<class RefPtr<class mozilla::dom::Foo> >`)
+/// mentions: its qualified names' first `T_` symbols.
+fn type_symbols(type_pretty: &str, id_table: &IdTable) -> Vec<Ustr> {
+    let mut syms = vec![];
+    for name in type_pretty.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':')) {
+        let name = name.trim_matches(':');
+        if name.is_empty()
+            || TYPE_KEYWORDS.contains(&name)
+            || name.starts_with(|c: char| c.is_ascii_digit())
+        {
+            continue;
+        }
+        let Some(candidates) = id_table.get(&ustr(name)) else {
+            continue;
+        };
+        // (The least, for the same symbol on every run.)
+        if let Some(sym) = candidates.iter().filter(|s| s.starts_with("T_")).min()
+            && !syms.contains(sym)
+        {
+            syms.push(*sym);
+        }
+    }
+    syms
+}
 
 // As we process the source entries and build the SourceMeta, we keep a running
 // list of what cross-SourceMeta links need to be established.  We then process
@@ -1987,7 +2030,7 @@ fn process_class_fields(
     }
 
     // ### Process class/fields using ontology type information
-    let mut field_member_use_table = FieldMemberUseTable::new();
+    let mut field_member_use_table = FieldMemberUseTable::default();
     for meta in meta_table.values_mut() {
         if meta.kind.as_str() != "class" && meta.kind.as_str() != "struct" {
             continue;
@@ -1998,6 +2041,14 @@ fn process_class_fields(
             // typesym.  We won't have a typesym for native types.
             if field.type_sym.is_empty() {
                 continue;
+            }
+
+            for type_sym in type_symbols(&field.type_pretty, id_table) {
+                field_member_use_table
+                    .type_fields
+                    .entry(type_sym)
+                    .or_default()
+                    .push(field.sym);
             }
 
             // Note that the type_pretty will have a "class " prefix which is why we already
@@ -2038,7 +2089,7 @@ fn process_class_fields(
                     sym: *sym,
                 });
 
-                let member_uses = field_member_use_table.entry(*sym).or_default();
+                let member_uses = field_member_use_table.member_uses.entry(*sym).or_default();
                 let use_details = member_uses.entry(meta.sym).or_default();
                 use_details.push((field.pretty, ptr_kind));
             }
@@ -3780,7 +3831,17 @@ fn write_crossref_and_jumpref_thread(
                 crossref_data.callees = Some(callees);
             }
         }
-        if let Some(fmu_syms) = field_member_use_table.get(id) {
+        if let Some(fields) = field_member_use_table.type_fields.get(id) {
+            let mut fields = fields.clone();
+            fields.sort();
+            fields.dedup();
+            if fields.len() > MAX_FIELD_TYPE_USES {
+                crossref_data.field_type_uses_total = Some(fields.len());
+                fields.truncate(MAX_FIELD_TYPE_USES);
+            }
+            crossref_data.field_type_uses = Some(fields);
+        }
+        if let Some(fmu_syms) = field_member_use_table.member_uses.get(id) {
             let mut fmus = Vec::new();
             for (fmu_sym, fmu_field_infos) in fmu_syms {
                 let Some(meta) = meta_table.get(fmu_sym) else {

@@ -73,6 +73,24 @@ pub struct CrossrefData {
         rename = "field-member-uses"
     )]
     pub field_member_uses: Option<Vec<FieldMemberUse>>,
+    /// The fields whose types mention this type (at most 1000 of them, by
+    /// symbol), ex: an `nsTArray<RefPtr<Foo>>` field for Foo, RefPtr and
+    /// nsTArray, for the query language's `field-type:`; see crossref.rs's
+    /// `type_symbols`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "field-type-uses"
+    )]
+    pub field_type_uses: Option<Vec<Ustr>>,
+    /// How many fields' types mention this type, if `field_type_uses` isn't
+    /// all of them.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "field-type-uses-total"
+    )]
+    pub field_type_uses_total: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<AnalysisStructured>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
