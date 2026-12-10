@@ -1594,6 +1594,27 @@ fn glue_line(text: &str) -> Option<Glue> {
         .then_some(Glue::Opener)
 }
 
+/// The fewest parts of a hunk's split (see `split_hunk`) which `fragmented`
+/// considers, and the fewest changed lines they average not to be.
+const FRAGMENTED_PARTS: usize = 4;
+const FRAGMENTED_LINES: usize = 3;
+
+/// Whether a hunk's split (see `split_hunk`) is too fragmented to read: at
+/// least `FRAGMENTED_PARTS` parts, averaging fewer than `FRAGMENTED_LINES`
+/// changed lines each, ex: bug 1767888's XPCShellImpl.cpp's AutoAudioSession,
+/// a class reformatted badly, whose 11 changed lines were 8 parts of the
+/// class, its constructor and its destructor, removed and added lines apart,
+/// and its closing brace alone; its hunk is then kept whole, in the
+/// definition holding all of it (the class), where its lines are together,
+/// at one level (see `review_file`).
+fn fragmented(parts: &[Hunk]) -> bool {
+    let changed: usize = parts
+        .iter()
+        .map(|part| part.lines.iter().filter(|line| line.kind != " ").count())
+        .sum();
+    parts.len() >= FRAGMENTED_PARTS && changed < parts.len() * FRAGMENTED_LINES
+}
+
 /// A hunk split where its changed lines' innermost definitions change (ex: a
 /// hunk changing a function's signature and adding the function after it),
 /// each part with its context (up to `CONTEXT_LINES` lines, but not into
@@ -1852,8 +1873,17 @@ fn review_file(
         .iter()
         .enumerate()
         .flat_map(|(index, hunk)| {
+            // (Unless its split is too fragmented to read, which keeps it
+            // whole, in the definition holding all of it; see
+            // `fragmented`.)
             match entries {
-                Some(entries) => split_hunk(entries, hunk),
+                Some(entries) => {
+                    let parts = split_hunk(entries, hunk);
+                    match fragmented(&parts) {
+                        true => vec![hunk.clone()],
+                        false => parts,
+                    }
+                }
                 None => vec![hunk.clone()],
             }
             .into_iter()
@@ -8586,6 +8616,73 @@ Binary files img.png and img.png differ
         assert_eq!(gone.new_range(), Some((4, 4)));
         assert!(hunk_entries(&entries, gone).is_empty());
         assert_eq!(hunk_entries(&entries, &parts[0]), vec![1]);
+    }
+
+    /// A hunk whose split is fragmented (bug 1767888's XPCShellImpl.cpp,
+    /// a class reformatted badly) is kept whole, in its class.
+    #[test]
+    fn test_fragmented_split() {
+        let diff = "diff --git a.cpp a.cpp
+--- a.cpp
++++ a.cpp
+@@ -128,15 +128,16 @@
+   nsCOMPtr<nsIFile> mAppDir;
+   nsCOMPtr<nsIFile> mAppFile;
+ };
+ 
+ #ifdef XP_WIN
+-class MOZ_STACK_CLASS AutoAudioSession {
+- public:
+-  AutoAudioSession() { widget::StartAudioSession(); }
++class MOZ_STACK_CLASS
++AutoAudioSession{public : AutoAudioSession(){widget::StartAudioSession();
++}
+ 
+-  ~AutoAudioSession() { widget::StopAudioSession(); }
+-};
++~AutoAudioSession() { widget::StopAudioSession(); }
++}
++;
+ #endif
+ 
+ #define EXITCODE_RUNTIME_ERROR 3
+ #define EXITCODE_FILE_NOT_FOUND 4
+";
+        let hunk = &parse_diff(diff)[0].hunks[0];
+        let entries: Vec<OutlineEntry> = serde_json::from_value(json!([
+            {"pretty": "AutoAudioSession", "name": "AutoAudioSession", "kind": "class", "depth": 0, "status": "changed", "lines": [133, 139], "from_lines": [133, 138]},
+            {"pretty": "AutoAudioSession::AutoAudioSession", "name": "AutoAudioSession", "kind": "constructor", "depth": 1, "status": "changed", "lines": [134, 135], "from_lines": [135, 135]},
+            {"pretty": "AutoAudioSession::~AutoAudioSession", "name": "~AutoAudioSession", "kind": "destructor", "depth": 1, "status": "changed", "lines": [137, 137], "from_lines": [137, 137]},
+        ]))
+        .unwrap();
+        let parts = split_hunk(&entries, hunk);
+        assert!(parts.len() >= FRAGMENTED_PARTS, "{} parts", parts.len());
+        assert!(fragmented(&parts));
+        // (Whole, it's the class's.)
+        assert_eq!(hunk_entries(&entries, hunk).first(), Some(&0));
+
+        // (A split into a few big parts isn't.)
+        let diff = "diff --git a.cpp a.cpp
+--- a.cpp
++++ a.cpp
+@@ -1,4 +1,8 @@
+-int f(int a) {
++int f(int a, bool b) {
+   return a;
+ }
+ 
++int g() {
++  return 1;
++}
++
+";
+        let hunk = &parse_diff(diff)[0].hunks[0];
+        let entries: Vec<OutlineEntry> = serde_json::from_value(json!([
+            {"pretty": "f", "name": "f", "kind": "function", "depth": 0, "status": "changed", "lines": [1, 3]},
+            {"pretty": "g", "name": "g", "kind": "function", "depth": 0, "status": "added", "lines": [5, 7]},
+        ]))
+        .unwrap();
+        assert!(!fragmented(&split_hunk(&entries, hunk)));
     }
 
     #[test]
