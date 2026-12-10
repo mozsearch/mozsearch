@@ -36,34 +36,6 @@ input_file: inputs/web/query/execution/field-type/query__field_type__human__json
               ]
             }
           ]
-        },
-        {
-          "kind": "Uses",
-          "pretty": "outerNS::OuterCat::mOwner",
-          "facets": [],
-          "by_file": [
-            {
-              "file": "big_cpp.cpp",
-              "line_spans": [
-                {
-                  "key_line": 332,
-                  "line_range": [
-                    332,
-                    332
-                  ],
-                  "contents": "<div role=\"row\" id=\"line-332\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"332\"></div>\n  <code role=\"cell\" class=\"source-line\">      <span data-symbols=\"V_2a6a7775607c3527_df4688b\" data-confidences=\"[&quot;concrete&quot;]\">cat</span>-><span data-symbols=\"F_<T_outerNS::OuterCat>_mOwner\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">mOwner</mark></span> = <span data-symbols=\"_ZNSt10shared_ptrC1EDn\" data-confidences=\"[&quot;concrete&quot;]\">nullptr</span>;\n</code>\n</div>\n",
-                  "context": "outerNS::OuterCat::CycleCollectingCat::unlink",
-                  "contextsym": "_ZN7outerNS8OuterCat18CycleCollectingCat6unlinkEPv",
-                  "hits": [
-                    [
-                      5,
-                      11
-                    ]
-                  ]
-                }
-              ]
-            }
-          ]
         }
       ]
     }

@@ -1,0 +1,296 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(frb).unwrap()"
+input_file: inputs/web/query/execution/field-type/query__param_type__widget__json
+---
+{
+  "path_kind_results": [
+    {
+      "path_kind": "normal",
+      "file_names": [],
+      "kind_groups": [
+        {
+          "kind": "Definitions",
+          "pretty": "example poke",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "specs/source",
+              "line_spans": [
+                {
+                  "key_line": 13,
+                  "line_range": [
+                    13,
+                    13
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-13\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"13\"></div>\n  <code role=\"cell\" class=\"source-line\">&lt;p>To &lt;dfn data-x=concept-widget-poke><span class=\"syn_def\" data-symbols=\"SPEC_example_concept@2Dwidget@2Dpoke\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">poke</mark></span>&lt;/dfn> a &lt;span data-x=concept-widget><span data-symbols=\"SPEC_example_concept@2Dwidget\" data-confidences=\"[&quot;concrete&quot;]\">widget</span>&lt;/span>\n</code>\n</div>\n",
+                  "context": "poke",
+                  "contextsym": "SPEC_example_concept@2Dwidget@2Dpoke",
+                  "hits": [
+                    [
+                      38,
+                      42
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "examplebs poke",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "specs/example.bs",
+              "line_spans": [
+                {
+                  "key_line": 15,
+                  "line_range": [
+                    15,
+                    15
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-15\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"15\"></div>\n  <code role=\"cell\" class=\"source-line\">To &lt;dfn><span class=\"syn_def\" data-symbols=\"SPEC_examplebs_poke\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">poke</mark></span>&lt;/dfn> a <span data-symbols=\"SPEC_examplebs_widget\" data-confidences=\"[&quot;concrete&quot;]\">[=widget=]</span> |<span class=\"syn_def\" data-symbols=\"SPECVAR_examplebs_poke@@widget\" data-confidences=\"[&quot;concrete&quot;]\">widget</span>|, run these steps:\n</code>\n</div>\n",
+                  "context": "poke",
+                  "contextsym": "SPEC_examplebs_poke",
+                  "hits": [
+                    [
+                      8,
+                      12
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "examplebs unpoke",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "specs/example.bs",
+              "line_spans": [
+                {
+                  "key_line": 21,
+                  "line_range": [
+                    21,
+                    21
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-21\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"21\"></div>\n  <code role=\"cell\" class=\"source-line\">To &lt;dfn><span class=\"syn_def\" data-symbols=\"SPEC_examplebs_unpoke\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">unpoke</mark></span>&lt;/dfn> a <span data-symbols=\"SPEC_examplebs_widget\" data-confidences=\"[&quot;concrete&quot;]\">[=widget=]</span> |<span class=\"syn_def\" data-symbols=\"SPECVAR_examplebs_unpoke@@widget\" data-confidences=\"[&quot;concrete&quot;]\">widget</span>|:\n</code>\n</div>\n",
+                  "context": "unpoke",
+                  "contextsym": "SPEC_examplebs_unpoke",
+                  "hits": [
+                    [
+                      8,
+                      14
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "spec_citations::Assemble",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "spec_citations.cpp",
+              "line_spans": [
+                {
+                  "key_line": 28,
+                  "line_range": [
+                    28,
+                    28
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-28\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"28\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >void</span> <span class=\"syn_def\" data-symbols=\"_ZN14spec_citations8AssembleERNS_6WidgetE\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">Assemble</mark></span>(<span class=\"syn_type\" data-symbols=\"T_spec_citations::Widget\" data-confidences=\"[&quot;concrete&quot;]\">Widget</span>&amp; <span data-symbols=\"V_4d665b23e924f3dd_0\" data-confidences=\"[&quot;concrete&quot;]\">aWidget</span>) {\n</code>\n</div>\n",
+                  "context": "spec_citations",
+                  "contextsym": "NS_spec_citations",
+                  "hits": [
+                    [
+                      5,
+                      13
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "spec_citations::CountWidgets",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "spec_citations.cpp",
+              "line_spans": [
+                {
+                  "key_line": 46,
+                  "line_range": [
+                    46,
+                    46
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-46\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"46\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >int</span> <span class=\"syn_def\" data-symbols=\"_ZN14spec_citations12CountWidgetsEPNS_6WidgetEi\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">CountWidgets</mark></span>(<span class=\"syn_type\" data-symbols=\"T_spec_citations::Widget\" data-confidences=\"[&quot;concrete&quot;]\">Widget</span>* <span data-symbols=\"V_5e4a94e0d569592f_0\" data-confidences=\"[&quot;concrete&quot;]\">aWidgets</span>, <span class=\"syn_reserved\" >int</span> <span data-symbols=\"V_5e4a94e0d569592f_1\" data-confidences=\"[&quot;concrete&quot;]\">aCount</span>) {\n</code>\n</div>\n",
+                  "context": "spec_citations",
+                  "contextsym": "NS_spec_citations",
+                  "hits": [
+                    [
+                      4,
+                      16
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "spec_citations::IsPoked",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "spec_citations.cpp",
+              "line_spans": [
+                {
+                  "key_line": 53,
+                  "line_range": [
+                    53,
+                    53
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-53\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"53\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >bool</span> <span class=\"syn_def\" data-symbols=\"_ZN14spec_citations7IsPokedERKNS_6WidgetE\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">IsPoked</mark></span>(<span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"T_spec_citations::Widget\" data-confidences=\"[&quot;concrete&quot;]\">Widget</span>&amp; <span data-symbols=\"V_897c7f7102c735c4_0\" data-confidences=\"[&quot;concrete&quot;]\">aWidget</span>) {\n</code>\n</div>\n",
+                  "context": "spec_citations",
+                  "contextsym": "NS_spec_citations",
+                  "hits": [
+                    [
+                      5,
+                      12
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "spec_citations::IsWidget",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "spec_citations.cpp",
+              "line_spans": [
+                {
+                  "key_line": 60,
+                  "line_range": [
+                    60,
+                    60
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-60\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"60\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >bool</span> <span class=\"syn_def\" data-symbols=\"_ZN14spec_citations8IsWidgetERKNS_6WidgetE\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">IsWidget</mark></span>(<span class=\"syn_reserved\" >const</span> <span class=\"syn_type\" data-symbols=\"T_spec_citations::Widget\" data-confidences=\"[&quot;concrete&quot;]\">Widget</span>&amp; <span data-symbols=\"V_aaa2814c1bc7bae6_0\" data-confidences=\"[&quot;concrete&quot;]\">aWidget</span>) {\n</code>\n</div>\n",
+                  "context": "spec_citations",
+                  "contextsym": "NS_spec_citations",
+                  "hits": [
+                    [
+                      5,
+                      13
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "spec_citations::Poke",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "spec_citations.cpp",
+              "line_spans": [
+                {
+                  "key_line": 12,
+                  "line_range": [
+                    12,
+                    12
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-12\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"12\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >void</span> <span class=\"syn_def\" data-symbols=\"_ZN14spec_citations4PokeERNS_6WidgetE\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">Poke</mark></span>(<span class=\"syn_type\" data-symbols=\"T_spec_citations::Widget\" data-confidences=\"[&quot;concrete&quot;]\">Widget</span>&amp; <span data-symbols=\"V_70e47dbb663c31f2_0\" data-confidences=\"[&quot;concrete&quot;]\">aWidget</span>) {\n</code>\n</div>\n",
+                  "context": "spec_citations",
+                  "contextsym": "NS_spec_citations",
+                  "hits": [
+                    [
+                      5,
+                      9
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "spec_citations::StringOfWidget",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "spec_citations.cpp",
+              "line_spans": [
+                {
+                  "key_line": 38,
+                  "line_range": [
+                    38,
+                    38
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-38\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"38\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >int</span> <span class=\"syn_def\" data-symbols=\"_ZN14spec_citations14StringOfWidgetERNS_6WidgetE\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">StringOfWidget</mark></span>(<span class=\"syn_type\" data-symbols=\"T_spec_citations::Widget\" data-confidences=\"[&quot;concrete&quot;]\">Widget</span>&amp; <span data-symbols=\"V_a93e0be93f94f2f8_0\" data-confidences=\"[&quot;concrete&quot;]\">aWidget</span>) {\n</code>\n</div>\n",
+                  "context": "spec_citations",
+                  "contextsym": "NS_spec_citations",
+                  "hits": [
+                    [
+                      4,
+                      18
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
+          "pretty": "spec_citations::Unpoke",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "spec_citations.cpp",
+              "line_spans": [
+                {
+                  "key_line": 20,
+                  "line_range": [
+                    19,
+                    20
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-19\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"19\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >bool</span>\n</code>\n</div>\n\n<div role=\"row\" id=\"line-20\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"20\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_def\" data-symbols=\"_ZN14spec_citations6UnpokeERNS_6WidgetE\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">Unpoke</mark></span>(<span class=\"syn_type\" data-symbols=\"T_spec_citations::Widget\" data-confidences=\"[&quot;concrete&quot;]\">Widget</span>&amp; <span data-symbols=\"V_c62f274ce61d8939_0\" data-confidences=\"[&quot;concrete&quot;]\">aWidget</span>)\n</code>\n</div>\n",
+                  "context": "spec_citations",
+                  "contextsym": "NS_spec_citations",
+                  "hits": [
+                    [
+                      0,
+                      6
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "content_type": "text/html"
+}

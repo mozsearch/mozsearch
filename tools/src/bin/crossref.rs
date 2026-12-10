@@ -320,10 +320,14 @@ struct FieldMemberUseTable {
     /// Foo's for an `nsTArray<RefPtr<Foo>>` field, for `field-type:` queries
     /// (see `CrossrefData::field_type_uses`).
     type_fields: UstrMap<Vec<Ustr>>,
+    /// The functions with a parameter whose type mentions each type (their
+    /// structured records' `args`), for `param-type:` queries (see
+    /// `CrossrefData::param_type_uses`).
+    param_functions: UstrMap<Vec<Ustr>>,
 }
 
-/// The most fields a type's `field-type-uses` lists (see
-/// `CrossrefData::field_type_uses`).
+/// The most fields (or functions) a type's `field-type-uses` (or
+/// `param-type-uses`) lists (see `CrossrefData::field_type_uses`).
 const MAX_FIELD_TYPE_USES: usize = 1000;
 
 /// Words in types which aren't types' names.
@@ -2001,6 +2005,9 @@ fn read_field_owning_class_rules(ontology: &OntologyMappingIngestion) -> FieldOw
     field_owning_class_rules
 }
 
+/// The classes' fields' ontology labels and pointer infos, and the fields
+/// and functions (by their parameters) which use each type (see
+/// `FieldMemberUseTable`).
 fn process_class_fields(
     ontology: &OntologyMappingIngestion,
     id_table: &IdTable,
@@ -2093,6 +2100,54 @@ fn process_class_fields(
                 let use_details = member_uses.entry(meta.sym).or_default();
                 use_details.push((field.pretty, ptr_kind));
             }
+        }
+    }
+
+    // ### Functions' parameters' types (see `type_symbols`), and their
+    // typesyms, which are exact (a canonical TagDecl's, through a pointer);
+    // and specs' algorithms' parameters' typesyms (their types' definitions'
+    // symbols, ex: the DOM Standard's "node"; see `algorithm_vars`).
+    for meta in meta_table.values() {
+        let mut syms: Vec<Ustr> = vec![];
+        if let Some(params) = meta
+            .extra
+            .get("params")
+            .and_then(|params| params.as_array())
+        {
+            for param in params {
+                if let Some(type_sym) = param.get("typesym").and_then(|t| t.as_str())
+                    && !type_sym.is_empty()
+                    && !syms.iter().any(|s| s.as_str() == type_sym)
+                {
+                    syms.push(ustr(type_sym));
+                }
+            }
+        }
+        let args = meta
+            .extra
+            .get("args")
+            .and_then(|args| args.as_array())
+            .map_or(&[][..], |args| args.as_slice());
+        for arg in args {
+            let type_pretty = arg.get("type").and_then(|t| t.as_str()).unwrap_or("");
+            for sym in type_symbols(type_pretty, id_table) {
+                if !syms.contains(&sym) {
+                    syms.push(sym);
+                }
+            }
+            if let Some(type_sym) = arg.get("typesym").and_then(|t| t.as_str())
+                && type_sym.starts_with("T_")
+                && !syms.iter().any(|s| s.as_str() == type_sym)
+            {
+                syms.push(ustr(type_sym));
+            }
+        }
+        for sym in syms {
+            field_member_use_table
+                .param_functions
+                .entry(sym)
+                .or_default()
+                .push(meta.sym);
         }
     }
 
@@ -3840,6 +3895,16 @@ fn write_crossref_and_jumpref_thread(
                 fields.truncate(MAX_FIELD_TYPE_USES);
             }
             crossref_data.field_type_uses = Some(fields);
+        }
+        if let Some(functions) = field_member_use_table.param_functions.get(id) {
+            let mut functions = functions.clone();
+            functions.sort();
+            functions.dedup();
+            if functions.len() > MAX_FIELD_TYPE_USES {
+                crossref_data.param_type_uses_total = Some(functions.len());
+                functions.truncate(MAX_FIELD_TYPE_USES);
+            }
+            crossref_data.param_type_uses = Some(functions);
         }
         if let Some(fmu_syms) = field_member_use_table.member_uses.get(id) {
             let mut fmus = Vec::new();

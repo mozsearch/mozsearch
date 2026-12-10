@@ -475,6 +475,10 @@ input_file: inputs/crossref/expand/big_cpp.cpp/outercat__json
             ]
           }
         ],
+        "param-type-uses": [
+          "_ZN7outerNS8OuterCat5shredERNS_5ThingE",
+          "_ZN7outerNS8OuterCat7destroyERNS_5ThingE"
+        ],
         "meta": {
           "structured": 1,
           "pretty": "outerNS::Thing",
@@ -810,6 +814,9 @@ input_file: inputs/crossref/expand/big_cpp.cpp/outercat__json
         "field-type-uses": [
           "F_<T_outerNS::OuterCat>_mOwner"
         ],
+        "param-type-uses": [
+          "_ZN7outerNS8OuterCat4meetERNS_5HumanE"
+        ],
         "meta": {
           "structured": 1,
           "pretty": "outerNS::Human",
@@ -1039,6 +1046,9 @@ input_file: inputs/crossref/expand/big_cpp.cpp/outercat__json
         ],
         "field-type-uses": [
           "F_<T_outerNS::OuterCat>_mFavoriteCouch"
+        ],
+        "param-type-uses": [
+          "_ZN7outerNS8OuterCat4meetERNS_5CouchE"
         ],
         "meta": {
           "structured": 1,
@@ -1659,6 +1669,9 @@ input_file: inputs/crossref/expand/big_cpp.cpp/outercat__json
         ],
         "field-type-uses": [
           "F_<T_outerNS::StackArtHolder>_mHeldArt"
+        ],
+        "param-type-uses": [
+          "_ZN7outerNS14StackArtHolderC1ERNS_12PracticalArtE"
         ],
         "meta": {
           "structured": 1,

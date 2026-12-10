@@ -400,8 +400,8 @@ args.before = "$0"
 args.after = "$0"
 
 # The fields whose types mention a type (ex: `field-type:Foo` for an
-# `nsTArray<RefPtr<Foo>>` field, as for a `Foo*`), their definitions and uses
-# (see crossref-lookup's `--field-types`).
+# `nsTArray<RefPtr<Foo>>` field, as for a `Foo*`), their definitions and
+# declarations (see crossref-lookup's `--field-types`).
 [term.field-type]
 [[term.field-type.group.semantic-search]]
 command = "search-identifiers"
@@ -410,9 +410,25 @@ args.exact-match = true
 args.types-only = true
 [[term.field-type.group.semantic-search]]
 command = "crossref-lookup"
-args.exact-match = true
 args.field-types = true
 [[term.field-type.group.semantic-search]]
+command = "crossref-expand"
+
+# The functions with a parameter whose type mentions a type (ex:
+# `param-type:Foo` for `Bar(const nsTArray<RefPtr<Foo>>& aFoos)`), and specs'
+# algorithms with a parameter of a type (ex: `param-type:node`), their
+# definitions and declarations (see crossref-lookup's `--param-types`).
+# (Not only `T_` symbols, for specs' types, whose symbols are their
+# definitions'.)
+[term.param-type]
+[[term.param-type.group.semantic-search]]
+command = "search-identifiers"
+args.positional = "$0"
+args.exact-match = true
+[[term.param-type.group.semantic-search]]
+command = "crossref-lookup"
+args.param-types = true
+[[term.param-type.group.semantic-search]]
 command = "crossref-expand"
 
 [term.field-layout]

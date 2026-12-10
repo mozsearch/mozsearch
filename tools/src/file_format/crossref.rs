@@ -91,6 +91,23 @@ pub struct CrossrefData {
         rename = "field-type-uses-total"
     )]
     pub field_type_uses_total: Option<usize>,
+    /// The functions with a parameter whose type mentions this type (at most
+    /// 1000 of them, by symbol), ex: `Foo(const nsTArray<RefPtr<Bar>>&)` for
+    /// Bar, for the query language's `param-type:`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "param-type-uses"
+    )]
+    pub param_type_uses: Option<Vec<Ustr>>,
+    /// How many functions have a parameter whose type mentions this type, if
+    /// `param_type_uses` isn't all of them.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "param-type-uses-total"
+    )]
+    pub param_type_uses_total: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<AnalysisStructured>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

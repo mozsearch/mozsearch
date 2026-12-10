@@ -80,6 +80,10 @@ input_file: inputs/crossref/specs/bikeshed_terms__json
             ]
           }
         ],
+        "param-type-uses": [
+          "SPEC_examplebs_poke",
+          "SPEC_examplebs_unpoke"
+        ],
         "meta": {
           "structured": 1,
           "pretty": "examplebs widget",

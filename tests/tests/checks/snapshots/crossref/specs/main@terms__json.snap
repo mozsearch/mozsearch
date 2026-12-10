@@ -122,6 +122,9 @@ input_file: inputs/crossref/specs/terms__json
             ]
           }
         ],
+        "param-type-uses": [
+          "SPEC_example_concept@2Dwidget@2Dpoke"
+        ],
         "meta": {
           "structured": 1,
           "pretty": "example widget",

@@ -25,10 +25,17 @@ pub struct CrossrefLookup {
 
     /// If the looked up symbol is a type which fields' types mention (ex:
     /// `nsTArray<RefPtr<Foo>>`'s mention nsTArray, RefPtr and Foo), instead
-    /// of adding the type to the set, add those fields (the query language's
+    /// of adding the type to the set, add those fields, with their
+    /// definitions and declarations but not their uses (the query language's
     /// `field-type:`; see crossref's `field-type-uses`).
     #[clap(long, action)]
     field_types: bool,
+
+    /// Like `field_types`, for the functions with a parameter whose type
+    /// mentions the type (`param-type:`; crossref's `param-type-uses`),
+    /// without their uses (calls).
+    #[clap(long, action)]
+    param_types: bool,
 
     /// Discards symbols whose pretty identifier is not an exact match for the
     /// symbol's `from_ident`.  This allows us to discard symbols from
@@ -103,21 +110,25 @@ impl PipelineCommand for CrossrefLookupCommand {
             {
                 continue;
             }
-            if self.args.field_types {
-                for field_sym in crossref_info
-                    .crossref_info
-                    .field_type_uses
-                    .clone()
-                    .unwrap_or_default()
-                {
-                    let Some(field_info) = server.crossref_lookup(&field_sym).await? else {
-                        unknown_symbols.push(field_sym);
+            if self.args.field_types || self.args.param_types {
+                let data = &crossref_info.crossref_info;
+                let users = match self.args.field_types {
+                    true => data.field_type_uses.clone(),
+                    false => data.param_type_uses.clone(),
+                };
+                for user_sym in users.unwrap_or_default() {
+                    let Some(mut user_info) = server.crossref_lookup(&user_sym).await? else {
+                        unknown_symbols.push(user_sym);
                         continue;
                     };
-                    let fallback = fallback_pretty(server, &field_sym, &field_info).await?;
+                    // (Their declarations are the results, not their uses.)
+                    user_info.uses = None;
+                    user_info.assignments = None;
+                    user_info.doc_uses = None;
+                    let fallback = fallback_pretty(server, &user_sym, &user_info).await?;
                     symbol_crossref_infos.push(SymbolCrossrefInfo {
-                        symbol: field_sym,
-                        crossref_info: field_info,
+                        symbol: user_sym,
+                        crossref_info: user_info,
                         relation: SymbolRelation::Queried,
                         quality: crossref_info.quality.clone(),
                         overloads_hit: vec![],

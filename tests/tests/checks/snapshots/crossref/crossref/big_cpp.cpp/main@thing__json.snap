@@ -145,6 +145,10 @@ input_file: inputs/crossref/crossref/big_cpp.cpp/thing__json
             ]
           }
         ],
+        "param-type-uses": [
+          "_ZN7outerNS8OuterCat5shredERNS_5ThingE",
+          "_ZN7outerNS8OuterCat7destroyERNS_5ThingE"
+        ],
         "meta": {
           "structured": 1,
           "pretty": "outerNS::Thing",
