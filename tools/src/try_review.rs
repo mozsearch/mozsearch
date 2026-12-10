@@ -256,6 +256,9 @@ pub struct LaterGroup {
     /// patch before it (or lost track of), so that a removal of them is of
     /// what the hunk shows (see `later_html`).
     pub intact: bool,
+    /// The later changes of the hunk's lines it shows (indices into
+    /// `ReviewView::later`, as their lines' `HunkLine::later`).
+    pub indices: Vec<usize>,
 }
 
 /// A line's blame strip (see `hyperblame::page_blame::StripLine`): its
@@ -3468,7 +3471,7 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
     // (Each hunk's lines changed by each later hunk: the hunk, the later
     // hunk (its patch, file and index), and the lines, by their numbers in
     // the hunk and in the later patch's parent.)
-    let mut groups: BTreeMap<(usize, usize, usize, usize, usize, usize), Vec<(u32, u32)>> =
+    let mut groups: BTreeMap<(usize, usize, usize, usize, usize, usize), Vec<(u32, u32, usize)>> =
         BTreeMap::new();
     // (Each hunk's lines' earliest later change (a patch), whether a line of
     // it was lost track of (see below), and its lines' positions in each
@@ -3560,7 +3563,7 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
                             groups
                                 .entry((k, f, h, change.patch, change.file, other_index))
                                 .or_default()
-                                .push((line.new.unwrap_or(position), position));
+                                .push((line.new.unwrap_or(position), position, later.len() - 1));
                             break;
                         }
                         match map
@@ -3588,7 +3591,7 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
     for ((k, f, h, j, g, o), lines) in groups {
         let other_file = &view.patches[j].files[g];
         let other_hunk = &other_file.hunks[o];
-        let positions: BTreeSet<u32> = lines.iter().map(|&(_, position)| position).collect();
+        let positions: BTreeSet<u32> = lines.iter().map(|&(_, position, _)| position).collect();
         let removed = positions
             .iter()
             .all(|&position| removes_only(&other_hunk.lines, position));
@@ -3610,11 +3613,12 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
                 .clone()
                 .unwrap_or_else(|| other_file.path.clone()),
             path: other_file.path.clone(),
-            first: lines.iter().map(|&(n, _)| n).min().unwrap_or(0),
-            last: lines.iter().map(|&(n, _)| n).max().unwrap_or(0),
+            first: lines.iter().map(|&(n, _, _)| n).min().unwrap_or(0),
+            last: lines.iter().map(|&(n, _, _)| n).max().unwrap_or(0),
             lines: window,
             removed,
             intact,
+            indices: lines.iter().map(|&(_, _, index)| index).collect(),
         };
         view.patches[k].files[f].hunks[h].changed_later.push(group);
     }
@@ -4886,32 +4890,48 @@ fn absorbed_changes(ops: &[similar::DiffOp], old: &[&str], new: &[&str]) -> Vec<
 /// patch's side's file, and its line there), by which the page's other rows
 /// of the same line (ex: a moved line's, in its hunk and where it moved from)
 /// are shown with it when it's hovered over (see try-review.js's
-/// `addLineHover`).
-fn side_html(lines: &[HunkLine], then: bool, key: &str) -> String {
+/// `addLineHover`).  And each row's counterpart on the other side (`other`,
+/// the other side's key): a kept line's (`data-pair`, its key), or for a
+/// changed line (and the marker of the other side's changed lines), its
+/// block of changed lines (`data-pair-block`, the same on both sides), which
+/// the page shows with it, and joins across the sides when they're beside
+/// each other.
+fn side_html(lines: &[HunkLine], then: bool, key: &str, other_key: &str) -> String {
     let mut html = String::new();
     // (Where the other side has lines this one doesn't, a marker saying how
     // many, which shows when only one side does.)
     let mut other = 0;
-    let marker = |n: usize| {
+    let marker = |n: usize, block: usize| {
         format!(
-            r#"<div role="row" class="source-line-with-number tr-line tr-other-side"><div role="cell" class="tr-blame"></div><span class="tr-lno"></span><code role="cell" class="tr-text">{} {} line{} {}</code></div>"#,
+            r#"<div role="row" class="source-line-with-number tr-line tr-other-side" data-pair-block="{}"><div role="cell" class="tr-blame"></div><span class="tr-lno"></span><code role="cell" class="tr-text">{} {} line{} {}</code></div>"#,
+            block,
             if then { "+" } else { "\u{2212}" },
             n,
             if n == 1 { "" } else { "s" },
             if then { "added" } else { "removed" }
         )
     };
+    // (The changed lines' blocks, counted alike on both sides.)
+    let mut block = 0;
+    let mut in_change = false;
+    let mut other_block = 0;
     // (A strip's color alternates when its commit changes, as a listing's
     // does.)
     let mut last_commit: Option<String> = None;
     let mut color = false;
     for line in lines {
+        let changed = line.kind == "+" || line.kind == "-";
+        if changed && !in_change {
+            block += 1;
+        }
+        in_change = changed;
         if (then && line.kind == "+") || (!then && line.kind == "-") {
             other += 1;
+            other_block = block;
             continue;
         }
         if other > 0 {
-            html.push_str(&marker(other));
+            html.push_str(&marker(other, other_block));
             other = 0;
         }
         let (number, class) = match (then, line.kind.as_str(), line.all_marked) {
@@ -4977,10 +4997,22 @@ fn side_html(lines: &[HunkLine], then: bool, key: &str) -> String {
         if line.changed_since {
             classes.push_str(" tr-changed-since");
         }
-        let data_line = match number {
+        let mut data_line = match number {
             Some(n) => format!(r#" data-line="{}""#, escape(&line_key(key, n))),
             None => String::new(),
         };
+        let other_number = match then {
+            true => line.new,
+            false => line.old,
+        };
+        match (changed, other_number) {
+            (true, _) => data_line.push_str(&format!(r#" data-pair-block="{}""#, block)),
+            (false, Some(n)) => data_line.push_str(&format!(
+                r#" data-pair="{}""#,
+                escape(&line_key(other_key, n))
+            )),
+            (false, None) => {}
+        }
         html.push_str(&format!(
             r#"<div role="row" class="source-line-with-number tr-line{}"{}{}><div role="cell" class="tr-blame">{}</div><span class="tr-lno">{}</span><code role="cell" class="source-line tr-text">{}</code></div>"#,
             classes,
@@ -4992,7 +5024,7 @@ fn side_html(lines: &[HunkLine], then: bool, key: &str) -> String {
         ));
     }
     if other > 0 {
-        html.push_str(&marker(other));
+        html.push_str(&marker(other, other_block));
     }
     html
 }
@@ -5110,13 +5142,13 @@ fn hunk_code_html(
             r#"<div {}>{}{}{}</div>"#,
             NOW.replace("now-code", "now-code now-only"),
             continues_html(file, hunk, true),
-            side_html(&hunk.lines, false, &now_key),
+            side_html(&hunk.lines, false, &now_key, &then_key),
             continues_html(file, hunk, false)
         ),
         "removed" => format!(
             r#"<div {}>{}</div>"#,
             then.replace("then-code", "then-code then-only"),
-            side_html(&hunk.lines, true, &then_key)
+            side_html(&hunk.lines, true, &then_key, &now_key)
         ),
         _ => {
             // (Each side's lines, between the lines around them which the
@@ -5124,9 +5156,9 @@ fn hunk_code_html(
             // `ReviewHunk::expand_before` and try-review.js's
             // `addExpanders`.)
             let side = |then: bool| {
-                let key = match then {
-                    true => &then_key,
-                    false => &now_key,
+                let (key, other_key) = match then {
+                    true => (&then_key, &now_key),
+                    false => (&now_key, &then_key),
                 };
                 // (And the hunks whose lines are just around them, if the
                 // page has none of the file's lines between; see
@@ -5138,9 +5170,9 @@ fn hunk_code_html(
                 format!(
                     "{}{}{}{}{}",
                     continues(true, &hunk.expand_before),
-                    expander_html(tree, rev, stack, file, hunk, then, key, true),
-                    side_html(&hunk.lines, then, key),
-                    expander_html(tree, rev, stack, file, hunk, then, key, false),
+                    expander_html(tree, rev, stack, file, hunk, then, key, other_key, true),
+                    side_html(&hunk.lines, then, key, other_key),
+                    expander_html(tree, rev, stack, file, hunk, then, key, other_key, false),
                     continues(false, &hunk.expand_after),
                 )
             };
@@ -5238,6 +5270,7 @@ fn expander_html(
     hunk: &ReviewHunk,
     then: bool,
     key: &str,
+    other_key: &str,
     before: bool,
 ) -> String {
     let (lines, beyond) = match before {
@@ -5292,7 +5325,7 @@ fn expander_html(
     // (Past all of the lines to another hunk, its link; see
     // `continues_html`.)
     let rest = rest.unwrap_or_else(|| continues_html(file, hunk, before));
-    let rows = side_html(lines, then, key);
+    let rows = side_html(lines, then, key, other_key);
     let content = match before {
         true => format!("{}{}", rest, rows),
         false => format!("{}{}", rows, rest),
@@ -5326,6 +5359,7 @@ fn moved_html(
     let now_key = side_key(patch, false, &file.path);
     let mut html = String::from(r#"<div class="tr-moved-groups">"#);
     for group in &hunk.moved {
+        let then_key = side_key(patch, true, &group.then_path);
         let from = &group.from;
         let lines = match from.first == from.last {
             true => format!("line {}", from.first),
@@ -5379,7 +5413,8 @@ fn moved_html(
         };
         if was == is {
             html.push_str(&format!(
-                r#"<div class="tr-moved-group tr-moved-unchanged"><div class="tr-moved-head">Moved from {place}{def}, unchanged.</div></div>"#,
+                r#"<div class="tr-moved-group tr-moved-unchanged" data-moved-group="{index}"><div class="tr-moved-head">Moved from {place}{def}, unchanged.</div></div>"#,
+                index = group.from_index,
                 place = place,
                 def = def,
             ));
@@ -5390,13 +5425,14 @@ fn moved_html(
             false => "",
         };
         html.push_str(&format!(
-            r##"<div class="tr-moved-group"><div class="tr-moved-head">Moved from {place}{def}{how}, as it was there and as it is here:</div><div class="then-now"><div {then_attrs}>{then}</div><div class="file now-code" role="table" data-sym-info="patched">{now}</div></div></div>"##,
+            r##"<div class="tr-moved-group" data-moved-group="{index}"><div class="tr-moved-head">Moved from {place}{def}{how}, as it was there and as it is here:</div><div class="then-now"><div {then_attrs}>{then}</div><div class="file now-code" role="table" data-sym-info="patched">{now}</div></div></div>"##,
+            index = group.from_index,
             how = how,
             place = place,
             def = def,
             then_attrs = then_attrs,
-            then = side_html(&group.lines, true, &side_key(patch, true, &group.then_path)),
-            now = side_html(&group.lines, false, &now_key),
+            then = side_html(&group.lines, true, &then_key, &now_key),
+            now = side_html(&group.lines, false, &now_key, &then_key),
         ));
     }
     html.push_str("</div>");
@@ -5677,6 +5713,17 @@ fn later_html(tree: &str, hunk: &ReviewHunk) -> String {
     );
     let mut html = String::from(r#"<div class="tr-later-groups">"#);
     for group in &hunk.changed_later {
+        let then_key = side_key(group.patch, true, &group.then_path);
+        let now_key = side_key(group.patch, false, &group.path);
+        // (The later changes of the hunk's lines it shows, which their rows
+        // name, so that a row's group is shown with it; see try-review.js's
+        // `addLineHover`.)
+        let indices = group
+            .indices
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
         let lines = match group.first == group.last {
             true => format!("line {}", group.first),
             false => format!("lines {}&ndash;{}", group.first, group.last),
@@ -5692,7 +5739,8 @@ fn later_html(tree: &str, hunk: &ReviewHunk) -> String {
         // again; see `LaterGroup::intact`.)
         if group.removed && group.intact {
             html.push_str(&format!(
-                r#"<div class="tr-later-group tr-later-removed"><div class="tr-later-head">Removed in {patch_link} as shown above ({lines} here).</div></div>"#,
+                r#"<div class="tr-later-group tr-later-removed" data-later="{indices}"><div class="tr-later-head">Removed in {patch_link} as shown above ({lines} here).</div></div>"#,
+                indices = indices,
                 patch_link = patch_link,
                 lines = lines,
             ));
@@ -5711,12 +5759,13 @@ fn later_html(tree: &str, hunk: &ReviewHunk) -> String {
             false => format!("Changed in {}, {} here:", patch_link, lines),
         };
         html.push_str(&format!(
-            r##"<div class="tr-later-group{class}"><div class="tr-later-head">{head}</div><div class="then-now"><div {then_attrs}>{then}</div><div class="file now-code" role="table" data-sym-info="patched">{now}</div></div></div>"##,
+            r##"<div class="tr-later-group{class}" data-later="{indices}"><div class="tr-later-head">{head}</div><div class="then-now"><div {then_attrs}>{then}</div><div class="file now-code" role="table" data-sym-info="patched">{now}</div></div></div>"##,
             class = if group.removed { " tr-later-removed" } else { "" },
+            indices = indices,
             head = head,
             then_attrs = then_attrs,
-            then = side_html(&group.lines, true, &side_key(group.patch, true, &group.then_path)),
-            now = side_html(&group.lines, false, &side_key(group.patch, false, &group.path)),
+            then = side_html(&group.lines, true, &then_key, &now_key),
+            now = side_html(&group.lines, false, &now_key, &then_key),
         ));
     }
     html.push_str("</div>");
@@ -6861,7 +6910,8 @@ mod tests {
         );
         assert!(!rewritten[4].all_marked && !rewritten[1].all_marked);
         assert!(
-            side_html(&rewritten, false, "0:n:a.cpp").contains("tr-added tr-all-marked"),
+            side_html(&rewritten, false, "0:n:a.cpp", "0:o:a.cpp")
+                .contains("tr-added tr-all-marked"),
             "(as its row says)"
         );
 
@@ -9359,7 +9409,7 @@ Binary files img.png and img.png differ
             later_removed: true,
             ..line("+", None, Some(2), "z")
         };
-        let row = side_html(&[both], false, "k");
+        let row = side_html(&[both], false, "k", "o");
         assert!(
             row.contains(r#"class="source-line-with-number tr-line tr-added tr-later tr-later-removed tr-moved" data-later="7" data-moved="4""#),
             "{}",

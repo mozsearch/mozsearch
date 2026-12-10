@@ -742,12 +742,20 @@ var TryReview = new (class TryReview {
   // A line's rows (its hunk's, and its others on the page, ex: a moved
   // line's where it moved from; by their `data-line` keys, see the tools'
   // `side_html`) are highlighted together while one of them is hovered over,
-  // for following a line between them.
+  // for following a line between them; and so is its counterpart on the
+  // other side of its hunk (a kept line's row there, `data-pair`, or a
+  // changed line's block of changed lines there, `data-pair-block`), joined
+  // across the gap by a band when the sides are beside each other (see
+  // `drawRibbon`); and where a moved line came from or went to (its move's
+  // other lines, `data-moved` and `data-moved-to`, which share the move's
+  // index, and its "Moved from" group), and the "Changed in"/"Removed in"
+  // groups of a line a later patch changes (`data-later`).
   addLineHover() {
     let index = null;
     let shown = [];
-    const rowsOf = row => {
-      const key = row.dataset.line;
+    let lit = [];
+    let ribbon = null;
+    const rowsOf = (key, row) => {
       // (Indexed at the first hover, and again for a row added since.)
       if (!index?.get(key)?.includes(row)) {
         index = new Map();
@@ -760,13 +768,23 @@ var TryReview = new (class TryReview {
           }
         }
       }
-      return index.get(key) || [row];
+      return index.get(key) || (row ? [row] : []);
+    };
+    const light = (element, className) => {
+      element.classList.add(className);
+      lit.push([element, className]);
     };
     const clear = () => {
       for (const row of shown) {
         row.classList.remove("tr-hover");
       }
       shown = [];
+      for (const [element, className] of lit) {
+        element.classList.remove(className);
+      }
+      lit = [];
+      ribbon?.remove();
+      ribbon = null;
     };
     this.root.addEventListener("mouseover", event => {
       const row = event.target.closest?.(".tr-line[data-line]");
@@ -778,12 +796,117 @@ var TryReview = new (class TryReview {
         return;
       }
       clear();
-      shown = rowsOf(row);
+      shown = rowsOf(row.dataset.line, row);
       for (const other of shown) {
         other.classList.add("tr-hover");
       }
+      // (Its counterpart on the other side.)
+      const pair = row.closest(".then-now");
+      if (pair && row.dataset.pair) {
+        for (const other of rowsOf(row.dataset.pair)) {
+          if (!shown.includes(other)) {
+            other.classList.add("tr-hover");
+            shown.push(other);
+          }
+        }
+      } else if (pair && row.dataset.pairBlock) {
+        const block = `[data-pair-block="${CSS.escape(row.dataset.pairBlock)}"]`;
+        const column = row.closest(".then-code, .now-code");
+        const other = [...pair.children].find(child =>
+          child !== column && child.matches(".then-code, .now-code"));
+        const own = [...column.querySelectorAll(`.tr-line${block}:not(.tr-other-side)`)];
+        const theirs = other ? [...other.querySelectorAll(`.tr-line${block}`)] : [];
+        for (const element of [...own, ...theirs]) {
+          if (!element.classList.contains("tr-other-side")) {
+            light(element, "tr-hover-block");
+          }
+        }
+        if (other) {
+          ribbon = this.drawRibbon(pair, column, own, other, theirs);
+        }
+      }
+      // (A move's other lines, and its group.)
+      for (const [mine, theirs] of [["moved", "movedTo"], ["movedTo", "moved"]]) {
+        const move = row.dataset[mine];
+        if (move === undefined) {
+          continue;
+        }
+        const attribute = theirs === "moved" ? "data-moved" : "data-moved-to";
+        for (const other of this.root.querySelectorAll(`.tr-line[${attribute}="${CSS.escape(move)}"]`)) {
+          light(other, "tr-hover-block");
+        }
+        for (const group of this.root.querySelectorAll(`.tr-moved-group[data-moved-group="${CSS.escape(move)}"]`)) {
+          light(group, "tr-group-lit");
+        }
+      }
+      // (A later change's group.)
+      if (row.dataset.later !== undefined) {
+        const hunk = row.closest(".tr-hunk");
+        for (const group of hunk?.querySelectorAll(`.tr-later-group[data-later~="${CSS.escape(row.dataset.later)}"]`) ?? []) {
+          light(group, "tr-group-lit");
+        }
+      }
     });
     this.root.addEventListener("mouseleave", clear);
+  }
+
+  // A band across the gap between a hunk's sides (`pair`, whose sides are
+  // beside each other only in the view's "both" mode), from a changed line's
+  // block of changed lines on its side (`column`'s `own` rows) to that block
+  // on the other side (`other`'s `theirs`: its rows, or only its marker of
+  // the lines this side has, hidden in that mode, where the band narrows to
+  // where its lines would be); or null.
+  drawRibbon(pair, column, own, other, theirs) {
+    const box = pair.getBoundingClientRect();
+    const mine = column.getBoundingClientRect();
+    const across = other.getBoundingClientRect();
+    if (!mine.width || !across.width || !own.length) {
+      return null;
+    }
+    const extent = rows => {
+      const rects = rows.map(row => row.getBoundingClientRect()).filter(rect => rect.height);
+      if (rects.length) {
+        return [Math.min(...rects.map(rect => rect.top)), Math.max(...rects.map(rect => rect.bottom))];
+      }
+      // (Where the hidden marker is: below the row before it, else above
+      // the row after it.)
+      const marker = rows[0];
+      for (let sibling = marker?.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+        const rect = sibling.getBoundingClientRect();
+        if (rect.height) {
+          return [rect.bottom, rect.bottom];
+        }
+      }
+      for (let sibling = marker?.nextElementSibling; sibling; sibling = sibling.nextElementSibling) {
+        const rect = sibling.getBoundingClientRect();
+        if (rect.height) {
+          return [rect.top, rect.top];
+        }
+      }
+      return null;
+    };
+    const ours = extent(own);
+    const yours = extent(theirs);
+    if (!ours || !yours) {
+      return null;
+    }
+    // (Left to right, whichever side was hovered.)
+    const leftFirst = mine.left < across.left;
+    const [left, right] = leftFirst ? [mine, across] : [across, mine];
+    const [l, r] = leftFirst ? [ours, yours] : [yours, ours];
+    const x1 = left.right - box.left;
+    const x2 = right.left - box.left;
+    const y = value => value - box.top;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "tr-ribbon");
+    svg.setAttribute("aria-hidden", "true");
+    const polygon = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+    polygon.setAttribute("points", [
+      [x1, y(l[0])], [x2, y(r[0])], [x2, y(r[1])], [x1, y(l[1])],
+    ].map(point => point.join(",")).join(" "));
+    svg.append(polygon);
+    pair.append(svg);
+    return svg;
   }
 
   // (Marking a part as being looked at is a history entry too, of its

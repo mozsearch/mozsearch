@@ -8914,6 +8914,64 @@ mark.tr-indent-added {
 }
 }
 
+/* A hovered changed line's block of changed lines, on both sides of its
+   hunk, and a hovered moved line's move's other lines (see try-review.js's
+   `addLineHover`), fainter than the line's own rows. */
+.tr-line.tr-hover-block {
+  background-image: linear-gradient(rgba(9, 105, 218, 0.07), rgba(9, 105, 218, 0.07));
+}
+@supports (color-scheme: dark) {
+@media (prefers-color-scheme: dark) {
+  .tr-line.tr-hover-block {
+    background-image: linear-gradient(rgba(88, 166, 255, 0.12), rgba(88, 166, 255, 0.12));
+  }
+}
+}
+/* The "Moved from", "Changed in" and "Removed in" groups of a hovered line. */
+.tr-group-lit {
+  outline: 2px solid rgba(9, 105, 218, 0.55);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+/* The band joining a hovered changed line's block of changed lines across
+   the gap between its hunk's sides, when they're beside each other (see
+   try-review.js's `drawRibbon`). */
+.try-review .then-now {
+  position: relative;
+}
+.tr-ribbon {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.tr-ribbon polygon {
+  fill: rgba(9, 105, 218, 0.12);
+  stroke: rgba(9, 105, 218, 0.45);
+  stroke-width: 1;
+}
+@supports (color-scheme: dark) {
+@media (prefers-color-scheme: dark) {
+  .tr-group-lit {
+    outline-color: rgba(88, 166, 255, 0.6);
+  }
+  .tr-ribbon polygon {
+    fill: rgba(88, 166, 255, 0.16);
+    stroke: rgba(88, 166, 255, 0.5);
+  }
+}
+}
+@media (forced-colors: active) {
+  .tr-group-lit {
+    outline-color: Highlight;
+  }
+  .tr-ribbon polygon {
+    fill: none;
+    stroke: Highlight;
+  }
+}
 /* A line being hovered over, and its other rows (see try-review.js's
    `addLineHover`), over their tints. */
 .tr-line.tr-hover {
