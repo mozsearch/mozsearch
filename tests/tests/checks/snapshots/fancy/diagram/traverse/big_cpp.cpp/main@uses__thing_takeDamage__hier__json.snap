@@ -383,7 +383,8 @@ input_file: inputs/fancy/diagram/traverse/big_cpp.cpp/uses__thing_takeDamage__hi
       },
       "jumps": {
         "def": "big_cpp.cpp#136"
-      }
+      },
+      "param_type_uses": 2
     },
     "_ZN7outerNS5Thing10takeDamageEi": {
       "sym": "_ZN7outerNS5Thing10takeDamageEi",

@@ -1937,6 +1937,29 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
           }));
         }
 
+        // A type's fields and functions' (or specs' algorithms') parameters
+        // (see crossref's `field-type-uses` and `param-type-uses`), if any
+        // (see the jumpref's counts), searched by its symbol.
+        if (symInfo.field_type_uses > 0) {
+          jumpMenuItems.push(new MenuItem({
+            html: this.fmt("Fields of type <strong>_</strong>", symInfo.pretty) +
+              ` (${symInfo.field_type_uses})`,
+            href: queryUrl(tree, `field-type-sym:${sym}`),
+            icon: "search",
+            section: "symbol-searches",
+          }));
+        }
+        if (symInfo.param_type_uses > 0) {
+          const takers = sym.startsWith("SPEC_") ? "Algorithms" : "Functions";
+          jumpMenuItems.push(new MenuItem({
+            html: this.fmt(`${takers} taking <strong>_</strong>`, symInfo.pretty) +
+              ` (${symInfo.param_type_uses})`,
+            href: queryUrl(tree, `param-type-sym:${sym}`),
+            icon: "search",
+            section: "symbol-searches",
+          }));
+        }
+
         // A UI element's screenshots, the whole screenshot with it outlined
         // (see ui-screenshots.js), but not for its box in a screenshot (a UI
         // view's), as its definition isn't offered from itself.

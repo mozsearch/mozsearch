@@ -451,21 +451,24 @@ input_file: inputs/fancy/format-symbol/field-layout/field-type.cpp/field_layout_
           "pretty": "T_JS::GCHashMap",
           "jumps": {
             "def": "field-layout/field-type.h#26"
-          }
+          },
+          "field_type_uses": 1
         },
         "T_JS::Rooted": {
           "sym": "T_JS::Rooted",
           "pretty": "T_JS::Rooted",
           "jumps": {
             "def": "field-layout/field-type.h#8"
-          }
+          },
+          "field_type_uses": 1
         },
         "T_JS::RootedVector": {
           "sym": "T_JS::RootedVector",
           "pretty": "T_JS::RootedVector",
           "jumps": {
             "def": "field-layout/field-type.h#18"
-          }
+          },
+          "field_type_uses": 1
         },
         "T_JS::Value": {
           "sym": "T_JS::Value",
@@ -504,7 +507,9 @@ input_file: inputs/fancy/format-symbol/field-layout/field-type.cpp/field_layout_
           },
           "jumps": {
             "def": "field-layout/field-type.h#20"
-          }
+          },
+          "field_type_uses": 4,
+          "param_type_uses": 3
         },
         "T_JSObject": {
           "sym": "T_JSObject",
@@ -534,21 +539,24 @@ input_file: inputs/fancy/format-symbol/field-layout/field-type.cpp/field_layout_
           },
           "jumps": {
             "def": "field-layout/field-type.h#1"
-          }
+          },
+          "field_type_uses": 1
         },
         "T_field_layout::field_type::Container1": {
           "sym": "T_field_layout::field_type::Container1",
           "pretty": "T_field_layout::field_type::Container1",
           "jumps": {
             "def": "field-layout/field-type.cpp#15"
-          }
+          },
+          "field_type_uses": 3
         },
         "T_field_layout::field_type::Container2": {
           "sym": "T_field_layout::field_type::Container2",
           "pretty": "T_field_layout::field_type::Container2",
           "jumps": {
             "def": "field-layout/field-type.cpp#25"
-          }
+          },
+          "field_type_uses": 1
         },
         "T_field_layout::field_type::Enum1": {
           "sym": "T_field_layout::field_type::Enum1",
@@ -576,7 +584,8 @@ input_file: inputs/fancy/format-symbol/field-layout/field-type.cpp/field_layout_
           },
           "jumps": {
             "def": "field-layout/field-type.cpp#19"
-          }
+          },
+          "field_type_uses": 1
         },
         "T_field_layout::field_type::S": {
           "sym": "T_field_layout::field_type::S",
@@ -1028,14 +1037,16 @@ input_file: inputs/fancy/format-symbol/field-layout/field-type.cpp/field_layout_
           },
           "jumps": {
             "def": "field-layout/field-type.cpp#10"
-          }
+          },
+          "field_type_uses": 11
         },
         "T_js::ProtectedDataNoCheckArgs": {
           "sym": "T_js::ProtectedDataNoCheckArgs",
           "pretty": "T_js::ProtectedDataNoCheckArgs",
           "jumps": {
             "def": "field-layout/field-type.h#35"
-          }
+          },
+          "field_type_uses": 2
         },
         "T_js::TestCheck": {
           "sym": "T_js::TestCheck",
@@ -1063,11 +1074,13 @@ input_file: inputs/fancy/format-symbol/field-layout/field-type.cpp/field_layout_
           },
           "jumps": {
             "def": "field-layout/field-type.h#32"
-          }
+          },
+          "field_type_uses": 2
         },
         "T_std::vector": {
           "sym": "T_std::vector",
-          "pretty": "T_std::vector"
+          "pretty": "T_std::vector",
+          "field_type_uses": 2
         }
       },
       "platforms": [

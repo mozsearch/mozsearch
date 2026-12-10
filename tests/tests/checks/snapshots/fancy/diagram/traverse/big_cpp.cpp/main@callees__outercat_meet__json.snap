@@ -133,7 +133,9 @@ input_file: inputs/fancy/diagram/traverse/big_cpp.cpp/callees__outercat_meet__js
       },
       "jumps": {
         "def": "big_cpp.cpp#196"
-      }
+      },
+      "field_type_uses": 1,
+      "param_type_uses": 1
     },
     "T_outerNS::Human": {
       "sym": "T_outerNS::Human",
@@ -230,7 +232,9 @@ input_file: inputs/fancy/diagram/traverse/big_cpp.cpp/callees__outercat_meet__js
       },
       "jumps": {
         "def": "big_cpp.cpp#178"
-      }
+      },
+      "field_type_uses": 1,
+      "param_type_uses": 1
     },
     "T_outerNS::Thing": {
       "sym": "T_outerNS::Thing",
@@ -364,7 +368,8 @@ input_file: inputs/fancy/diagram/traverse/big_cpp.cpp/callees__outercat_meet__js
       },
       "jumps": {
         "def": "big_cpp.cpp#136"
-      }
+      },
+      "param_type_uses": 2
     },
     "_ZN7outerNS5Thing10takeDamageEi": {
       "sym": "_ZN7outerNS5Thing10takeDamageEi",

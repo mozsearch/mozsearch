@@ -71,6 +71,15 @@ pub struct JumprefData {
     /// menu offers "Tests clicking #id" only with results.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_uses: Option<u32>,
+    /// How many fields' types mention this type, if any (crossref's
+    /// `field-type-uses`), so that the context menu offers "Fields of type
+    /// Foo" only with results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_type_uses: Option<u32>,
+    /// How many functions (or specs' algorithms) have a parameter whose type
+    /// mentions this type, if any (crossref's `param-type-uses`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub param_type_uses: Option<u32>,
 }
 
 /// A tree's jumpref, with its linked trees' (see
@@ -267,6 +276,8 @@ pub fn convert_crossref_value_to_sym_info_rep(
             recency_from: None,
             tree: None,
             test_uses: None,
+            field_type_uses: None,
+            param_type_uses: None,
         };
     };
 
@@ -319,6 +330,16 @@ pub fn convert_crossref_value_to_sym_info_rep(
         false => 0,
     };
 
+    // (How many fields and functions use a type, past the lists' caps too.)
+    let count = |uses: &Option<Vec<Ustr>>, total: Option<usize>| {
+        total
+            .or(uses.as_ref().map(Vec::len))
+            .filter(|n| *n > 0)
+            .map(|n| n as u32)
+    };
+    let field_type_uses = count(&cross_val.field_type_uses, cross_val.field_type_uses_total);
+    let param_type_uses = count(&cross_val.param_type_uses, cross_val.param_type_uses_total);
+
     JumprefData {
         sym: *sym,
         pretty,
@@ -330,6 +351,8 @@ pub fn convert_crossref_value_to_sym_info_rep(
         recency_from: cross_val.recency_from,
         tree,
         test_uses: (test_uses > 0).then_some(test_uses),
+        field_type_uses,
+        param_type_uses,
     }
 }
 

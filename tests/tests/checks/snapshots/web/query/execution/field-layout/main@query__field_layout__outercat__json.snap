@@ -247,7 +247,9 @@ input_file: inputs/web/query/execution/field-layout/query__field_layout__outerca
           },
           "jumps": {
             "def": "big_cpp.cpp#196"
-          }
+          },
+          "field_type_uses": 1,
+          "param_type_uses": 1
         },
         "T_outerNS::Human": {
           "sym": "T_outerNS::Human",
@@ -344,7 +346,9 @@ input_file: inputs/web/query/execution/field-layout/query__field_layout__outerca
           },
           "jumps": {
             "def": "big_cpp.cpp#178"
-          }
+          },
+          "field_type_uses": 1,
+          "param_type_uses": 1
         },
         "T_outerNS::OuterCat": {
           "sym": "T_outerNS::OuterCat",
@@ -697,11 +701,13 @@ input_file: inputs/web/query/execution/field-layout/query__field_layout__outerca
           },
           "jumps": {
             "def": "big_cpp.cpp#136"
-          }
+          },
+          "param_type_uses": 2
         },
         "T_std::shared_ptr": {
           "sym": "T_std::shared_ptr",
-          "pretty": "T_std::shared_ptr"
+          "pretty": "T_std::shared_ptr",
+          "field_type_uses": 1
         }
       },
       "platforms": [
