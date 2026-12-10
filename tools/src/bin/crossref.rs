@@ -387,8 +387,10 @@ fn process_analysis_target(
     // (But a use whose context receives its symbol, ex: an observer's
     // comparison of its topic with an observer topic, or uses its value, ex:
     // a blob URL's, as an image's `src`, doesn't call it, and nor does a use
-    // of a C++ local or parameter; see `local_symbols`.)
-    let is_local = piece.sym.starts_with("V_");
+    // of a C++ local or parameter (see `local_symbols`), or of a spec's
+    // algorithm's variable or parameter, or an argument of one (see
+    // `spec_analyze::algorithm_vars`).)
+    let is_local = piece.sym.starts_with("V_") || piece.sym.starts_with("SPECVAR_");
     if piece.kind == AnalysisKind::Use
         && !piece.contextsym.is_empty()
         && !matches!(

@@ -35,7 +35,8 @@ use regex::Regex;
 use serde::Deserialize;
 
 use super::algorithm_vars::{
-    algorithm_vars, signature_params, var_pendings, var_structured_record,
+    CallSite, ExportedSignature, algorithm_vars, exported_signatures, signature_params,
+    var_pendings, var_structured_record,
 };
 use super::markup::Doc;
 use super::xref::Export;
@@ -216,6 +217,11 @@ pub struct Stats {
     pub variables: usize,
     pub parameters: usize,
     pub undeclared: usize,
+    /// The algorithms' signatures, and the references in their steps which
+    /// may be calls, for matching calls' arguments to every spec's
+    /// algorithms' parameters (see `algorithm_vars::call_records`).
+    pub signatures: Vec<ExportedSignature>,
+    pub calls: Vec<CallSite>,
 }
 
 /// A record to write.
@@ -668,6 +674,27 @@ fn analyze_placed(
     stats.variables = vars.records.len();
     stats.parameters = vars.signatures.values().map(|s| s.params.len()).sum();
     stats.undeclared = vars.undeclared;
+    stats.signatures = exported_signatures(&vars, &algorithms, shortname);
+    for call in &vars.calls {
+        let Some((file, _)) = place(&call.range) else {
+            continue;
+        };
+        let locs: Option<Vec<Location>> = call
+            .atoms
+            .iter()
+            .map(|(_, range)| place(range).map(|(_, loc)| loc))
+            .collect();
+        let Some(locs) = locs else {
+            continue;
+        };
+        stats.calls.push(CallSite {
+            file,
+            callee: call.callee.clone(),
+            context: context_at(call.range.start),
+            atoms: call.atoms.iter().map(|(atom, _)| atom.clone()).collect(),
+            locs,
+        });
+    }
 
     // Structured records: definitions' kinds (algorithms' are callable),
     // parents, and anchors' URLs.

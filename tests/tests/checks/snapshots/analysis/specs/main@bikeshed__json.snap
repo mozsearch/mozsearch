@@ -144,7 +144,15 @@ input_file: inputs/analysis/specs/bikeshed__json
     "sym": "SPEC_examplebs_poke",
     "kind": "specAlgorithm",
     "implKind": "spec",
-    "rendered": "https://example.github.io/bs/#poke"
+    "rendered": "https://example.github.io/bs/#poke",
+    "params": [
+      {
+        "name": "widget",
+        "type": "widget",
+        "typesym": "SPEC_examplebs_widget",
+        "sym": "SPECVAR_examplebs_poke@@widget"
+      }
+    ]
   },
   {
     "loc": "00015:21-31",
@@ -169,6 +177,49 @@ input_file: inputs/analysis/specs/bikeshed__json
     "pretty": "examplebs widget",
     "sym": "SPEC_examplebs_widget",
     "context": "poke",
+    "contextsym": "SPEC_examplebs_poke"
+  },
+  {
+    "loc": "00015:33-39",
+    "source": 1,
+    "syntax": "def",
+    "pretty": "parameter examplebs poke/widget (widget)",
+    "sym": "SPECVAR_examplebs_poke@@widget"
+  },
+  {
+    "loc": "00015:33-39",
+    "target": 1,
+    "kind": "def",
+    "pretty": "examplebs poke/widget (widget)",
+    "sym": "SPECVAR_examplebs_poke@@widget",
+    "context": "poke",
+    "contextsym": "SPEC_examplebs_poke"
+  },
+  {
+    "loc": "00015:33-39",
+    "structured": 1,
+    "pretty": "examplebs poke/widget (widget)",
+    "sym": "SPECVAR_examplebs_poke@@widget",
+    "implKind": "spec",
+    "kind": "specParameter",
+    "parentsym": "SPEC_examplebs_poke",
+    "type": "widget",
+    "typesym": "SPEC_examplebs_widget"
+  },
+  {
+    "loc": "00017:8-14",
+    "source": 1,
+    "syntax": "use",
+    "pretty": "parameter examplebs poke/widget (widget)",
+    "sym": "SPECVAR_examplebs_poke@@widget"
+  },
+  {
+    "loc": "00017:8-14",
+    "target": 1,
+    "kind": "use",
+    "pretty": "examplebs poke/widget (widget)",
+    "sym": "SPECVAR_examplebs_poke@@widget",
+    "context": "poke step 1",
     "contextsym": "SPEC_examplebs_poke"
   },
   {
@@ -219,7 +270,15 @@ input_file: inputs/analysis/specs/bikeshed__json
     "sym": "SPEC_examplebs_unpoke",
     "kind": "specAlgorithm",
     "implKind": "spec",
-    "rendered": "https://example.github.io/bs/#unpoke"
+    "rendered": "https://example.github.io/bs/#unpoke",
+    "params": [
+      {
+        "name": "widget",
+        "type": "widget",
+        "typesym": "SPEC_examplebs_widget",
+        "sym": "SPECVAR_examplebs_unpoke@@widget"
+      }
+    ]
   },
   {
     "loc": "00021:23-33",
@@ -244,6 +303,49 @@ input_file: inputs/analysis/specs/bikeshed__json
     "pretty": "examplebs widget",
     "sym": "SPEC_examplebs_widget",
     "context": "unpoke",
+    "contextsym": "SPEC_examplebs_unpoke"
+  },
+  {
+    "loc": "00021:35-41",
+    "source": 1,
+    "syntax": "def",
+    "pretty": "parameter examplebs unpoke/widget (widget)",
+    "sym": "SPECVAR_examplebs_unpoke@@widget"
+  },
+  {
+    "loc": "00021:35-41",
+    "target": 1,
+    "kind": "def",
+    "pretty": "examplebs unpoke/widget (widget)",
+    "sym": "SPECVAR_examplebs_unpoke@@widget",
+    "context": "unpoke",
+    "contextsym": "SPEC_examplebs_unpoke"
+  },
+  {
+    "loc": "00021:35-41",
+    "structured": 1,
+    "pretty": "examplebs unpoke/widget (widget)",
+    "sym": "SPECVAR_examplebs_unpoke@@widget",
+    "implKind": "spec",
+    "kind": "specParameter",
+    "parentsym": "SPEC_examplebs_unpoke",
+    "type": "widget",
+    "typesym": "SPEC_examplebs_widget"
+  },
+  {
+    "loc": "00023:8-14",
+    "source": 1,
+    "syntax": "use",
+    "pretty": "parameter examplebs unpoke/widget (widget)",
+    "sym": "SPECVAR_examplebs_unpoke@@widget"
+  },
+  {
+    "loc": "00023:8-14",
+    "target": 1,
+    "kind": "use",
+    "pretty": "examplebs unpoke/widget (widget)",
+    "sym": "SPECVAR_examplebs_unpoke@@widget",
+    "context": "unpoke step 1",
     "contextsym": "SPEC_examplebs_unpoke"
   },
   {

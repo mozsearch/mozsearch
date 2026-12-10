@@ -708,6 +708,303 @@ pub struct AlgorithmVars {
     pub signatures: HashMap<usize, Signature>,
     /// The variables which their algorithms don't declare.
     pub undeclared: usize,
+    /// The references in algorithms' steps which may be calls with
+    /// arguments (see `RawCall`).
+    pub calls: Vec<RawCall>,
+}
+
+/// A piece of a call's text after its callee (see `match_call`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum CallAtomKind {
+    Var(String),
+    /// A reference, by its symbol and the text it shows.
+    Link(String, String),
+    Word(String),
+    Punct(char),
+}
+
+/// A reference in an algorithm's steps (by its symbol) which may be a call of
+/// another algorithm, with what's after it in its sentence (up to its end, or
+/// `MAX_CALL_ATOMS`), which `match_call` matches to the callee's parameters,
+/// if it has a signature, once every spec's are known.  (Those followed,
+/// within a few atoms, by a variable, "given", or "with".)
+#[derive(Clone, Debug)]
+pub struct RawCall {
+    pub callee: String,
+    /// Its algorithm (by its index in the algorithms given), and where it
+    /// is.
+    pub algorithm: usize,
+    pub range: Range<usize>,
+    pub atoms: Vec<(CallAtomKind, Range<usize>)>,
+}
+
+/// How many atoms after a call's callee its arguments can be in.
+const MAX_CALL_ATOMS: usize = 60;
+
+/// The references in an algorithm's atoms which may be calls (see
+/// `RawCall`).
+fn raw_calls(
+    src: &str,
+    all: &[Atom],
+    algorithm: usize,
+    refs: &[(Range<usize>, &str)],
+) -> Vec<RawCall> {
+    let call_atom = |atom: &Atom| -> CallAtomKind {
+        match &atom.kind {
+            AtomKind::Var(name) => CallAtomKind::Var(name.clone()),
+            AtomKind::Link(r) => {
+                CallAtomKind::Link(refs[*r].1.to_string(), link_text(&src[atom.range.clone()]))
+            }
+            AtomKind::Word(w) => CallAtomKind::Word(w.clone()),
+            AtomKind::Punct(c) => CallAtomKind::Punct(*c),
+        }
+    };
+    let mut calls = vec![];
+    for (j, atom) in all.iter().enumerate() {
+        let AtomKind::Link(r) = atom.kind else {
+            continue;
+        };
+        let likely = all[j + 1..].iter().take(3).any(|a| match &a.kind {
+            AtomKind::Var(_) => true,
+            AtomKind::Word(w) => matches!(w.as_str(), "given" | "with"),
+            _ => false,
+        });
+        if !likely {
+            continue;
+        }
+        let end = all[j + 1..]
+            .iter()
+            .take(MAX_CALL_ATOMS)
+            .position(|a| matches!(a.kind, AtomKind::Punct('.' | ';' | ':')))
+            .map_or((j + 1 + MAX_CALL_ATOMS).min(all.len()), |e| j + 1 + e);
+        calls.push(RawCall {
+            callee: refs[r].1.to_string(),
+            algorithm,
+            range: atom.range.clone(),
+            atoms: all[j + 1..end]
+                .iter()
+                .map(|a| (call_atom(a), a.range.clone()))
+                .collect(),
+        });
+    }
+    calls
+}
+
+/// A call's site (see `RawCall`), placed in its spec's files, for matching
+/// once every spec's signatures are known (see `call_records`).
+#[derive(Clone, Debug)]
+pub struct CallSite {
+    /// Its file, by its index in its spec's analysis's files.
+    pub file: usize,
+    pub callee: String,
+    /// The context of its records (its algorithm's, and step).
+    pub context: InContext,
+    /// What's after the callee, and where each is.
+    pub atoms: Vec<CallAtomKind>,
+    pub locs: Vec<crate::file_format::analysis::Location>,
+}
+
+/// An algorithm's signature, for other specs' calls (see `call_records`): its
+/// symbol, pretty name (ex: "dom insert"), and parameters.
+#[derive(Clone, Debug)]
+pub struct ExportedSignature {
+    pub sym: String,
+    pub pretty: String,
+    pub params: Vec<Param>,
+}
+
+/// The `algorithms`' signatures, for other specs' calls.
+pub fn exported_signatures(
+    vars: &AlgorithmVars,
+    algorithms: &[(Range<usize>, InContext)],
+    shortname: &str,
+) -> Vec<ExportedSignature> {
+    let mut out: Vec<ExportedSignature> = vars
+        .signatures
+        .iter()
+        .map(|(&index, signature)| ExportedSignature {
+            sym: algorithms[index].1.sym.clone(),
+            pretty: format!("{} {}", shortname, algorithms[index].1.name),
+            params: signature.params.clone(),
+        })
+        .collect();
+    out.sort_by(|a, b| a.sym.cmp(&b.sym));
+    out.dedup_by(|a, b| a.sym == b.sym);
+    out
+}
+
+/// A call's records, if its callee has a signature (in `signatures`, by its
+/// symbol): its arguments which are variables or literals (see
+/// `match_call`) are uses of the parameters' symbols (as "argument"s), so
+/// that a parameter's uses are what its callers give it, too.
+pub fn call_records(
+    signatures: &HashMap<String, &ExportedSignature>,
+    call: &CallSite,
+) -> Vec<crate::semantic_analyzer::Record> {
+    let mut records = vec![];
+    let Some(signature) = signatures.get(&call.callee) else {
+        return records;
+    };
+    for (param, atom) in match_call(&signature.params, &call.atoms) {
+        let param = &signature.params[param];
+        let mut pretty = format!("{}/{}", signature.pretty, param.name);
+        if !param.type_pretty.is_empty() {
+            pretty.push_str(&format!(" ({})", param.type_pretty));
+        }
+        super::spec_records(
+            &mut records,
+            call.locs[atom],
+            false,
+            "argument",
+            &pretty,
+            &param.sym,
+            &call.context,
+        );
+    }
+    records
+}
+
+/// Words which end a call's arguments (ex: "If [=x=] given |y| returns true,
+/// then ...").
+const CALL_END_WORDS: &[&str] = &[
+    "returns",
+    "return",
+    "is",
+    "are",
+    "then",
+    "if",
+    "otherwise",
+    "was",
+    "were",
+    "has",
+    "have",
+];
+
+/// Whether a word is a literal argument (ex: "null", "true", "0").
+fn is_literal(word: &str) -> bool {
+    matches!(word, "null" | "true" | "false" | "undefined" | "failure")
+        || word.parse::<f64>().is_ok()
+        || (word.len() >= 2 && word.starts_with('"') && word.ends_with('"'))
+}
+
+/// A call's arguments which are variables or literals (by their atoms'
+/// indexes), matched to the callee's `params`: an argument right after the
+/// callee is its first parameter's (if its connector is empty, ex: "[=insert=]
+/// |node| into |parent| before null"), one after a connector its parameter's
+/// (ex: "into"), and after "given" (or "with", "using"), they're the next
+/// parameters', in order, separated by commas and "and"s (ex: "[=parse a
+/// URL=] given |input| and |base|"); and "[=x=] with [=x/p=] set to |y|" (or
+/// "p set to") is the parameter named p's.  An argument which is more than a
+/// variable or literal (ex: "|node|'s [=node document=]", "the empty string")
+/// is its parameter's too, but isn't returned.
+pub fn match_call(params: &[Param], atoms: &[CallAtomKind]) -> Vec<(usize, usize)> {
+    let mut out = vec![];
+    if params.is_empty() {
+        return out;
+    }
+    let word = |j: usize| match atoms.get(j) {
+        Some(CallAtomKind::Word(w)) => Some(w.as_str()),
+        _ => None,
+    };
+    let param_named = |name: &str| {
+        params
+            .iter()
+            .position(|p| p.name.eq_ignore_ascii_case(name))
+    };
+    // (A parameter's connector's last word, ex: "into".)
+    let connector_of = |i: usize| params[i].connector.split_whitespace().last();
+    let is_separator = |atom: &CallAtomKind| match atom {
+        CallAtomKind::Punct(_) => true,
+        CallAtomKind::Word(w) => {
+            matches!(w.as_str(), "and" | "given" | "with" | "using")
+                || CALL_END_WORDS.contains(&w.as_str())
+                || (0..params.len()).any(|i| connector_of(i) == Some(w.as_str()))
+        }
+        _ => false,
+    };
+    // (The end of an argument which is more than a variable or literal, ex:
+    // "|node|'s [=node document=]": up to the next separator.)
+    let skip_argument = |mut j: usize| -> usize {
+        while j + 1 < atoms.len() && !is_separator(&atoms[j + 1]) {
+            j += 1;
+        }
+        j
+    };
+    let mut assigned = vec![false; params.len()];
+    // The next parameter for a positional argument: right after the callee,
+    // the first.
+    let mut next = Some(0);
+    let mut j = 0;
+    while j < atoms.len() {
+        // (A named argument: "[=x/p=] set to V", or "p set to V".)
+        if word(j + 1) == Some("set") && word(j + 2) == Some("to") {
+            let name = match &atoms[j] {
+                CallAtomKind::Link(_, text) => Some(text.as_str()),
+                CallAtomKind::Word(w) => Some(w.as_str()),
+                _ => None,
+            };
+            if let Some(index) = name.and_then(param_named)
+                && j + 3 < atoms.len()
+            {
+                let simple = match &atoms[j + 3] {
+                    CallAtomKind::Var(_) => !matches!(word(j + 4), Some(w) if w.starts_with('\'')),
+                    CallAtomKind::Word(w) => is_literal(w),
+                    _ => false,
+                };
+                if simple {
+                    out.push((index, j + 3));
+                }
+                assigned[index] = true;
+                j = skip_argument(j + 3) + 1;
+            } else {
+                j += 3;
+            }
+            continue;
+        }
+        match &atoms[j] {
+            CallAtomKind::Punct(',') | CallAtomKind::Punct('(') | CallAtomKind::Punct(')') => {}
+            CallAtomKind::Punct(_) => break,
+            CallAtomKind::Word(w) if CALL_END_WORDS.contains(&w.as_str()) => break,
+            CallAtomKind::Word(w) if w == "and" => {}
+            CallAtomKind::Word(w) if matches!(w.as_str(), "given" | "with" | "using") => {
+                // (The next parameter not yet given, from the first whose
+                // connector this is, or else the first not yet given.)
+                next = (0..params.len())
+                    .find(|&i| !assigned[i] && connector_of(i) == Some(w.as_str()))
+                    .or_else(|| (0..params.len()).find(|&i| !assigned[i]));
+            }
+            CallAtomKind::Word(w)
+                if (0..params.len())
+                    .any(|i| !assigned[i] && connector_of(i) == Some(w.as_str())) =>
+            {
+                // (A connector, ex: "into": its parameter's argument next.)
+                next = (0..params.len())
+                    .find(|&i| !assigned[i] && connector_of(i) == Some(w.as_str()));
+            }
+            atom => {
+                let Some(i) = next else {
+                    j += 1;
+                    continue;
+                };
+                // (A variable or literal by itself, but not "|node|'s ...".)
+                let possessive = matches!(word(j + 1), Some(w) if w.starts_with('\''));
+                let simple = match atom {
+                    CallAtomKind::Var(_) => !possessive,
+                    CallAtomKind::Word(w) => is_literal(w),
+                    _ => false,
+                };
+                if simple {
+                    out.push((i, j));
+                } else {
+                    j = skip_argument(j);
+                }
+                assigned[i] = true;
+                next = (i + 1 < params.len() && !assigned[i + 1]).then_some(i + 1);
+            }
+        }
+        j += 1;
+    }
+    out
 }
 
 /// A variable's occurrence, and whether it declares it.
@@ -757,6 +1054,7 @@ pub fn algorithm_vars(
                 occurrences.insert(atom.range.start, (atom.range.clone(), name.clone()));
             }
         }
+        out.calls.extend(raw_calls(src, &all, index, &refs));
         // (Its signature: after its definition, in its intro.)
         let intro = algorithm_intro(src, range).filter(|intro| intro.start >= range.start);
         let dfn_end = intro.as_ref().and_then(|intro| {
@@ -862,6 +1160,9 @@ pub fn algorithm_vars(
         }
     }
     out.records.sort_by_key(|r| r.range.start);
+    // (A call in nested algorithms once.)
+    out.calls.sort_by_key(|call| call.range.start);
+    out.calls.dedup_by_key(|call| call.range.start);
     out
 }
 
@@ -1218,6 +1519,81 @@ mod tests {
                 ("z", "SPECVAR_x_parallel@@z"),
                 ("x", "SPECVAR_x_outer@@x"),
                 ("y", "SPECVAR_x_outer@@y"),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_match_call() {
+        // (Calls as specs write them: positionally after the callee and
+        // connectors, after "given", and named: "with [=x/p=] set to".)
+        let src = "To <dfn>insert</dfn> |node| (a node) into |parent| (a node) before |child| (null or a node), given |suppressObservers| (a boolean) with default false:\n\n1. Do it.\n\nTo <dfn>fetch</dfn> given |request| (a request) and |processResponse| (an algorithm):\n\n1. Do it.\n\nTo <dfn>append</dfn> |node| (a node) to |parent| (a node):\n\n1. [=insert=] |node| into |parent| before null.\n1. [=insert=] |node| into |parent|'s [=parent=] before null given true.\n1. [=fetch=] |request| with [=fetch/processResponse=] set to |algorithm|.\n1. [=fetch=] given |request| and |algorithm|.\n";
+        let (fetch_at, append_at) = (
+            src.find("To <dfn>fetch").unwrap(),
+            src.find("To <dfn>append").unwrap(),
+        );
+        let refs: Vec<(Range<usize>, String)> = regex::Regex::new(r"\[=[^=]*=\]")
+            .unwrap()
+            .find_iter(src)
+            .map(|m| {
+                let target = m.as_str().trim_start_matches("[=").trim_end_matches("=]");
+                let sym = match target {
+                    "insert" => "SPEC_x_insert",
+                    "fetch" => "SPEC_x_fetch",
+                    _ => "SPEC_x_other",
+                };
+                (m.range(), sym.to_string())
+            })
+            .collect();
+        let refs: Vec<(Range<usize>, &str)> =
+            refs.iter().map(|(r, s)| (r.clone(), s.as_str())).collect();
+        let algorithms = vec![
+            (0..fetch_at, context("SPEC_x_insert", "insert")),
+            (fetch_at..append_at, context("SPEC_x_fetch", "fetch")),
+            (append_at..src.len(), context("SPEC_x_append", "append")),
+        ];
+        let vars = algorithm_vars(src, true, &algorithms, &refs);
+        let atoms_of = |call: &RawCall| -> Vec<CallAtomKind> {
+            call.atoms.iter().map(|(a, _)| a.clone()).collect()
+        };
+        let matched: Vec<Vec<(String, String)>> = vars
+            .calls
+            .iter()
+            .filter(|call| call.callee != "SPEC_x_other")
+            .map(|call| {
+                let callee = if call.callee == "SPEC_x_insert" { 0 } else { 1 };
+                let params = &vars.signatures[&callee].params;
+                let atoms = atoms_of(call);
+                match_call(params, &atoms)
+                    .into_iter()
+                    .map(|(p, a)| {
+                        let arg = match &atoms[a] {
+                            CallAtomKind::Var(name) => name.clone(),
+                            CallAtomKind::Word(w) => w.clone(),
+                            other => format!("{:?}", other),
+                        };
+                        (params[p].name.clone(), arg)
+                    })
+                    .collect()
+            })
+            .collect();
+        let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            list.iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect()
+        };
+        assert_eq!(
+            matched,
+            vec![
+                pairs(&[("node", "node"), ("parent", "parent"), ("child", "null")]),
+                // (Not "|parent|'s [=parent=]", which is more than a variable.)
+                pairs(&[
+                    ("node", "node"),
+                    ("child", "null"),
+                    ("suppressObservers", "true")
+                ]),
+                pairs(&[("request", "request"), ("processResponse", "algorithm")]),
+                pairs(&[("request", "request"), ("processResponse", "algorithm")]),
             ]
         );
     }

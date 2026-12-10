@@ -127,7 +127,15 @@ input_file: inputs/analysis/specs/wattsi__json
     "sym": "SPEC_example_concept@2Dwidget@2Dpoke",
     "kind": "specAlgorithm",
     "implKind": "spec",
-    "rendered": "https://example.spec.whatwg.org/#concept-widget-poke"
+    "rendered": "https://example.spec.whatwg.org/#concept-widget-poke",
+    "params": [
+      {
+        "name": "widget",
+        "type": "widget",
+        "typesym": "SPEC_example_concept@2Dwidget",
+        "sym": "SPECVAR_example_concept@2Dwidget@2Dpoke@@widget"
+      }
+    ]
   },
   {
     "loc": "00013:79-85",
@@ -152,6 +160,49 @@ input_file: inputs/analysis/specs/wattsi__json
     "pretty": "example widget",
     "sym": "SPEC_example_concept@2Dwidget",
     "context": "poke",
+    "contextsym": "SPEC_example_concept@2Dwidget@2Dpoke"
+  },
+  {
+    "loc": "00014:5-11",
+    "source": 1,
+    "syntax": "def",
+    "pretty": "parameter example poke/widget (widget)",
+    "sym": "SPECVAR_example_concept@2Dwidget@2Dpoke@@widget"
+  },
+  {
+    "loc": "00014:5-11",
+    "target": 1,
+    "kind": "def",
+    "pretty": "example poke/widget (widget)",
+    "sym": "SPECVAR_example_concept@2Dwidget@2Dpoke@@widget",
+    "context": "poke",
+    "contextsym": "SPEC_example_concept@2Dwidget@2Dpoke"
+  },
+  {
+    "loc": "00014:5-11",
+    "structured": 1,
+    "pretty": "example poke/widget (widget)",
+    "sym": "SPECVAR_example_concept@2Dwidget@2Dpoke@@widget",
+    "implKind": "spec",
+    "kind": "specParameter",
+    "parentsym": "SPEC_example_concept@2Dwidget@2Dpoke",
+    "type": "widget",
+    "typesym": "SPEC_example_concept@2Dwidget"
+  },
+  {
+    "loc": "00017:17-23",
+    "source": 1,
+    "syntax": "use",
+    "pretty": "parameter example poke/widget (widget)",
+    "sym": "SPECVAR_example_concept@2Dwidget@2Dpoke@@widget"
+  },
+  {
+    "loc": "00017:17-23",
+    "target": 1,
+    "kind": "use",
+    "pretty": "example poke/widget (widget)",
+    "sym": "SPECVAR_example_concept@2Dwidget@2Dpoke@@widget",
+    "context": "poke step 1",
     "contextsym": "SPEC_example_concept@2Dwidget@2Dpoke"
   },
   {
@@ -202,7 +253,56 @@ input_file: inputs/analysis/specs/wattsi__json
     "sym": "SPEC_example_unpoke",
     "kind": "specAlgorithm",
     "implKind": "spec",
-    "rendered": "https://example.spec.whatwg.org/#unpoke"
+    "rendered": "https://example.spec.whatwg.org/#unpoke",
+    "params": [
+      {
+        "name": "widget",
+        "type": "widget",
+        "sym": "SPECVAR_example_unpoke@@widget"
+      }
+    ]
+  },
+  {
+    "loc": "00022:38-44",
+    "source": 1,
+    "syntax": "def",
+    "pretty": "parameter example unpoke/widget (widget)",
+    "sym": "SPECVAR_example_unpoke@@widget"
+  },
+  {
+    "loc": "00022:38-44",
+    "target": 1,
+    "kind": "def",
+    "pretty": "example unpoke/widget (widget)",
+    "sym": "SPECVAR_example_unpoke@@widget",
+    "context": "unpoke",
+    "contextsym": "SPEC_example_unpoke"
+  },
+  {
+    "loc": "00022:38-44",
+    "structured": 1,
+    "pretty": "example unpoke/widget (widget)",
+    "sym": "SPECVAR_example_unpoke@@widget",
+    "implKind": "spec",
+    "kind": "specParameter",
+    "parentsym": "SPEC_example_unpoke",
+    "type": "widget"
+  },
+  {
+    "loc": "00023:20-26",
+    "source": 1,
+    "syntax": "use",
+    "pretty": "parameter example unpoke/widget (widget)",
+    "sym": "SPECVAR_example_unpoke@@widget"
+  },
+  {
+    "loc": "00023:20-26",
+    "target": 1,
+    "kind": "use",
+    "pretty": "example unpoke/widget (widget)",
+    "sym": "SPECVAR_example_unpoke@@widget",
+    "context": "unpoke step 1",
+    "contextsym": "SPEC_example_unpoke"
   },
   {
     "loc": "00026:38-70",
@@ -385,6 +485,31 @@ input_file: inputs/analysis/specs/wattsi__json
     "sym": "SPEC_example_concept@2Dgadget",
     "context": "assemble",
     "contextsym": "SPEC_example_assemble"
+  },
+  {
+    "loc": "00037:17-21",
+    "source": 1,
+    "syntax": "def",
+    "pretty": "variable example assemble/node",
+    "sym": "SPECVAR_example_assemble@@node"
+  },
+  {
+    "loc": "00037:17-21",
+    "target": 1,
+    "kind": "def",
+    "pretty": "example assemble/node",
+    "sym": "SPECVAR_example_assemble@@node",
+    "context": "assemble step 1",
+    "contextsym": "SPEC_example_assemble"
+  },
+  {
+    "loc": "00037:17-21",
+    "structured": 1,
+    "pretty": "example assemble/node",
+    "sym": "SPECVAR_example_assemble@@node",
+    "implKind": "spec",
+    "kind": "specVariable",
+    "parentsym": "SPEC_example_assemble"
   },
   {
     "loc": "00037:43-47",

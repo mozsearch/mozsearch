@@ -62,6 +62,7 @@ use std::time::Instant;
 use tools::file_format::analysis::{AnalysisKind, Location};
 use tools::semantic_analyzer::Record;
 use tools::semantic_analyzer::{file_def_record, write_records_to};
+use tools::spec_analyze::algorithm_vars::{CallSite, ExportedSignature, call_records};
 use tools::spec_analyze::citations::Defined;
 use tools::spec_analyze::{
     SpecEntry, SpecFormat, SpecsConfig, bcd, bikeshed, citations, ecmarkup, respec, stale, wattsi,
@@ -236,6 +237,11 @@ fn main() {
             &config,
         )
     };
+    // The specs' algorithms' signatures, and the calls in their steps (by
+    // their files), whose arguments are matched to every spec's algorithms'
+    // parameters once all are known (see `algorithm_vars::call_records`).
+    let mut signatures: Vec<ExportedSignature> = vec![];
+    let mut calls: Vec<(String, CallSite)> = vec![];
     // The specs' exported definitions, which ReSpec specs' references to
     // other specs' terms are to (see `xref`); so ReSpec specs are analyzed
     // last.
@@ -265,7 +271,13 @@ fn main() {
         let started = Instant::now();
         match format {
             SpecFormat::Wattsi => {
-                let (records, stats) = wattsi::analyze(&source, spec.shortname(), &config);
+                let (records, mut stats) = wattsi::analyze(&source, spec.shortname(), &config);
+                signatures.append(&mut stats.signatures);
+                calls.extend(
+                    std::mem::take(&mut stats.calls)
+                        .into_iter()
+                        .map(|call| (path.clone(), call)),
+                );
                 let exports = wattsi::exports(&source);
                 terms.add(spec, &exports);
                 all_exports.insert(spec.name.clone(), exports);
@@ -361,9 +373,15 @@ fn main() {
                 };
                 terms.add(spec, &exports);
                 all_exports.insert(spec.name.clone(), exports);
-                let Some((files, stats)) = analyzed else {
+                let Some((files, mut stats)) = analyzed else {
                     continue;
                 };
+                signatures.append(&mut stats.signatures);
+                for call in std::mem::take(&mut stats.calls) {
+                    if let Some((file, _)) = files.get(call.file) {
+                        calls.push((file.clone(), call));
+                    }
+                }
                 let file_count = files.len();
                 for (file, records) in files {
                     add_defined(&file, &records);
@@ -474,6 +492,36 @@ fn main() {
             stats.xrefs,
             stats.external,
             started.elapsed().as_secs_f64()
+        );
+    }
+
+    // The calls' arguments which are variables or literals, as uses of their
+    // callees' parameters, added to the files the specs' analysis wrote.
+    if !calls.is_empty() {
+        let by_sym: HashMap<String, &ExportedSignature> =
+            signatures.iter().map(|s| (s.sym.clone(), s)).collect();
+        let mut by_file: std::collections::BTreeMap<String, Vec<Record>> = Default::default();
+        let mut matched_calls = 0;
+        let mut arguments = 0;
+        for (file, call) in &calls {
+            let records = call_records(&by_sym, call);
+            if records.is_empty() {
+                continue;
+            }
+            matched_calls += 1;
+            arguments += records.len() / 2;
+            by_file.entry(file.clone()).or_default().extend(records);
+        }
+        for (file, mut records) in by_file {
+            tools::semantic_analyzer::sort_records(&mut records);
+            write_records_to(out_root, out_root, &file, records);
+        }
+        println!(
+            "Algorithms' calls: {} arguments which are variables or literals, in {} calls of the {} algorithms with signatures, of {} references which may be calls",
+            arguments,
+            matched_calls,
+            signatures.len(),
+            calls.len()
         );
     }
 

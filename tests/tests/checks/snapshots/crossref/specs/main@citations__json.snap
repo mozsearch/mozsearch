@@ -115,6 +115,14 @@ input_file: inputs/crossref/specs/citations__json
           "overrides": [],
           "props": [],
           "variants": [],
+          "params": [
+            {
+              "name": "widget",
+              "type": "widget",
+              "typesym": "SPEC_example_concept@2Dwidget",
+              "sym": "SPECVAR_example_concept@2Dwidget@2Dpoke@@widget"
+            }
+          ],
           "rendered": "https://example.spec.whatwg.org/#concept-widget-poke"
         }
       },
@@ -190,6 +198,13 @@ input_file: inputs/crossref/specs/citations__json
           "overrides": [],
           "props": [],
           "variants": [],
+          "params": [
+            {
+              "name": "widget",
+              "type": "widget",
+              "sym": "SPECVAR_example_unpoke@@widget"
+            }
+          ],
           "rendered": "https://example.spec.whatwg.org/#unpoke"
         }
       },

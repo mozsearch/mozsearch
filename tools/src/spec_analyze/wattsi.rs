@@ -45,7 +45,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::algorithm_vars::{
-    algorithm_vars, signature_params, var_pendings, var_structured_record,
+    CallSite, ExportedSignature, algorithm_vars, exported_signatures, signature_params,
+    var_pendings, var_structured_record,
 };
 use super::markup::{Doc, NodeKind};
 use super::xref::Export;
@@ -151,6 +152,11 @@ pub struct Stats {
     pub variables: usize,
     pub parameters: usize,
     pub undeclared: usize,
+    /// The algorithms' signatures, and the references in their steps which
+    /// may be calls, for matching calls' arguments to every spec's
+    /// algorithms' parameters (see `algorithm_vars::call_records`).
+    pub signatures: Vec<ExportedSignature>,
+    pub calls: Vec<CallSite>,
 }
 
 struct Wattsi<'a, 'd> {
@@ -906,6 +912,7 @@ pub fn analyze(src: &str, shortname: &str, config: &SpecsConfig) -> (Vec<Record>
         section_at(pos)
     };
 
+    let lines = Lines::new(src);
     // Algorithms' variables, and their signatures' parameters (from the
     // cross-references, for the parameters' types), whose contexts are their
     // `<var>`s'.
@@ -918,12 +925,40 @@ pub fn analyze(src: &str, shortname: &str, config: &SpecsConfig) -> (Vec<Record>
         .filter(|p| !p.def && !matches!(p.what, "reference" | "anchor" | "section"))
         .map(|p| (doc.nodes[p.node].range.clone(), p.sym.as_str()))
         .collect();
+    let pending_ref_nodes: Vec<usize> = pending
+        .iter()
+        .filter(|p| !p.def && !matches!(p.what, "reference" | "anchor" | "section"))
+        .map(|p| p.node)
+        .collect();
     let vars = algorithm_vars(src, false, &algorithm_ranges, &var_refs);
     let var_records = var_pendings(&vars, &algorithm_ranges, shortname);
     let params = signature_params(&vars, &algorithm_ranges);
     stats.variables = vars.records.len();
     stats.parameters = vars.signatures.values().map(|s| s.params.len()).sum();
     stats.undeclared = vars.undeclared;
+    stats.signatures = exported_signatures(&vars, &algorithm_ranges, shortname);
+    // (The cross-references, by where they start, for the calls'
+    // contexts.)
+    let ref_nodes: HashMap<usize, usize> = pending_ref_nodes
+        .iter()
+        .map(|&node| (doc.nodes[node].range.start, node))
+        .collect();
+    for call in &vars.calls {
+        let Some(&node) = ref_nodes.get(&call.range.start) else {
+            continue;
+        };
+        stats.calls.push(CallSite {
+            file: 0,
+            callee: call.callee.clone(),
+            context: context_at(node),
+            atoms: call.atoms.iter().map(|(atom, _)| atom.clone()).collect(),
+            locs: call
+                .atoms
+                .iter()
+                .map(|(_, range)| lines.location(range))
+                .collect(),
+        });
+    }
     // (The `<var>`s, by where their names start.)
     let var_nodes: HashMap<usize, usize> = (1..doc.nodes.len())
         .filter(|&node| doc.is(node, "var"))
@@ -973,7 +1008,6 @@ pub fn analyze(src: &str, shortname: &str, config: &SpecsConfig) -> (Vec<Record>
         );
     }
 
-    let lines = Lines::new(src);
     let location = |node: usize| {
         let range = doc.content_range(node);
         let range = if range.is_empty() {
