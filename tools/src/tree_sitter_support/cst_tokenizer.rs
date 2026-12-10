@@ -491,7 +491,10 @@ pub const LANGUAGE_PROFILES: &[LanguageProfile] = &[
 ///   control characters (`%00`), ex: CSS selectors' raw NULs in reftests of
 ///   their parsing (see `is_control`); end tags with whitespace before their
 ///   `>` are two tokens (`</div`, `>`).
-pub const TOKENIZER_VERSION: u32 = 18;
+/// - 19: Markup's and specs' start tags whose names run into an attribute
+///   (ex: `<pclass="Copy">`) are the name's token and the attribute's, rather
+///   than a token of both and the attribute's, which overlapped.
+pub const TOKENIZER_VERSION: u32 = 19;
 
 /// The node to name a container by, given the node its query captured as its
 /// name.  tree-sitter's error recovery can make that span unrecognized macros

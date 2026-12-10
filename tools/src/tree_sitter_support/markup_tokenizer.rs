@@ -43,7 +43,7 @@ use crate::tree_sitter_support::boilerplate::{
 use crate::tree_sitter_support::cst_tokenizer::{
     ContextMode, Embedded, TokenizeOptions, tokenize_embedded,
 };
-use crate::tree_sitter_support::spec_tokenizer::{Context, Item, html_contexts, lex};
+use crate::tree_sitter_support::spec_tokenizer::{Context, Item, html_contexts, lex, tag_name_end};
 
 /// XBL elements whose contents are JS, inside a binding (`body` only inside a
 /// `method`).
@@ -406,9 +406,7 @@ impl<'s> Emitter<'s> {
         attrs: &[(Range<usize>, Option<Range<usize>>)],
     ) {
         let src = self.src;
-        let name_end = src[range.start + 1..range.end]
-            .find(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
-            .map_or(range.end, |i| range.start + 1 + i);
+        let name_end = tag_name_end(src, range);
         self.push(TokenClass::Operator, range.start..name_end);
         let in_binding = self.in_binding();
         // (The context this element gives its contents.)
@@ -709,6 +707,15 @@ mod tests {
         let t = tokens(source, ContextMode::Default);
         assert!(t.iter().any(|(c, _, tok)| c == "#%00i1" && tok == "x"));
         assert!(t.iter().any(|(_, _, tok)| tok == "y"));
+    }
+
+    #[test]
+    fn test_malformed_tags_tokens() {
+        // (A tag whose name runs into its attribute is the name's token and
+        // the attribute's, which don't overlap.)
+        let t = tokens("<pclass=\"Copy\">Text</p>", ContextMode::Default);
+        let words: Vec<&str> = t.iter().map(|(_, _, tok)| tok.as_str()).collect();
+        assert_eq!(words, vec!["<pclass", "\"Copy\"", ">", "Text", "</p>"]);
     }
 
     #[test]

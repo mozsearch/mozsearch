@@ -656,10 +656,13 @@ mod tests {
             hypertokenize_with_profile, profile_for_lang,
         };
 
-        // spec-html makes a token of the tag name up to the attribute's value
+        // spec-html made a token of the tag name up to the attribute's value
         // when the tag name and the attribute are separated by an ideographic
         // space, and another of the value, which overlap (ex: the WCAG
         // technique ARIA27.html's), so the second only gets the rest of it.
+        // (Before TOKENIZER_VERSION 19, whose first token here was `<a　href`,
+        // rather than `<a　href="https:`, which the blame's tokens are made
+        // to have below.)
         let source = "<p>is <a\u{3000}href=\"https://x\">x</a></p>\n";
         let tokenized =
             hypertokenize_with_profile(profile_for_lang("spec-html").unwrap(), source).unwrap();
@@ -676,7 +679,14 @@ mod tests {
                 &annotated,
             ),
         };
-        let blame = blame_tokens(source, &history).unwrap();
+        let mut blame = blame_tokens(source, &history).unwrap();
+        let name = source.find("<a").unwrap();
+        let overlapped = blame
+            .tokens
+            .iter_mut()
+            .find(|t| t.range.start == name)
+            .unwrap();
+        overlapped.range.end = source.find("//x").unwrap();
         let ranges: Vec<_> = blame.tokens.iter().map(|t| t.range.clone()).collect();
         assert!(
             ranges.windows(2).any(|w| w[1].start < w[0].end),

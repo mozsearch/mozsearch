@@ -178,6 +178,17 @@ pub(crate) fn lex(src: &str, bikeshed: bool) -> Vec<Item> {
     items
 }
 
+/// Where the name of the start tag at `range` ends (with its `<`, the start
+/// tag's first token), as `lex_tag`'s does, before its attributes: in
+/// `<pclass="Copy">`, at the `=`, before the attribute `"Copy"`, and in
+/// `<a　href="...">`, whose name has a U+3000, at its `=`.
+pub(crate) fn tag_name_end(src: &str, range: &Range<usize>) -> usize {
+    src.as_bytes()[range.start + 1..range.end]
+        .iter()
+        .position(|&b| !is_name_char(b))
+        .map_or(range.end, |i| range.start + 1 + i)
+}
+
 /// The start or end tag at `at` (a `<`), and where it ends.
 fn lex_tag(src: &str, at: usize) -> Option<(Item, usize)> {
     let bytes = src.as_bytes();
@@ -760,9 +771,7 @@ impl<'a> Emitter<'a> {
     /// A start tag's tokens.
     fn start_tag(&mut self, range: &Range<usize>, attrs: &[(Range<usize>, Option<Range<usize>>)]) {
         let src = self.src;
-        let name_end = src[range.start + 1..range.end]
-            .find(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
-            .map_or(range.end, |i| range.start + 1 + i);
+        let name_end = tag_name_end(src, range);
         self.token(TokenClass::Operator, range.start..name_end);
         let mut pos = name_end;
         for (name, value) in attrs {
@@ -984,8 +993,20 @@ const NON_NORMATIVE_ELEMENTS: &[&str] = &["emu-note"];
 
 /// Elements whose ends end a paragraph whose end tag is left out.
 const PARAGRAPH_PARENTS: &[&str] = &[
-    "li", "dd", "dt", "td", "th", "div", "section", "aside", "blockquote", "figure", "ol", "ul",
-    "dl", "body",
+    "li",
+    "dd",
+    "dt",
+    "td",
+    "th",
+    "div",
+    "section",
+    "aside",
+    "blockquote",
+    "figure",
+    "ol",
+    "ul",
+    "dl",
+    "body",
 ];
 
 /// The ranges of a spec source's non-normative blocks: elements of the
@@ -1012,7 +1033,9 @@ pub(crate) fn non_normative_ranges(src: &str, items: &[Item], markdown: bool) ->
         let end = if name == "p" {
             (i + 1..items.len())
                 .find(|&j| match &items[j] {
-                    Item::End { name, .. } => name == "p" || PARAGRAPH_PARENTS.contains(&name.as_str()),
+                    Item::End { name, .. } => {
+                        name == "p" || PARAGRAPH_PARENTS.contains(&name.as_str())
+                    }
                     Item::Start { name, .. } => {
                         BLOCKS.contains(&name.as_str())
                             || matches!(name.as_str(), "li" | "dt" | "dd" | "tr" | "td" | "th")
@@ -1039,7 +1062,9 @@ pub(crate) fn non_normative_ranges(src: &str, items: &[Item], markdown: bool) ->
         let mut open: Option<usize> = None;
         for line in src.split_inclusive('\n') {
             let text = line.trim();
-            let starts_note = ["Note:", "Note, ", "Issue:"].iter().any(|n| text.starts_with(n))
+            let starts_note = ["Note:", "Note, ", "Issue:"]
+                .iter()
+                .any(|n| text.starts_with(n))
                 && !literal.iter().any(|r| r.contains(&pos));
             if let Some(start) = open
                 && (text.is_empty() || MD_LIST_ITEM.is_match(line) || starts_note)
@@ -1396,6 +1421,37 @@ Not steps.
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn test_malformed_tags_tokens() {
+        // (Tags whose names run into their attributes: tokens are in source
+        // order, and don't overlap.)
+        for src in [
+            "<pclass=\"Copy\">Text.</p>",
+            "<a\u{3000}href=\"http://example.com/a/b\">x</a>",
+        ] {
+            let (finished, _) = tokenize_spec_html(src);
+            let mut end = 0;
+            for (line, offset) in finished.lines.iter().zip(&finished.offsets) {
+                let token = crate::file_format::history::syntax_files::split_token_line(line).token;
+                let offset = offset.expect("tokens are slices of the source") as usize;
+                assert!(
+                    offset >= end,
+                    "{:?}'s {:?} overlaps the token before it",
+                    src,
+                    token
+                );
+                end = offset + token.len();
+            }
+        }
+        let (finished, _) = tokenize_spec_html("<pclass=\"Copy\">Text.</p>");
+        let words: Vec<&str> = finished
+            .lines
+            .iter()
+            .map(|line| crate::file_format::history::syntax_files::split_token_line(line).token)
+            .collect();
+        assert_eq!(words, vec!["<pclass", "\"Copy\"", ">", "Text", ".", "</p>"]);
     }
 
     #[test]
