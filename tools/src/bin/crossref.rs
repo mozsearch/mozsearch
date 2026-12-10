@@ -324,6 +324,9 @@ struct FieldMemberUseTable {
     /// structured records' `args`), for `param-type:` queries (see
     /// `CrossrefData::param_type_uses`).
     param_functions: UstrMap<Vec<Ustr>>,
+    /// The namespace-scope variables whose types mention each type, for
+    /// `var-type:` queries (see `CrossrefData::var_type_uses`).
+    type_globals: UstrMap<Vec<Ustr>>,
 }
 
 /// The most fields (or functions) a type's `field-type-uses` (or
@@ -963,6 +966,22 @@ impl ExpansionRecord {
     }
 }
 
+/// A (non-local) variable's definition's or declaration's symbol and type,
+/// if `obj` is the source record of one (`def,variable` or `decl,variable`,
+/// with a `type`).
+fn var_type_record(obj: &Value) -> Option<(Ustr, Ustr)> {
+    let syntax = obj.get("syntax")?.as_str()?;
+    if !(syntax == "def,variable" || syntax == "decl,variable") {
+        return None;
+    }
+    let ty = obj.get("type")?.as_str()?;
+    let sym = obj.get("sym")?.as_str()?.split(',').next()?;
+    if ty.is_empty() || sym.is_empty() {
+        return None;
+    }
+    Some((ustr(sym), ustr(ty)))
+}
+
 /// An analysis file's target and structured records, by their locations, as
 /// `read_analysis` with `read_target` and with `read_structured` would read
 /// them, from one read (`read_analysis` groups a location's records in their
@@ -980,12 +999,17 @@ fn read_targets_and_structured(
         Target(AnalysisTarget),
         Structured(AnalysisStructured),
         Expansion(ExpansionRecord),
+        /// A variable's definition's (or declaration's) type, from its source
+        /// record, which its structured record doesn't have: `(sym, type)`.
+        VarType(Ustr, Ustr),
     }
     let records = read_analysis(analysis_fname, &mut |obj, loc, size| {
         if obj.get("target").is_some() {
             read_target(obj, loc, size).map(Record::Target)
         } else if obj.get("source").is_some() {
-            ExpansionRecord::read(&obj).map(Record::Expansion)
+            ExpansionRecord::read(&obj)
+                .map(Record::Expansion)
+                .or_else(|| var_type_record(&obj).map(|(sym, ty)| Record::VarType(sym, ty)))
         } else {
             read_structured(obj, loc, size).map(Record::Structured)
         }
@@ -994,11 +1018,23 @@ fn read_targets_and_structured(
     for WithLocation { loc, data } in records {
         let (mut these_targets, mut these_structured, mut these_expansions) =
             (vec![], vec![], vec![]);
+        let mut var_types = vec![];
         for record in data {
             match record {
                 Record::Target(target) => these_targets.push(target),
                 Record::Structured(record) => these_structured.push(record),
                 Record::Expansion(record) => these_expansions.push(record),
+                Record::VarType(sym, ty) => var_types.push((sym, ty)),
+            }
+        }
+        // (A variable's structured record gets its type from its source
+        // record at the same location, for `var-type:` and static members'
+        // `field-type:`; see `process_class_fields`.)
+        for (sym, ty) in var_types {
+            for record in these_structured.iter_mut() {
+                if record.sym == sym && record.type_pretty.is_none() {
+                    record.type_pretty = Some(ty);
+                }
             }
         }
         if !these_expansions.is_empty() {
@@ -2100,6 +2136,30 @@ fn process_class_fields(
                 let use_details = member_uses.entry(meta.sym).or_default();
                 use_details.push((field.pretty, ptr_kind));
             }
+        }
+    }
+
+    // ### Static data members (which aren't in their classes' layouts) and
+    // namespace-scope variables, by their types (their structured records'
+    // `type`, from their definitions' source records; see
+    // `var_type_record`).
+    let layout_fields: UstrSet = meta_table
+        .values()
+        .flat_map(|meta| meta.fields.iter().map(|field| field.sym))
+        .collect();
+    for meta in meta_table.values() {
+        let Some(type_pretty) = meta.type_pretty else {
+            continue;
+        };
+        let table = match meta.kind.as_str() {
+            "variable" => &mut field_member_use_table.type_globals,
+            "field" if !layout_fields.contains(&meta.sym) => {
+                &mut field_member_use_table.type_fields
+            }
+            _ => continue,
+        };
+        for type_sym in type_symbols(&type_pretty, id_table) {
+            table.entry(type_sym).or_default().push(meta.sym);
         }
     }
 
@@ -3895,6 +3955,16 @@ fn write_crossref_and_jumpref_thread(
                 fields.truncate(MAX_FIELD_TYPE_USES);
             }
             crossref_data.field_type_uses = Some(fields);
+        }
+        if let Some(globals) = field_member_use_table.type_globals.get(id) {
+            let mut globals = globals.clone();
+            globals.sort();
+            globals.dedup();
+            if globals.len() > MAX_FIELD_TYPE_USES {
+                crossref_data.var_type_uses_total = Some(globals.len());
+                globals.truncate(MAX_FIELD_TYPE_USES);
+            }
+            crossref_data.var_type_uses = Some(globals);
         }
         if let Some(functions) = field_member_use_table.param_functions.get(id) {
             let mut functions = functions.clone();

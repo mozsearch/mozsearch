@@ -108,6 +108,22 @@ pub struct CrossrefData {
         rename = "param-type-uses-total"
     )]
     pub param_type_uses_total: Option<usize>,
+    /// The namespace-scope variables whose types mention this type (at most
+    /// 1000 of them, by symbol), for the query language's `var-type:`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "var-type-uses"
+    )]
+    pub var_type_uses: Option<Vec<Ustr>>,
+    /// How many namespace-scope variables' types mention this type, if
+    /// `var_type_uses` isn't all of them.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "var-type-uses-total"
+    )]
+    pub var_type_uses_total: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<AnalysisStructured>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

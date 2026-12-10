@@ -431,9 +431,35 @@ args.param-types = true
 [[term.param-type.group.semantic-search]]
 command = "crossref-expand"
 
-# `field-type:` and `param-type:` of a symbol, rather than of an identifier's
-# symbols, as the context menu's "Fields of type" and "Functions taking"
-# search (ex: `field-type-sym:T_mozilla::dom::Foo`).
+# The namespace-scope variables whose types mention a type (ex:
+# `var-type:StaticMutex`; static data members are `field-type:`'s), their
+# definitions and declarations (see crossref-lookup's `--var-types`).
+[term.var-type]
+[[term.var-type.group.semantic-search]]
+command = "search-identifiers"
+args.positional = "$0"
+args.exact-match = true
+args.types-only = true
+[[term.var-type.group.semantic-search]]
+command = "crossref-lookup"
+args.var-types = true
+[[term.var-type.group.semantic-search]]
+command = "crossref-expand"
+
+[term.var-type-sym]
+[[term.var-type-sym.group.semantic-search]]
+command = "search-identifiers"
+args.add-sym = "$0"
+[[term.var-type-sym.group.semantic-search]]
+command = "crossref-lookup"
+args.var-types = true
+[[term.var-type-sym.group.semantic-search]]
+command = "crossref-expand"
+
+# `field-type:` and `param-type:` (and `var-type:`, above) of a symbol, rather
+# than of an identifier's symbols, as the context menu's "Fields of type",
+# "Functions taking" and "Globals of type" search (ex:
+# `field-type-sym:T_mozilla::dom::Foo`).
 [term.field-type-sym]
 [[term.field-type-sym.group.semantic-search]]
 command = "search-identifiers"

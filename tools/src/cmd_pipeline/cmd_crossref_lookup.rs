@@ -37,6 +37,11 @@ pub struct CrossrefLookup {
     #[clap(long, action)]
     param_types: bool,
 
+    /// Like `field_types`, for the namespace-scope variables whose types
+    /// mention the type (`var-type:`; crossref's `var-type-uses`).
+    #[clap(long, action)]
+    var_types: bool,
+
     /// Discards symbols whose pretty identifier is not an exact match for the
     /// symbol's `from_ident`.  This allows us to discard symbols from
     /// search-identifiers which were not an absolute identifier match.
@@ -110,11 +115,14 @@ impl PipelineCommand for CrossrefLookupCommand {
             {
                 continue;
             }
-            if self.args.field_types || self.args.param_types {
+            if self.args.field_types || self.args.param_types || self.args.var_types {
                 let data = &crossref_info.crossref_info;
-                let users = match self.args.field_types {
-                    true => data.field_type_uses.clone(),
-                    false => data.param_type_uses.clone(),
+                let users = if self.args.field_types {
+                    data.field_type_uses.clone()
+                } else if self.args.param_types {
+                    data.param_type_uses.clone()
+                } else {
+                    data.var_type_uses.clone()
                 };
                 for user_sym in users.unwrap_or_default() {
                     let Some(mut user_info) = server.crossref_lookup(&user_sym).await? else {

@@ -219,7 +219,7 @@ input_file: inputs/crossref/yaml/glean__json
           "structured": 1,
           "pretty": "mozilla::glean::test_metrics::probe_one",
           "sym": "_ZN7mozilla5glean12test_metrics9probe_oneE",
-          "type_pretty": null,
+          "type_pretty": "int",
           "kind": "variable",
           "subsystem": null,
           "parentsym": "NS_mozilla::glean::test_metrics",

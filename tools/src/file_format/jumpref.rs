@@ -80,6 +80,10 @@ pub struct JumprefData {
     /// mentions this type, if any (crossref's `param-type-uses`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub param_type_uses: Option<u32>,
+    /// How many namespace-scope variables' types mention this type, if any
+    /// (crossref's `var-type-uses`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub var_type_uses: Option<u32>,
 }
 
 /// A tree's jumpref, with its linked trees' (see
@@ -278,6 +282,7 @@ pub fn convert_crossref_value_to_sym_info_rep(
             test_uses: None,
             field_type_uses: None,
             param_type_uses: None,
+            var_type_uses: None,
         };
     };
 
@@ -339,6 +344,7 @@ pub fn convert_crossref_value_to_sym_info_rep(
     };
     let field_type_uses = count(&cross_val.field_type_uses, cross_val.field_type_uses_total);
     let param_type_uses = count(&cross_val.param_type_uses, cross_val.param_type_uses_total);
+    let var_type_uses = count(&cross_val.var_type_uses, cross_val.var_type_uses_total);
 
     JumprefData {
         sym: *sym,
@@ -353,6 +359,7 @@ pub fn convert_crossref_value_to_sym_info_rep(
         test_uses: (test_uses > 0).then_some(test_uses),
         field_type_uses,
         param_type_uses,
+        var_type_uses,
     }
 }
 

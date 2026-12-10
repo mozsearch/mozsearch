@@ -1,0 +1,44 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(frb).unwrap()"
+input_file: inputs/web/query/execution/field-type/query__var_type__staticmutex__json
+---
+{
+  "path_kind_results": [
+    {
+      "path_kind": "normal",
+      "file_names": [],
+      "kind_groups": [
+        {
+          "kind": "Definitions",
+          "pretty": "mozilla::dom::sCountMutex",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "locks/locks.cpp",
+              "line_spans": [
+                {
+                  "key_line": 152,
+                  "line_range": [
+                    152,
+                    152
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-152\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"152\"></div>\n  <code role=\"cell\" class=\"source-line\"><span class=\"syn_reserved\" >static</span> <span class=\"syn_type\" data-symbols=\"T_mozilla::StaticMutex\" data-confidences=\"[&quot;concrete&quot;]\">StaticMutex</span> <span class=\"syn_def\" data-symbols=\"_ZN7mozilla11StaticMutexC1Ev,_ZN7mozilla3domL11sCountMutexE\" data-confidences=\"[&quot;concrete&quot;,&quot;concrete&quot;]\"><mark class=\"query-hit\">sCountMutex</mark></span>;\n</code>\n</div>\n",
+                  "context": "mozilla::dom",
+                  "contextsym": "NS_mozilla::dom",
+                  "hits": [
+                    [
+                      19,
+                      30
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "content_type": "text/html"
+}
