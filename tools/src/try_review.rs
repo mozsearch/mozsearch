@@ -6014,14 +6014,40 @@ fn hunk_html(
     hunk: &ReviewHunk,
     folded: bool,
 ) -> String {
+    hunk_html_in(tree, rev, stack, patch, file, hunk, folded, None)
+}
+
+/// `hunk_html`'s, of a hunk directly in the definition `still_in` (a class)
+/// after some of its members' hunks, whose heading says it's still in it
+/// (ex: bug 1410346's U2FTransaction's closing brace's, after NextId's).
+#[allow(clippy::too_many_arguments)]
+fn hunk_html_in(
+    tree: &str,
+    rev: &str,
+    stack: &str,
+    patch: usize,
+    file: &ReviewFile,
+    hunk: &ReviewHunk,
+    folded: bool,
+    still_in: Option<&ReviewDef>,
+) -> String {
     let element = element_id(&hunk.id, hunk.section);
+    let still = still_in.map_or(String::new(), |def| {
+        format!(
+            r#" <span class="tr-hunk-still">still in <span class="tr-def-kind">{}</span> <code title="{}">{}</code></span>"#,
+            escape(&def.kind),
+            escape(&def.pretty),
+            escape(&def.name)
+        )
+    });
     let head = match folded {
         true => String::new(),
         false => format!(
-            r#"<div class="tr-hunk-head">{}{}{} {}</div>"#,
+            r#"<div class="tr-hunk-head">{}{}{}{} {}</div>"#,
             anchor_html(&element, "hunk"),
             removed_lead(file, hunk),
             hunk_lines_html(tree, rev, stack, file, hunk),
+            still,
             strip_slot(&hunk.id)
         ),
     };
@@ -6106,14 +6132,16 @@ fn file_html(
     ) -> String {
         let mut html = String::new();
         // (The hunks directly in it, then its definitions, each in the file's
-        // order; hunks and definitions interleave by their first lines.)
-        let mut items: Vec<(u32, String)> = vec![];
+        // order; hunks and definitions interleave by their first lines.  A
+        // hunk after a definition in it says it's still in it.)
+        enum Item<'a> {
+            Hunk(&'a ReviewHunk),
+            Def(String),
+        }
+        let mut items: Vec<(u32, Item)> = vec![];
         for hunk in hunks.iter().filter(|h| h.def.as_deref() == parent) {
             let first = hunk.position().unwrap_or(0);
-            items.push((
-                first,
-                hunk_html(tree, rev, stack, patch_index, file, hunk, false),
-            ));
+            items.push((first, Item::Hunk(hunk)));
         }
         for (order, def) in file
             .defs
@@ -6196,7 +6224,7 @@ fn file_html(
             let section = hunks.first().map_or(Section::Uses, |h| h.section);
             items.push((
                 first,
-                format!(
+                Item::Def(format!(
                     r#"<div class="tr-def tr-def-{level}" data-part="{id}" id="{element}"><div class="tr-def-head">{anchor}<span class="tr-def-kind">{kind}</span> <code class="tr-def-name" title="{pretty}">{name}</code>{decl}{status}{lines} {strip}</div>{children}</div>"#,
                     level = escape(&def.level),
                     id = escape(&def.id),
@@ -6215,12 +6243,29 @@ fn file_html(
                     status = status,
                     lines = lines,
                     children = children,
-                ),
+                )),
             ));
         }
         items.sort_by_key(|(first, _)| *first);
+        let parent_def = parent.and_then(|id| file.defs.iter().find(|def| def.id == id));
+        let mut after_member = false;
         for (_, item) in items {
-            html.push_str(&item);
+            match item {
+                Item::Def(def) => {
+                    after_member = true;
+                    html.push_str(&def);
+                }
+                Item::Hunk(hunk) => html.push_str(&hunk_html_in(
+                    tree,
+                    rev,
+                    stack,
+                    patch_index,
+                    file,
+                    hunk,
+                    false,
+                    parent_def.filter(|_| after_member),
+                )),
+            }
         }
         html
     }

@@ -8356,6 +8356,7 @@ textarea.monospace {
   --tr-patch-head-height: 2.2em;
   --tr-section-head-height: 1.9em;
   --tr-file-head-height: 1.7em;
+  --tr-def-head-height: 1.6em;
   margin: 0 1rem 2rem;
 }
 
@@ -8507,6 +8508,33 @@ textarea.monospace {
 
 .tr-def-head {
   margin: 0.3em 0 0.15em;
+}
+/* (A definition's heading under its file's, and its class's under its
+   file's with its members' under it, as its code is scrolled through, so
+   that a class's hunks after its members' (ex: its closing brace) are
+   plainly still its; see try-review.js's `measureHeads`.  On one line, for
+   the measured height.) */
+.try-review .tr-def > .tr-def-head {
+  position: sticky;
+  top: calc(var(--header-height) + var(--breadcrumbs-height) + var(--tr-patch-head-height) + var(--tr-section-head-height) + var(--tr-file-head-height));
+  z-index: 17;
+  background: var(--page-background);
+  white-space: nowrap;
+}
+.try-review .tr-def .tr-def > .tr-def-head {
+  top: calc(var(--header-height) + var(--breadcrumbs-height) + var(--tr-patch-head-height) + var(--tr-section-head-height) + var(--tr-file-head-height) + var(--tr-def-head-height));
+  z-index: 16;
+}
+.try-review .tr-def .tr-def .tr-def > .tr-def-head {
+  top: calc(var(--header-height) + var(--breadcrumbs-height) + var(--tr-patch-head-height) + var(--tr-section-head-height) + var(--tr-file-head-height) + 2 * var(--tr-def-head-height));
+  z-index: 15;
+}
+/* (A class's hunk after its members' says it's still in the class; see
+   try_review.rs's `children_html`.) */
+.tr-hunk-still {
+  margin-inline-start: 0.5em;
+  color: var(--page-subtle-foreground);
+  font-size: 0.85em;
 }
 
 .tr-def-kind {
@@ -9150,6 +9178,15 @@ mark.tr-indent-added {
 .tr-def,
 .tr-hunk {
   scroll-margin-top: calc(var(--header-height) + var(--breadcrumbs-height) + var(--tr-patch-head-height) + var(--tr-section-head-height) + var(--tr-file-head-height) + 0.5em);
+}
+/* (Below their definitions' sticky headings.) */
+.tr-def .tr-def,
+.tr-def .tr-hunk {
+  scroll-margin-top: calc(var(--header-height) + var(--breadcrumbs-height) + var(--tr-patch-head-height) + var(--tr-section-head-height) + var(--tr-file-head-height) + var(--tr-def-head-height) + 0.5em);
+}
+.tr-def .tr-def .tr-def,
+.tr-def .tr-def .tr-hunk {
+  scroll-margin-top: calc(var(--header-height) + var(--breadcrumbs-height) + var(--tr-patch-head-height) + var(--tr-section-head-height) + var(--tr-file-head-height) + 2 * var(--tr-def-head-height) + 0.5em);
 }
 
 /* (And the part a URL's fragment names, ex: a heading's link's, or a link

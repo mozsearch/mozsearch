@@ -718,13 +718,16 @@ var TryReview = new (class TryReview {
       [".tr-patch-head", "--tr-patch-head-height"],
       [".tr-section-head", "--tr-section-head-height"],
       [".tr-file-head", "--tr-file-head-height"],
+      // (Definitions' headings, which stick under their files' and their
+      // classes'; the first few, which are all on one line.)
+      [".tr-def > .tr-def-head", "--tr-def-head-height"],
     ];
     const measure = () => {
       for (const [, name] of heads) {
         this.root.style.removeProperty(name);
       }
       const heights = heads.map(([selector]) =>
-        Math.max(0, ...[...this.root.querySelectorAll(selector)].map(head => head.offsetHeight)));
+        Math.max(0, ...[...this.root.querySelectorAll(selector)].slice(0, 50).map(head => head.offsetHeight)));
       heads.forEach(([, name], i) => {
         if (heights[i]) {
           this.root.style.setProperty(name, `${heights[i]}px`);

@@ -452,6 +452,18 @@ add_task(async function test_TryReviewLineHover() {
   ok(!doc().querySelector(".tr-line.tr-hover"), "until it's left");
 });
 
+// (Definitions' headings stick under their files', so that a class's hunks
+// after its members' are plainly still its.)
+add_task(async function test_TryReviewStickyDefs() {
+  await importPush();
+  await loadReview();
+  const head = doc().querySelector(".tr-def > .tr-def-head");
+  ok(head, "The review has a definition's heading");
+  is(frame.contentWindow.getComputedStyle(head).position, "sticky", "which sticks");
+  ok(parseFloat(frame.contentDocument.querySelector("#try-review").style.getPropertyValue("--tr-def-head-height")) > 0,
+     "measured, for the headings of the definitions in it");
+});
+
 // (A line's counterpart on its hunk's other side: a kept line's row there,
 // or a changed line's block of changed lines there, joined across the gap
 // when the sides are beside each other; see try-review.js's
