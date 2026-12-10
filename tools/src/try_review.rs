@@ -1679,24 +1679,75 @@ fn glue_line(text: &str) -> Option<Glue> {
 }
 
 /// The fewest parts of a hunk's split (see `split_hunk`) which `fragmented`
-/// considers, and the fewest changed lines they average not to be.
-const FRAGMENTED_PARTS: usize = 4;
-const FRAGMENTED_LINES: usize = 3;
+/// considers, and the fewest substantive changed lines (see
+/// `substantive_lines`) which make a part complex enough to have its own
+/// excerpt.
+const FRAGMENTED_PARTS: usize = 3;
+const COMPLEX_PART_LINES: usize = 4;
 
-/// Whether a hunk's split (see `split_hunk`) is too fragmented to read: at
-/// least `FRAGMENTED_PARTS` parts, averaging fewer than `FRAGMENTED_LINES`
-/// changed lines each, ex: bug 1767888's XPCShellImpl.cpp's AutoAudioSession,
-/// a class reformatted badly, whose 11 changed lines were 8 parts of the
-/// class, its constructor and its destructor, removed and added lines apart,
-/// and its closing brace alone; its hunk is then kept whole, in the
-/// definition holding all of it (the class), where its lines are together,
-/// at one level (see `review_file`).
-fn fragmented(parts: &[Hunk]) -> bool {
-    let changed: usize = parts
+/// A part's changed lines with words in them, not only punctuation (ex: not a
+/// closing brace).
+fn substantive_lines(part: &Hunk) -> usize {
+    part.lines
         .iter()
-        .map(|part| part.lines.iter().filter(|line| line.kind != " ").count())
-        .sum();
-    parts.len() >= FRAGMENTED_PARTS && changed < parts.len() * FRAGMENTED_LINES
+        .filter(|line| line.kind != " ")
+        .filter(|line| {
+            line.text
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .any(|word| word.chars().count() >= 2)
+        })
+        .count()
+}
+
+/// Whether a hunk's split (see `split_hunk`) is too fragmented to read, by
+/// how much its parts' changes justify their own excerpts (their
+/// complexity) against the noise splitting them adds (their messiness),
+/// as asuth put it: at least `FRAGMENTED_PARTS` parts, more of them messy
+/// than complex and at most one complex, and a definition holding all of
+/// the hunk, in which it's then kept whole, where its lines are together
+/// at one level (see `review_file`).  A part is complex with at least
+/// `COMPLEX_PART_LINES` substantive changed lines (see `substantive_lines`);
+/// messy with at most one, or when it only removes (or adds) lines beside
+/// a part only adding (or removing) them, a change cut in halves.  Ex: bug
+/// 1767888's XPCShellImpl.cpp's AutoAudioSession, a class of trivial
+/// methods reformatted badly, whose 11 changed lines were 8 parts of the
+/// class, its constructor and its destructor, their removed and added lines
+/// apart, and its closing brace alone; but not a class whose members'
+/// changes are substantial, nor a hunk changing a function's signature and
+/// adding a function after it.
+fn fragmented(entries: &[OutlineEntry], hunk: &Hunk, parts: &[Hunk]) -> bool {
+    if parts.len() < FRAGMENTED_PARTS || hunk_entries(entries, hunk).is_empty() {
+        return false;
+    }
+    // (Which side a part only changes, if one.)
+    fn side(part: &Hunk) -> Option<&str> {
+        let mut kinds = part
+            .lines
+            .iter()
+            .map(|line| line.kind.as_str())
+            .filter(|kind| *kind != " ");
+        let first = kinds.next()?;
+        kinds.all(|kind| kind == first).then_some(first)
+    }
+    let sides: Vec<Option<&str>> = parts.iter().map(side).collect();
+    let mut complex = 0;
+    let mut messy = 0;
+    for (i, part) in parts.iter().enumerate() {
+        let substantive = substantive_lines(part);
+        let halved = sides[i].is_some_and(|mine| {
+            [i.checked_sub(1), Some(i + 1)]
+                .into_iter()
+                .flatten()
+                .filter_map(|j| sides.get(j).copied().flatten())
+                .any(|theirs| theirs != mine)
+        });
+        if substantive >= COMPLEX_PART_LINES {
+            complex += 1;
+        } else if substantive <= 1 || halved {
+            messy += 1;
+        }
+    }
+    messy > complex && complex <= 1
 }
 
 /// A hunk split where its changed lines' innermost definitions change (ex: a
@@ -1963,7 +2014,7 @@ fn review_file(
             match entries {
                 Some(entries) => {
                     let parts = split_hunk(entries, hunk);
-                    match fragmented(&parts) {
+                    match fragmented(entries, hunk, &parts) {
                         true => vec![hunk.clone()],
                         false => parts,
                     }
@@ -8905,7 +8956,7 @@ Binary files img.png and img.png differ
         .unwrap();
         let parts = split_hunk(&entries, hunk);
         assert!(parts.len() >= FRAGMENTED_PARTS, "{} parts", parts.len());
-        assert!(fragmented(&parts));
+        assert!(fragmented(&entries, hunk, &parts));
         // (Whole, it's the class's.)
         assert_eq!(hunk_entries(&entries, hunk).first(), Some(&0));
 
@@ -8930,7 +8981,47 @@ Binary files img.png and img.png differ
             {"pretty": "g", "name": "g", "kind": "function", "depth": 0, "status": "added", "lines": [5, 7]},
         ]))
         .unwrap();
-        assert!(!fragmented(&split_hunk(&entries, hunk)));
+        assert!(!fragmented(&entries, hunk, &split_hunk(&entries, hunk)));
+
+        // (A class whose members' changes are substantial isn't either.)
+        let diff = "diff --git a.cpp a.cpp
+--- a.cpp
++++ a.cpp
+@@ -1,15 +1,15 @@
+ class C {
+   void f() {
+-    int a = One();
+-    int b = Two(a);
+-    Three(a, b);
+-    Four(b);
++    int a = Uno();
++    int b = Dos(a);
++    Tres(a, b);
++    Cuatro(b);
+   }
+   void g() {
+-    int c = Five();
+-    int d = Six(c);
+-    Seven(c, d);
+-    Eight(d);
++    int c = Cinco();
++    int d = Seis(c);
++    Siete(c, d);
++    Ocho(d);
+   }
+   int mX;
+ };
+";
+        let hunk = &parse_diff(diff)[0].hunks[0];
+        let entries: Vec<OutlineEntry> = serde_json::from_value(json!([
+            {"pretty": "C", "name": "C", "kind": "class", "depth": 0, "status": "changed", "lines": [1, 15], "from_lines": [1, 15]},
+            {"pretty": "C::f", "name": "f", "kind": "method", "depth": 1, "status": "changed", "lines": [2, 7], "from_lines": [2, 7]},
+            {"pretty": "C::g", "name": "g", "kind": "method", "depth": 1, "status": "changed", "lines": [8, 13], "from_lines": [8, 13]},
+        ]))
+        .unwrap();
+        let parts = split_hunk(&entries, hunk);
+        assert_eq!(parts.len(), 2);
+        assert!(!fragmented(&entries, hunk, &parts));
     }
 
     #[test]
