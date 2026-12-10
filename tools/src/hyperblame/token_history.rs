@@ -661,6 +661,62 @@ fn message_votes(
     votes
 }
 
+/// What `token`'s journal says of the commit `rev` (of `iso_date`, whose year's
+/// segment has its record if the journal's head doesn't): the token's
+/// instances it removed (with those which evolved into other tokens, ex: a
+/// rename's) and added, if the journal has its record; and the token's
+/// instances now, by the journal's head (`TokenHeader::count`), if it says;
+/// None if the token has no journal.  (For reviews' summaries of their
+/// patches' renames; see try_review.rs's `TokenEvolution`.)
+pub fn token_commit_counts(
+    history: &TreeHistory,
+    token: &str,
+    rev: &str,
+    iso_date: &str,
+) -> Option<(Option<(u32, u32)>, Option<i64>)> {
+    if !is_journal_key(token) {
+        return None;
+    }
+    let repo: &Repository = &history.timeline;
+    let tree = history.head_timeline_commit()?.tree().ok()?;
+    let path = token_timeline_path(token).to_string_lossy().into_owned();
+    let head = read_blob(repo, &tree, &path)?;
+    let header = head.lines().next().unwrap_or("");
+    let count = segments::header_count(header);
+    let year = NaiveDate::parse_from_str(iso_date.get(..10).unwrap_or(""), "%Y-%m-%d")
+        .map(|date| date.iso_week().year())
+        .ok();
+    let mut texts = vec![head.clone()];
+    if !head.contains(rev)
+        && let Some(year) = year
+        && segments::segment_years(header).contains(&year)
+    {
+        let segment_path = segments::segment_path(Path::new(&path), year);
+        texts.extend(read_blob(repo, &tree, &segment_path.to_string_lossy()));
+    }
+    let mut counts: Option<(u32, u32)> = None;
+    for record in texts
+        .iter()
+        .flat_map(|text| text.lines().skip(1))
+        .filter(|line| line.contains(rev))
+        .filter_map(|line| serde_json::from_str::<TokenDeltaRecord>(line).ok())
+    {
+        let details = match record {
+            TokenDeltaRecord::Detail(detail) => vec![detail],
+            TokenDeltaRecord::Summary(summary) => summary_details(repo, &summary, &|r| r == rev),
+        };
+        for detail in details
+            .iter()
+            .filter(|detail| detail.desc.source_rev == rev)
+        {
+            let (removed, added) = counts.get_or_insert((0, 0));
+            *removed += gone(&detail.delta);
+            *added += came(&detail.delta);
+        }
+    }
+    Some((counts, count))
+}
+
 /// The files and symbols named by `token` which a commit removed or renamed.
 fn name_changes(token: &str, summary: &RevSummaryRecord) -> (Vec<NameChange>, Vec<NameChange>) {
     let lower = token.to_ascii_lowercase();

@@ -61,6 +61,81 @@ pub struct CommitDiff {
     pub date: String,
     pub message: String,
     pub files: Vec<FileDiff>,
+    /// Its renames, by the history (see `commit_evolutions`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evolutions: Vec<TokenEvolution>,
+}
+
+/// A rename a patch made, for its summary (see `evolutions_html`): a name its
+/// symbols' names changed (`from` to `to`, in `symbols` of them; see
+/// `explore::commit_renames`), with the instances of `from` the patch
+/// changed (removed, or evolved into others) and those the tree has now
+/// (its history's head), by `from`'s journal (see
+/// `token_history::token_commit_counts`), if it says; or a file it renamed
+/// (`file`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TokenEvolution {
+    pub from: String,
+    pub to: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub file: bool,
+    #[serde(default)]
+    pub symbols: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<i64>,
+}
+
+/// The most renamed names, and files, a patch's summary lists.
+const MAX_EVOLUTION_NAMES: usize = 8;
+const MAX_EVOLUTION_FILES: usize = 8;
+
+/// The renames of the commit `rev` (see `TokenEvolution`), by the history.
+fn commit_evolutions(
+    history: &crate::hyperblame::token_blame::TreeHistory,
+    rev: &str,
+) -> Vec<TokenEvolution> {
+    let Some(renames) = crate::hyperblame::explore::commit_renames(history, rev) else {
+        return vec![];
+    };
+    let mut evolutions: Vec<TokenEvolution> = renames
+        .names
+        .iter()
+        .take(MAX_EVOLUTION_NAMES)
+        .map(|(from, to, symbols)| {
+            let (changed, now) = crate::hyperblame::token_history::token_commit_counts(
+                history,
+                from,
+                rev,
+                &renames.iso_date,
+            )
+            .map_or((None, None), |(counts, now)| {
+                (counts.map(|(removed, _)| removed), now)
+            });
+            TokenEvolution {
+                from: from.clone(),
+                to: to.clone(),
+                file: false,
+                symbols: *symbols,
+                changed,
+                now,
+            }
+        })
+        .collect();
+    evolutions.extend(
+        renames
+            .files
+            .iter()
+            .take(MAX_EVOLUTION_FILES)
+            .map(|(from, to)| TokenEvolution {
+                from: from.clone(),
+                to: to.clone(),
+                file: true,
+                ..Default::default()
+            }),
+    );
+    evolutions
 }
 
 /// A file's changes in a commit.
@@ -564,6 +639,10 @@ pub fn commit_diff_data(
             },
         );
     }
+    let evolutions = match &git.history {
+        Some(history) => commit_evolutions(history, &rev),
+        None => vec![],
+    };
     Ok(CommitDiff {
         rev,
         parent,
@@ -571,6 +650,7 @@ pub fn commit_diff_data(
         date,
         message: String::from_utf8_lossy(commit.message_bytes()).into_owned(),
         files,
+        evolutions,
     })
 }
 
@@ -763,6 +843,7 @@ pub async fn commit_diff_from_parts(
         date,
         message,
         files,
+        evolutions: vec![],
     })
 }
 
@@ -1017,6 +1098,9 @@ pub struct ReviewPatch {
     /// How many of its files it leaves out (over `MAX_FILES`).
     #[serde(default)]
     pub files_left_out: usize,
+    /// Its renames (see `TokenEvolution`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evolutions: Vec<TokenEvolution>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -2271,6 +2355,7 @@ pub async fn review_view(
             phab,
             files,
             files_left_out,
+            evolutions: diff.evolutions,
         });
     }
     let mut seen = BTreeSet::new();
@@ -6142,6 +6227,89 @@ fn file_html(
 }
 
 /// A patch's section: its heading, then its sections' files.
+/// A patch's renames (see `TokenEvolution`), below its message: each name it
+/// renamed (in how many symbols), with the instances of the old name it
+/// changed, those its stack's other patches changed (linked to them), and
+/// those the tree has now, linked to the old name's token history (see
+/// `token_history`); and the files it renamed.
+fn evolutions_html(tree: &str, view: &ReviewView, i: usize) -> String {
+    let patch = &view.patches[i];
+    if patch.evolutions.is_empty() {
+        return String::new();
+    }
+    let plural = |n: u32| if n == 1 { "" } else { "s" };
+    let mut items = vec![];
+    for evolution in &patch.evolutions {
+        let (from, to) = (escape(&evolution.from), escape(&evolution.to));
+        if evolution.file {
+            items.push(format!(
+                r#"<li>Renamed <code>{}</code> to <code>{}</code></li>"#,
+                from, to
+            ));
+            continue;
+        }
+        let mut item = format!("Renamed <code>{}</code> to <code>{}</code>", from, to);
+        if evolution.symbols > 1 {
+            item.push_str(&format!(" in {} symbols", thousands(evolution.symbols)));
+        }
+        let mut facts = vec![];
+        if let Some(changed) = evolution.changed {
+            facts.push(format!(
+                "{} instance{} of <code>{}</code> here",
+                thousands(changed),
+                plural(changed),
+                from
+            ));
+        }
+        // (The stack's other patches' changes of the same name.)
+        let others: Vec<(usize, u32)> = view
+            .patches
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .filter_map(|(j, other)| {
+                other
+                    .evolutions
+                    .iter()
+                    .find(|e| !e.file && e.from == evolution.from)
+                    .and_then(|e| e.changed)
+                    .map(|changed| (j, changed))
+            })
+            .collect();
+        if !others.is_empty() {
+            let total: u32 = others.iter().map(|(_, changed)| changed).sum();
+            let links: Vec<String> = others
+                .iter()
+                .map(|(j, _)| format!(r##"<a href="#tr-patch-{n}">patch {n}</a>"##, n = j + 1))
+                .collect();
+            facts.push(format!("{} more in {}", thousands(total), links.join(", ")));
+        }
+        if let Some(now) = evolution.now {
+            let left = match now {
+                n if n <= 0 => "none left in the tree now".to_string(),
+                n => format!(
+                    "{} left in the tree now",
+                    thousands(n.min(u32::MAX as i64) as u32)
+                ),
+            };
+            facts.push(format!(
+                r#"<a href="/{}/query/default?q={}">{}</a>"#,
+                escape(tree),
+                urlencoding::encode(&format!("token-history:{}", evolution.from)),
+                left
+            ));
+        }
+        if !facts.is_empty() {
+            item.push_str(&format!(" ({})", facts.join("; ")));
+        }
+        items.push(format!("<li>{}</li>", item));
+    }
+    format!(
+        r#"<div class="tr-patch-evolutions"><span class="tr-evolutions-head">Renames</span><ul>{}</ul></div>"#,
+        items.join("")
+    )
+}
+
 fn patch_html(tree: &str, view: &ReviewView, i: usize) -> String {
     let short = |rev: &str| rev.chars().take(12).collect::<String>();
     let patch = &view.patches[i];
@@ -6192,6 +6360,7 @@ fn patch_html(tree: &str, view: &ReviewView, i: usize) -> String {
             escape(&patch.message)
         ));
     }
+    html.push_str(&evolutions_html(tree, view, i));
     // (Its files renamed or copied without changes, which have no hunks for
     // its sections, ex: a header whose content a patch swaps with another's.)
     let unchanged: Vec<&ReviewFile> = patch
@@ -7227,6 +7396,7 @@ Binary files img.png and img.png differ
                 })
                 .collect(),
             files_left_out: 0,
+            evolutions: vec![],
         }
     }
 
@@ -8305,6 +8475,84 @@ Binary files img.png and img.png differ
     /// The rows linking hunks whose lines are one after the other (or with
     /// only lines the page can show between them): at each end, unless the
     /// page has them one after the other anyway.
+    /// A patch's renames are listed below its message, with the instances it
+    /// and the stack's other patches changed, and those left now.
+    #[test]
+    fn test_evolutions_html() {
+        let mut first = patch("aaaa", &[], 1, 1);
+        first.evolutions = vec![
+            TokenEvolution {
+                from: "BackstagePass".to_string(),
+                to: "SystemGlobal".to_string(),
+                symbols: 3,
+                changed: Some(46),
+                now: Some(1),
+                ..Default::default()
+            },
+            TokenEvolution {
+                from: "js/BackstagePass.h".to_string(),
+                to: "js/SystemGlobal.h".to_string(),
+                file: true,
+                ..Default::default()
+            },
+        ];
+        let mut second = patch("bbbb", &[], 1, 1);
+        second.evolutions = vec![TokenEvolution {
+            from: "BackstagePass".to_string(),
+            to: "SystemGlobal".to_string(),
+            symbols: 1,
+            changed: Some(1),
+            now: Some(1),
+            ..Default::default()
+        }];
+        let view = ReviewView {
+            push: "landed".to_string(),
+            key: String::new(),
+            indices: vec![],
+            patches: vec![first, second],
+            groups: vec![],
+            task_selections: 0,
+            truncated: false,
+            semantic_head: None,
+            semantic_failure: None,
+            semantic_trunk: None,
+            landed: vec![],
+            slicing: None,
+            sym_infos: None,
+            blame_infos: vec![],
+            later: vec![],
+            moved: vec![],
+            moved_to: vec![],
+            block_sym_info: None,
+            landed_of: None,
+            semantic_pending: None,
+        };
+        let html = evolutions_html("tests", &view, 0);
+        assert!(
+            html.contains(
+                r##"Renamed <code>BackstagePass</code> to <code>SystemGlobal</code> in 3 symbols (46 instances of <code>BackstagePass</code> here; 1 more in <a href="#tr-patch-2">patch 2</a>; <a href="/tests/query/default?q=token-history%3ABackstagePass">1 left in the tree now</a>)"##
+            ),
+            "{}",
+            html
+        );
+        assert!(
+            html.contains(
+                "Renamed <code>js/BackstagePass.h</code> to <code>js/SystemGlobal.h</code>"
+            )
+        );
+        assert!(
+            evolutions_html(
+                "tests",
+                &ReviewView {
+                    patches: vec![patch("cccc", &[], 1, 1)],
+                    ..view
+                },
+                0
+            )
+            .is_empty()
+        );
+    }
+
     #[test]
     fn test_continues_html() {
         let line = |new: u32| HunkLine {

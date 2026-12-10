@@ -8416,6 +8416,20 @@ textarea.monospace {
   max-height: 20em;
   overflow-y: auto;
 }
+/* A patch's renames, below its message (see try_review.rs's
+   `evolutions_html`). */
+.tr-patch-evolutions {
+  margin: 0.5em 0.5em 0;
+  padding: 0.3em 0.75em;
+  border-inline-start: 3px solid var(--page-border-color);
+}
+.tr-evolutions-head {
+  font-weight: 600;
+}
+.tr-patch-evolutions ul {
+  margin: 0.2em 0 0;
+  padding-inline-start: 1.5em;
+}
 
 /* A patch's files renamed or copied without changes, which none of its
    sections have. */

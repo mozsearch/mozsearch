@@ -128,6 +128,68 @@ pub fn commit_moves(history: &TreeHistory, rev: &str) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// A commit's renames, by its rev-summary: the names its renamed symbols'
+/// pretty identifiers changed (their differing parts, ex: `BackstagePass` to
+/// `SystemGlobal` for `BackstagePass::Init` to `SystemGlobal::Init`), with how
+/// many of its symbols each renamed, most first; the files it renamed (not
+/// copied); and its date (`RevSummaryRecord::iso_date`, its journals'
+/// records').
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CommitRenames {
+    pub names: Vec<(String, String, u32)>,
+    pub files: Vec<(String, String)>,
+    pub iso_date: String,
+}
+
+/// The renames of the commit `rev` (see `CommitRenames`), if the history has
+/// its rev-summary.
+pub fn commit_renames(history: &TreeHistory, rev: &str) -> Option<CommitRenames> {
+    let summary = rev_summary(history, rev)?;
+    let parts = |pretty: &str| -> Vec<String> {
+        pretty
+            .split(['.', '#'])
+            .flat_map(|part| part.split("::"))
+            .map(str::to_string)
+            .collect()
+    };
+    let mut names: BTreeMap<(String, String), u32> = BTreeMap::new();
+    let mut files = vec![];
+    for (path, file) in &summary.file_deltas {
+        let delta = &file.delta;
+        if let Some(from) = &delta.moved_from
+            && !delta.copied
+            && from != path
+        {
+            files.push((from.clone(), path.clone()));
+        }
+        for (pretty, symbol) in &delta.symbol_group.symbol_deltas {
+            let Some(to) = &symbol.evolved_into else {
+                continue;
+            };
+            let (was, is) = (parts(pretty), parts(to));
+            // (Not a symbol moved into another scope.)
+            if was.len() != is.len() {
+                continue;
+            }
+            for (a, b) in was.into_iter().zip(is) {
+                if a != b && !a.is_empty() && !b.is_empty() {
+                    *names.entry((a, b)).or_default() += 1;
+                }
+            }
+        }
+    }
+    let mut names: Vec<(String, String, u32)> = names
+        .into_iter()
+        .map(|((from, to), count)| (from, to, count))
+        .collect();
+    names.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    Some(CommitRenames {
+        names,
+        files,
+        iso_date: summary.iso_date,
+    })
+}
+
 /// A symbol which a commit moved to another file, maybe renaming it (see
 /// `SymbolSyntaxDelta::evolved_from_path`): its file's path and its pretty
 /// identifier in the commit's parent, and in the commit, and how many of its
