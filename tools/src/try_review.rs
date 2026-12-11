@@ -218,6 +218,12 @@ pub struct HunkLine {
     /// `LaterChange::removed`; not kept).
     #[serde(skip)]
     pub later_removed: bool,
+    /// If a later patch changes it, its key there (`line_key`'s, of the line
+    /// in that patch's parent), which its rows in its "Changed in" group and
+    /// in that patch's hunk have, so that they're shown with it (see
+    /// try-review.js's `addLineHover`; not kept).
+    #[serde(skip)]
+    pub later_line: Option<String>,
     /// In a later patch's removal of a hunk's lines (see `LaterGroup`), it's
     /// a line among them which isn't as that hunk has it, changed by a patch
     /// in between (see `removal_window`; not kept).
@@ -3688,7 +3694,7 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
     let shown =
         |patch: &ReviewPatch| Some(patch.shown.clone().unwrap_or_else(|| patch.rev.clone()));
     let mut later: Vec<LaterChange> = vec![];
-    let mut marks: Vec<(usize, usize, usize, usize, usize)> = vec![];
+    let mut marks: Vec<(usize, usize, usize, usize, usize, String)> = vec![];
     // (Each hunk's lines changed by each later hunk: the hunk, the later
     // hunk (its patch, file and index), and the lines, by their numbers in
     // the hunk and in the later patch's parent.)
@@ -3780,7 +3786,19 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
                             });
                             let first = earliest.entry((k, f, h)).or_insert(change.patch);
                             *first = (*first).min(change.patch);
-                            marks.push((k, f, h, l, later.len() - 1));
+                            let then_key = side_key(
+                                change.patch,
+                                true,
+                                other_file.old_path.as_deref().unwrap_or(&other_file.path),
+                            );
+                            marks.push((
+                                k,
+                                f,
+                                h,
+                                l,
+                                later.len() - 1,
+                                line_key(&then_key, position),
+                            ));
                             groups
                                 .entry((k, f, h, change.patch, change.file, other_index))
                                 .or_default()
@@ -3804,10 +3822,11 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
             }
         }
     }
-    for (k, f, h, l, index) in marks {
+    for (k, f, h, l, index, key) in marks {
         let line = &mut view.patches[k].files[f].hunks[h].lines[l];
         line.later = Some(index);
         line.later_removed = later[index].removed;
+        line.later_line = Some(key);
     }
     for ((k, f, h, j, g, o), lines) in groups {
         let other_file = &view.patches[j].files[g];
@@ -5203,6 +5222,9 @@ fn side_html(lines: &[HunkLine], then: bool, key: &str, other_key: &str) -> Stri
                 classes.push_str(" tr-later-removed");
             }
             data.push_str(&format!(r#" data-later="{}""#, index));
+            if let Some(key) = &line.later_line {
+                data.push_str(&format!(r#" data-later-line="{}""#, escape(key)));
+            }
         }
         match (then, line.moved, line.moved_to) {
             (false, Some(index), _) => {
@@ -7885,6 +7907,19 @@ Binary files img.png and img.png differ
             "patch 2 changes the line patch 1 adds"
         );
         assert_eq!(lines[0].later, None, "but not the lines around it");
+        // (Its key in patch 2's parent, which its row names, the key of its
+        // rows in its "Changed in" group and in patch 2's hunk.)
+        assert_eq!(lines[1].later_line.as_deref(), Some("1:o:a.cpp:2"));
+        assert!(
+            side_html(lines, false, "0:n:a.cpp", "0:o:a.cpp").contains(
+                r#"data-later="0" data-later-line="1:o:a.cpp:2" data-line="0:n:a.cpp:2""#
+            )
+        );
+        assert!(
+            later_html("tree", &view.patches[0].files[0].hunks[0]).contains(
+                r#"class="source-line-with-number tr-line tr-removed" data-line="1:o:a.cpp:2""#
+            )
+        );
         assert_eq!(
             view.later,
             vec![LaterChange {

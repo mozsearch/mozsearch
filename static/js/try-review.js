@@ -753,24 +753,34 @@ var TryReview = new (class TryReview {
   // `drawRibbon`); and where a moved line came from or went to (its move's
   // other lines, `data-moved` and `data-moved-to`, which share the move's
   // index, and its "Moved from" group), and the "Changed in"/"Removed in"
-  // groups of a line a later patch changes (`data-later`).
+  // groups of a line a later patch changes (`data-later`), with its rows
+  // there and in the later patch's hunk (its key there, `data-later-line`),
+  // and what they became there (their block of changed lines in the group);
+  // and from those rows, the line they were.
   addLineHover() {
     let index = null;
+    let laterIndex = null;
     let shown = [];
     let lit = [];
     let ribbon = null;
+    const indexOf = attribute => {
+      const map = new Map();
+      for (const other of this.root.querySelectorAll(`.tr-line[${attribute}]`)) {
+        const key = other.getAttribute(attribute);
+        const rows = map.get(key);
+        if (rows) {
+          rows.push(other);
+        } else {
+          map.set(key, [other]);
+        }
+      }
+      return map;
+    };
     const rowsOf = (key, row) => {
       // (Indexed at the first hover, and again for a row added since.)
       if (!index?.get(key)?.includes(row)) {
-        index = new Map();
-        for (const other of this.root.querySelectorAll(".tr-line[data-line]")) {
-          const rows = index.get(other.dataset.line);
-          if (rows) {
-            rows.push(other);
-          } else {
-            index.set(other.dataset.line, [other]);
-          }
-        }
+        index = indexOf("data-line");
+        laterIndex = indexOf("data-later-line");
       }
       return index.get(key) || (row ? [row] : []);
     };
@@ -843,12 +853,31 @@ var TryReview = new (class TryReview {
           light(group, "tr-group-lit");
         }
       }
-      // (A later change's group.)
+      // (A later change's group, and the line's rows there and in the later
+      // patch's hunk, and what it became there.)
       if (row.dataset.later !== undefined) {
         const hunk = row.closest(".tr-hunk");
         for (const group of hunk?.querySelectorAll(`.tr-later-group[data-later~="${CSS.escape(row.dataset.later)}"]`) ?? []) {
           light(group, "tr-group-lit");
         }
+        if (row.dataset.laterLine) {
+          for (const other of index.get(row.dataset.laterLine) ?? []) {
+            light(other, "tr-hover");
+            const group = other.closest(".tr-later-group");
+            if (group && hunk?.contains(group) && other.dataset.pairBlock) {
+              const block = `[data-pair-block="${CSS.escape(other.dataset.pairBlock)}"]`;
+              for (const changed of other.closest(".then-now").querySelectorAll(`.tr-line${block}:not(.tr-other-side)`)) {
+                if (changed !== other) {
+                  light(changed, "tr-hover-block");
+                }
+              }
+            }
+          }
+        }
+      }
+      // (A later patch's line which a patch before it changed: that line.)
+      for (const earlier of laterIndex.get(row.dataset.line) ?? []) {
+        light(earlier, "tr-hover");
       }
     });
     this.root.addEventListener("mouseleave", clear);

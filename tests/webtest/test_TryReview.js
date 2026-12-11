@@ -432,6 +432,23 @@ add_task(async function test_TryReviewLaterChanges() {
      "linked to that patch's hunk");
   const again = [...group.querySelectorAll(".now-code .tr-line")].find(each => each.textContent.includes("return 2"));
   ok(/^1:n:stacked\.cpp:\d+$/.test(again?.dataset.line ?? ""), `whose rows are that patch's lines (${again?.dataset.line})`);
+
+  // (Hovering over the line lights its row in the group, and what it became
+  // there, and the other way around.)
+  const was = [...group.querySelectorAll(".then-code .tr-line.tr-removed")].find(each => each.textContent.includes("return 1"));
+  is(row.dataset.laterLine, was?.dataset.line, "The line names its row in the later patch");
+  doc().querySelector("#try-review").dispatchEvent(new MouseEvent("mouseleave"));
+  row.querySelector(".tr-text").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  ok(group.classList.contains("tr-group-lit"), "Hovering over the line lights its group");
+  ok(was.classList.contains("tr-hover"), "and its row there");
+  ok(again.classList.contains("tr-hover-block"), "and what it became there");
+  ok([...doc().querySelectorAll(`#tr-patch-2 .tr-line[data-line="${CSS.escape(was.dataset.line)}"]`)]
+       .some(each => each.classList.contains("tr-hover")),
+     "and its row in the later patch's hunk");
+  doc().querySelector("#try-review").dispatchEvent(new MouseEvent("mouseleave"));
+  was.querySelector(".tr-text").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  ok(row.classList.contains("tr-hover"), "Hovering over its row there lights the line");
+  doc().querySelector("#try-review").dispatchEvent(new MouseEvent("mouseleave"));
 });
 
 // (A line's rows, by their keys: hovering over one highlights them; see
