@@ -140,6 +140,7 @@ var TryReview = new (class TryReview {
     this.addLineHover();
     this.addExpanders();
     this.addContinues();
+    this.addAlignToggle();
     ReviewState.bind(this.review, this.root);
     this.drawSlicings();
     this.summaryBox.append(ReviewState.summary(this.review, [
@@ -851,6 +852,119 @@ var TryReview = new (class TryReview {
       }
     });
     this.root.addEventListener("mouseleave", clear);
+  }
+
+  // The "Align lines" toggle beside the view's Then / Now / Then & Now
+  // choice, shown in its "both" mode (see mozsearch.css): while it's on (as
+  // it was last left, see `ALIGN_KEY`), each hunk's sides' blocks of changed
+  // lines line up, as splinter's do, the shorter side of each block getting
+  // a spacer row after it (or where its lines would be, if it has none),
+  // as their hunks come near the window (a review can have thousands); and
+  // again once the window's resized.  (Kept lines are as tall on both sides,
+  // and those an expander adds come on both, so they stay lined up.)
+  addAlignToggle() {
+    const modes = this.root.querySelector(".tr-head .then-now-modes");
+    if (!modes || typeof IntersectionObserver != "function") {
+      return;
+    }
+    // (settings.js's `storageKey`, as review-state.js uses it, where it's loaded.)
+    const ALIGN_KEY = typeof storageKey == "function" ? storageKey("try-review-align") : "hb_try-review-align";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tr-align-toggle";
+    button.textContent = "Align lines";
+    button.title = "Line up each hunk's changed lines on both sides, with space where a side has fewer";
+    modes.after(button);
+    let observer = null;
+    const clear = () => {
+      observer?.disconnect();
+      observer = null;
+      for (const spacer of this.root.querySelectorAll(".tr-align-spacer")) {
+        spacer.remove();
+      }
+      for (const pair of this.root.querySelectorAll(".then-now[data-aligned]")) {
+        delete pair.dataset.aligned;
+      }
+    };
+    const apply = on => {
+      button.setAttribute("aria-pressed", String(on));
+      clear();
+      if (!on) {
+        return;
+      }
+      observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            observer.unobserve(entry.target);
+            this.alignPair(entry.target);
+          }
+        }
+      }, { rootMargin: "1000px 0px" });
+      for (const pair of this.root.querySelectorAll(".then-now")) {
+        observer.observe(pair);
+      }
+    };
+    button.addEventListener("click", () => {
+      const on = button.getAttribute("aria-pressed") != "true";
+      localStorage.setItem(ALIGN_KEY, on ? "1" : "0");
+      apply(on);
+    });
+    // (Again, once the view's in its "both" mode, whose sides' rows it
+    // measures, and as the window's resized, which can change their heights.)
+    const again = () => apply(button.getAttribute("aria-pressed") == "true");
+    new MutationObserver(again).observe(this.root, { attributes: true, attributeFilter: ["data-then-now"] });
+    let timer = null;
+    window.addEventListener("resize", () => {
+      clearTimeout(timer);
+      timer = setTimeout(again, 200);
+    });
+    apply(localStorage.getItem(ALIGN_KEY) == "1");
+  }
+
+  // Lines up a hunk's sides' blocks of changed lines (`data-pair-block`; see
+  // `addAlignToggle`): measuring every block's rows on both sides first, then
+  // giving each block's shorter side a spacer of the difference after its
+  // last row (or after its marker of the other side's lines, where its lines
+  // would be).  Only while the sides are beside each other.
+  alignPair(pair) {
+    if (this.root.dataset.thenNow != "both") {
+      return;
+    }
+    const sides = [":scope > .then-code", ":scope > .now-code"].map(selector => pair.querySelector(selector));
+    if (sides.some(side => !side)) {
+      return;
+    }
+    for (const spacer of pair.querySelectorAll(".tr-align-spacer")) {
+      spacer.remove();
+    }
+    const blocks = new Set([...pair.querySelectorAll(".tr-line[data-pair-block]")]
+      .filter(row => row.closest(".then-now") == pair)
+      .map(row => row.dataset.pairBlock));
+    const spacers = [];
+    for (const block of blocks) {
+      const selector = `:scope > .tr-line[data-pair-block="${CSS.escape(block)}"]`;
+      const measured = sides.map(side => {
+        const rows = [...side.querySelectorAll(selector)];
+        const shown = rows.filter(row => !row.classList.contains("tr-other-side"));
+        return {
+          height: shown.reduce((sum, row) => sum + row.getBoundingClientRect().height, 0),
+          after: shown.at(-1) ?? rows.find(row => row.classList.contains("tr-other-side")),
+        };
+      });
+      const difference = measured[0].height - measured[1].height;
+      const shorter = difference > 0 ? measured[1] : measured[0];
+      if (Math.abs(difference) >= 1 && shorter.after) {
+        spacers.push([shorter.after, Math.abs(difference)]);
+      }
+    }
+    for (const [after, height] of spacers) {
+      const spacer = document.createElement("div");
+      spacer.className = "tr-align-spacer";
+      spacer.setAttribute("aria-hidden", "true");
+      spacer.style.height = `${height}px`;
+      after.after(spacer);
+    }
+    pair.dataset.aligned = "";
   }
 
   // A band across the gap between a hunk's sides (`pair`, whose sides are

@@ -494,7 +494,29 @@ add_task(async function test_TryReviewPairHover() {
   ok(counterpart?.classList.contains("tr-hover"), "which is highlighted with it");
   ok(!pair.querySelector(".tr-ribbon"), "without a band");
   doc().querySelector("#try-review").dispatchEvent(new MouseEvent("mouseleave"));
+
+  // (Aligned, each block's sides end together, the shorter one spaced.)
+  const toggle = doc().querySelector(".tr-head .tr-align-toggle");
+  ok(toggle?.checkVisibility(), "The view has an Align lines toggle in this mode");
+  TestUtils.click(toggle);
+  pair.scrollIntoView();
+  await waitForCondition(() => "aligned" in pair.dataset, "Its hunk is aligned once it's near the window");
+  // (A side's block's last row, or the spacer after it.)
+  const bottom = side => {
+    const rows = [...pair.querySelectorAll(`:scope > .${side} > [data-pair-block="${added.dataset.pairBlock}"]`)];
+    let last = rows.filter(row => !row.classList.contains("tr-other-side")).at(-1) ??
+      rows.find(row => row.classList.contains("tr-other-side"));
+    if (last?.nextElementSibling?.classList.contains("tr-align-spacer")) {
+      last = last.nextElementSibling;
+    }
+    return last?.getBoundingClientRect().bottom;
+  };
+  ok(Math.abs(bottom("then-code") - bottom("now-code")) < 2,
+     `The block's sides end together (${bottom("then-code")}, ${bottom("now-code")})`);
+  TestUtils.click(toggle);
+  ok(!pair.querySelector(".tr-align-spacer") && !("aligned" in pair.dataset), "until it's turned off");
   TestUtils.click(doc().querySelector('.tr-head .then-now-modes button[data-mode="now"]'));
+  ok(!toggle.checkVisibility(), "and it isn't shown in other modes");
 });
 
 // (Moved lines: f00dfeedbeef's patch moves UseWidget's code (user.cpp) and

@@ -9014,6 +9014,38 @@ mark.tr-indent-added {
     stroke: Highlight;
   }
 }
+/* The "Align lines" toggle beside a review's Then / Now / Then & Now choice,
+   in its "both" mode, and the spacers lining up its hunks' sides' blocks of
+   changed lines, hatched as where a side has no lines (see try-review.js's
+   `addAlignToggle`). */
+.tr-align-toggle {
+  margin-inline-start: 0.75em;
+  font-size: 0.85em;
+  padding: 1px 8px;
+  border: 1px solid var(--page-border-color);
+  border-radius: 3px;
+  background-color: var(--button-background);
+  color: inherit;
+  vertical-align: middle;
+}
+.tr-align-toggle[aria-pressed="true"] {
+  background-color: var(--button-active-background);
+  font-weight: bold;
+}
+.then-now-view:not([data-then-now="both"]) .tr-align-toggle,
+.then-now-view:not([data-then-now="both"]) .tr-align-spacer {
+  display: none;
+}
+.tr-align-spacer {
+  background-image: repeating-linear-gradient(135deg, transparent 0 4px, rgba(127, 127, 127, 0.14) 4px 8px);
+}
+@media (forced-colors: active) {
+  .tr-align-spacer {
+    background-image: none;
+    border-block: 1px dashed GrayText;
+    box-sizing: border-box;
+  }
+}
 /* A line being hovered over, and its other rows (see try-review.js's
    `addLineHover`), over their tints. */
 .tr-line.tr-hover {
