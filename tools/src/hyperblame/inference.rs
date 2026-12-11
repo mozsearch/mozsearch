@@ -1655,6 +1655,15 @@ const LOCAL_MATCH_LEN: usize = 16;
 /// `match_segment`).
 const SHORT_FAR_MATCH_LEN: usize = 8;
 
+/// The most places the revision removed a short match's tokens from, for it
+/// to be a match from elsewhere (`infer_big_rock_moves`' second round; see
+/// `match_segment`).
+const MAX_SHORT_FAR_SOURCES: usize = 3;
+
+/// How near (in tokens) to its run's change's removed tokens an ambiguous
+/// short match's source can be, for it to be a move (see `match_segment`).
+const AMBIGUOUS_NEAR_TOKENS: usize = 256;
+
 /// Identifier-class tokens which are values any code has, rather than names.
 const VALUE_TOKENS: &[&str] = &[
     "true",
@@ -1774,6 +1783,13 @@ fn match_segment(
                 continue;
             }
             let (lo, hi) = ranges[k - 1];
+            // (Nor, from far from the run's change, one whose tokens the
+            // revision removed in many places: which of them it came from is
+            // anyone's guess, ex: a data file's keys, repeated in each of its
+            // entries (yarn.lock's `" resolved "`), whatever their class.
+            // From near it, it may be, ex: a generated line's list reordered
+            // (devtools' properties-db.js); see `AMBIGUOUS_NEAR_TOKENS`.)
+            let ambiguous = !local && k < SHORT_FAR_MATCH_LEN && hi - lo > MAX_SHORT_FAR_SOURCES;
             // (A match from another file has to be long or have a rare
             // word; see `InferenceConfig::cross_file_min_len`.)
             let distinctive = k >= config.cross_file_min_len
@@ -1869,6 +1885,20 @@ fn match_segment(
                     p,
                 )
             };
+            if ambiguous {
+                let block = &state.blocks[block_idx];
+                let (start, end) = (
+                    block.old_start as usize,
+                    (block.old_start + block.old_len) as usize,
+                );
+                candidates.retain(|&p| {
+                    let source = sources[p];
+                    let old_idx = source.old_idx as usize;
+                    source.file as usize == file
+                        && old_idx + AMBIGUOUS_NEAR_TOKENS >= start
+                        && old_idx <= end + AMBIGUOUS_NEAR_TOKENS
+                });
+            }
             if candidates.is_empty() {
                 continue;
             }
@@ -3879,6 +3909,71 @@ mod tests {
         );
         assert!(
             matches!(origin_of("d", "gizmo"), TokenOrigin::Moved { .. }),
+            "{}",
+            summarize(&results[0])
+        );
+    }
+
+    /// A short addition whose tokens the revision removed in many places
+    /// isn't a move from far from its change (which one it came from is
+    /// anyone's guess); from near it, it is.
+    #[test]
+    fn test_ambiguous_short_matches_stay_near() {
+        let filler = (0..300)
+            .map(|i| format!("u{}", i))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let entries = |with: bool| {
+            (0..4)
+                .map(|i| match with {
+                    true => format!("k{}a alpha beta gamma k{}b", i, i),
+                    false => format!("k{}a k{}b", i, i),
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let old = toks("%", &format!("{} {} tail1 tail2", entries(true), filler));
+        // (Far: after the 300 kept tokens.)
+        let far = toks(
+            "%",
+            &format!("{} {} tail1 alpha beta gamma tail2", entries(false), filler),
+        );
+        let results = infer_revision(
+            &[input(FileChangeKind::Modified, &old, &far)],
+            &InferenceConfig::default(),
+        );
+        let alpha = far
+            .iter()
+            .position(|l| split_token_line(l).token == "alpha")
+            .unwrap();
+        assert_eq!(
+            results[0].origins[alpha],
+            TokenOrigin::Added,
+            "{}",
+            summarize(&results[0])
+        );
+        // (Near: after 20 kept tokens, a block of its own, not an adjacent
+        // one, so not the first round's.)
+        let (near_filler, rest) = filler.split_at(filler.find("u20 ").unwrap());
+        let near = toks(
+            "%",
+            &format!(
+                "{} {} alpha beta gamma {} tail1 tail2",
+                entries(false),
+                near_filler.trim(),
+                rest.trim()
+            ),
+        );
+        let results = infer_revision(
+            &[input(FileChangeKind::Modified, &old, &near)],
+            &InferenceConfig::default(),
+        );
+        let alpha = near
+            .iter()
+            .position(|l| split_token_line(l).token == "alpha")
+            .unwrap();
+        assert!(
+            matches!(results[0].origins[alpha], TokenOrigin::Moved { .. }),
             "{}",
             summarize(&results[0])
         );
