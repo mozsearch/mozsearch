@@ -8,7 +8,9 @@
 //! it then (the symdex's files of the commit's renamed symbols' old pretty
 //! identifiers, ex: a forward declaration left in a header the commit didn't
 //! change), then those whose tokens the commit renamed (the rename's own
-//! files, where it missed some), then its other files, as of that revision.
+//! files, where it missed some), then its other files, then those of the
+//! next commits which changed the name (ex: a later patch renaming what the
+//! rename missed), as of that revision.
 //! Each is counted as its journal counts it (see
 //! `token_counts::add_tracked_counts`), with its tokens' classes (code,
 //! comments, strings, plain text) and structural contexts (the definitions
@@ -25,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use super::explore::{commit_renames, rev_summary};
 use super::token_blame::TreeHistory;
 use super::token_counts::file_namespace;
-use super::token_history::token_count_at;
+use super::token_history::{token_count_at, token_revs_after};
 use crate::file_format::config::timeline_commit_to_meta;
 use crate::file_format::history::syntax_files::{TokenClass, split_token_line, token_file_lines};
 use crate::file_format::history::syntax_symdex::{SymdexRecord, symdex_file_path};
@@ -75,6 +77,10 @@ pub const MAX_RENAMED_NAMES: usize = 8;
 /// instances it looks for (a name left in more places isn't left over).
 pub const MAX_LEFTOVER_PLACES: usize = 12;
 const MAX_LEFTOVER_FILES: usize = 200;
+
+/// How many of the commits which changed a name after its rename
+/// `name_leftovers` looks in the files of.
+const LATER_COMMITS: usize = 20;
 const MAX_LEFTOVER_COUNT: i64 = 200;
 
 /// The leftovers (see `Leftovers`) of the names the commit `renamed_in`
@@ -112,7 +118,8 @@ pub fn rename_leftovers(
 /// `rename_leftovers`), in the files most likely to have them: the symdex's
 /// files of the symbols `renamed_in` renamed from names with it, then
 /// `renamed_in`'s files whose tokens named by it it changed, then its other
-/// files.
+/// files, then those of the next commits which changed them (see
+/// `token_revs_after`).
 pub fn name_leftovers(
     history: &TreeHistory,
     renamed_in: &str,
@@ -187,6 +194,25 @@ pub fn name_leftovers(
     for path in changed.into_iter().chain(others) {
         if seen.insert(path.clone()) {
             files.push(path.clone());
+        }
+    }
+    // (Then the files whose instances of the name the next commits which
+    // changed them changed, the next first: the likeliest to have had them
+    // left, ex: a later patch renaming those the rename missed.)
+    for later in token_revs_after(history, name, renamed_in, &summary.iso_date, LATER_COMMITS) {
+        let Some(later_summary) = rev_summary(history, &later) else {
+            continue;
+        };
+        for (path, file) in &later_summary.file_deltas {
+            let changed = file
+                .delta
+                .symbol_group
+                .symbol_deltas
+                .values()
+                .any(|symbol| symbol.token_changes.contains_key(name));
+            if changed && seen.insert(path.clone()) {
+                files.push(path.clone());
+            }
         }
     }
 
@@ -278,7 +304,7 @@ mod tests {
     use super::*;
     use crate::file_format::history::rev_summaries::rev_summary_path;
     use crate::hyperblame::token_history::tests::{
-        commit_files, commit_files_with, journal, token_path,
+        commit_files, commit_files_with, detail, journal, token_path,
     };
     use crate::tree_sitter_support::cst_tokenizer::{hypertokenize_with_profile, profile_for_lang};
     use git2::Repository;
@@ -295,6 +321,10 @@ mod tests {
         let at = "5".repeat(40);
         let shell = "#include \"x.h\"\nvoid XPCShellEnvironment::Init() {\n  // Was a BackstagePass.\n  SystemGlobal* global = nullptr;\n}\n";
         let header = "namespace xpc {\nclass BackstagePass;\n}\n";
+        // (And a file the rename didn't change, whose leftover a later commit
+        // renamed.)
+        let other = "// Globals for BackstagePass.\nint gCount = 0;\n";
+        let later = "7".repeat(40);
         let tokens = |source: &str| {
             hypertokenize_with_profile(profile_for_lang("cpp").unwrap(), source)
                 .unwrap()
@@ -303,6 +333,7 @@ mod tests {
         };
         let shell_path = "ipc/testshell/XPCShellEnvironment.cpp";
         let header_path = "js/xpconnect/src/xpcpublic.h";
+        let other_path = "dom/base/Globals.cpp";
         let files = vec![
             (format!("files/{}", shell_path), tokens(shell)),
             (
@@ -310,6 +341,11 @@ mod tests {
                 r#"{"lang":"cpp"}"#.to_string(),
             ),
             (format!("files/{}", header_path), tokens(header)),
+            (format!("files/{}", other_path), tokens(other)),
+            (
+                format!("files-struct/{}", other_path),
+                r#"{"lang":"cpp"}"#.to_string(),
+            ),
             (
                 format!("files-struct/{}", header_path),
                 r#"{"lang":"cpp"}"#.to_string(),
@@ -323,16 +359,38 @@ mod tests {
             ),
         ];
         let syntax_rev = commit_files(&syntax, None, &files);
+        let rename = detail(&at, "2024-12-10", r#","evolved_into":40"#);
         let timeline_rev = commit_files_with(
             &timeline,
             None,
-            &[(token_path("BackstagePass"), journal(r#"{"count":2}"#, &[]))],
+            &[(
+                token_path("BackstagePass"),
+                journal(r#"{"count":3}"#, std::slice::from_ref(&rename)),
+            )],
             &format!("git {} syntax {}", at, syntax_rev),
+        );
+        let later_rev = commit_files_with(
+            &timeline,
+            Some(timeline_rev),
+            &[(
+                token_path("BackstagePass"),
+                journal(
+                    r#"{"count":2}"#,
+                    &[
+                        detail(&later, "2025-01-15", r#","evolved_into":1"#),
+                        rename.clone(),
+                    ],
+                ),
+            )],
+            &format!("git {} syntax {}", later, syntax_rev),
         );
         crate::git_notes::test_support::write_notes(
             &timeline,
             &crate::source_mapping::default_notes_ref(&timeline, "HEAD"),
-            &[(Oid::from_str(&at).unwrap(), timeline_rev)],
+            &[
+                (Oid::from_str(&at).unwrap(), timeline_rev),
+                (Oid::from_str(&later).unwrap(), later_rev),
+            ],
         );
         let summary = format!(
             r#"{{"source_rev":"{at}","syntax_rev":"x","timeline_rev":"y","message":"Rename","iso_date":"2024-12-10T16:08:58Z","unmapped_author":"a",
@@ -346,11 +404,22 @@ mod tests {
         let path = dir.join("rev-summaries").join(rev_summary_path(&at));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, summary).unwrap();
+        let later_summary = format!(
+            r#"{{"source_rev":"{later}","syntax_rev":"x","timeline_rev":"y","message":"Rename the rest","iso_date":"2025-01-15T10:00:00Z","unmapped_author":"a",
+            "file_deltas":{{
+              "{other_path}":{{"change":"changed","symbol_deltas":{{
+                "%":{{"change":"changed","token_changes":{{"BackstagePass":{{"evolved_into":1}},"SystemGlobal":{{"evolved_from":1}}}}}}}}}}
+            }}}}"#,
+        );
+        let path = dir.join("rev-summaries").join(rev_summary_path(&later));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, later_summary).unwrap();
         let history = TreeHistory::open(dir.to_str().unwrap(), None).unwrap();
 
         let source = |path: &str| match path {
             p if p == shell_path => Some(shell.to_string()),
             p if p == header_path => Some(header.to_string()),
+            p if p == other_path => Some(other.to_string()),
             _ => None,
         };
         let leftovers = rename_leftovers(&history, &at, &at, &source);
@@ -359,7 +428,7 @@ mod tests {
             vec![(
                 "BackstagePass".to_string(),
                 Leftovers {
-                    count: 2,
+                    count: 3,
                     places: vec![
                         LeftoverPlace {
                             path: header_path.to_string(),
@@ -377,8 +446,17 @@ mod tests {
                             kind: "comment".to_string(),
                             symbol: Some("XPCShellEnvironment::Init".to_string()),
                         },
+                        // (In a file the rename didn't change, which the next
+                        // commit renaming the name changed.)
+                        LeftoverPlace {
+                            path: other_path.to_string(),
+                            line: 1,
+                            count: 1,
+                            kind: "comment".to_string(),
+                            symbol: None,
+                        },
                     ],
-                    found: 2,
+                    found: 3,
                 }
             )]
         );

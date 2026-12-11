@@ -760,6 +760,83 @@ pub fn token_count_at(history: &TreeHistory, token: &str, rev: &str) -> Option<i
     segments::header_count(head.lines().next().unwrap_or(""))
 }
 
+/// How much of a journal `token_revs_after` reads.
+const REVS_AFTER_READ_BUDGET: usize = 8 << 20;
+
+/// The commits after `rev` (of `iso_date`) which changed `token`'s instances,
+/// by its journal at the history's head (newest first: its head's records,
+/// then its segments', back to the commit's year's), oldest first (the next
+/// ones after `rev` first), at most `limit`: ex: where a rename's leftovers
+/// were, the commits which renamed them later (see `leftovers`).  Empty if
+/// the journal doesn't have `rev`'s record within `REVS_AFTER_READ_BUDGET`.
+pub fn token_revs_after(
+    history: &TreeHistory,
+    token: &str,
+    rev: &str,
+    iso_date: &str,
+    limit: usize,
+) -> Vec<String> {
+    let found = || -> Option<Vec<String>> {
+        if !is_journal_key(token) {
+            return None;
+        }
+        let repo: &Repository = &history.timeline;
+        let tree = history.head_timeline_commit()?.tree().ok()?;
+        let path = token_timeline_path(token).to_string_lossy().into_owned();
+        let head = read_blob(repo, &tree, &path)?;
+        let header = head.lines().next().unwrap_or("").to_string();
+        let year = NaiveDate::parse_from_str(iso_date.get(..10).unwrap_or(""), "%Y-%m-%d")
+            .map(|date| date.iso_week().year())
+            .ok();
+        let mut bytes = head.len();
+        let mut texts = vec![head];
+        for segment_year in segments::segment_years(&header) {
+            if year.is_some_and(|year| segment_year < year) {
+                break;
+            }
+            let segment_path = segments::segment_path(Path::new(&path), segment_year);
+            let segment = read_blob(repo, &tree, &segment_path.to_string_lossy())?;
+            bytes += segment.len();
+            if bytes > REVS_AFTER_READ_BUDGET {
+                return None;
+            }
+            texts.push(segment);
+        }
+        // (Newest first, until the commit's own record.)
+        let mut newer: Vec<String> = vec![];
+        for text in &texts {
+            for line in text.lines().skip(1) {
+                let Ok(record) = serde_json::from_str::<TokenDeltaRecord>(line) else {
+                    continue;
+                };
+                match record {
+                    TokenDeltaRecord::Detail(detail) => {
+                        if detail.desc.source_rev == rev {
+                            return Some(newer);
+                        }
+                        newer.push(detail.desc.source_rev);
+                    }
+                    TokenDeltaRecord::Summary(summary) => {
+                        let revs = &summary.desc.source_revs;
+                        match revs.iter().position(|r| r == rev) {
+                            Some(at) => {
+                                newer.extend(revs[..at].iter().cloned());
+                                return Some(newer);
+                            }
+                            None => newer.extend(revs.iter().cloned()),
+                        }
+                    }
+                }
+            }
+        }
+        None
+    };
+    let mut revs = found().unwrap_or_default();
+    revs.reverse();
+    revs.truncate(limit);
+    revs
+}
+
 /// The files and symbols named by `token` which a commit removed or renamed.
 fn name_changes(token: &str, summary: &RevSummaryRecord) -> (Vec<NameChange>, Vec<NameChange>) {
     let lower = token.to_ascii_lowercase();
@@ -1134,6 +1211,23 @@ pub(crate) mod tests {
         // journal's count; a commit which isn't mapped has its record in the
         // head's journal, but not its count then.)
         assert_eq!(token_count_at(&history, "Gizmo", &"f".repeat(40)), None);
+        // (The commits after one which changed the token, next first.)
+        assert_eq!(
+            token_revs_after(&history, "Gizmo", &older, "2025-02-05", 5),
+            vec![newer.clone()]
+        );
+        assert!(token_revs_after(&history, "Gizmo", &newer, "2026-02-04", 5).is_empty());
+        assert_eq!(
+            token_revs_after(&history, "BackstagePass", RENAME, "2024-12-10", 5),
+            vec![READD.to_string()]
+        );
+        // (One in a summarized week: the week's newer ones; and none for a
+        // commit the journal doesn't have.)
+        assert_eq!(
+            token_revs_after(&history, "Gadget", &"a".repeat(40), "2020-03-03", 5),
+            vec!["b".repeat(40)]
+        );
+        assert!(token_revs_after(&history, "Gizmo", &"f".repeat(40), "2025-01-01", 5).is_empty());
         assert_eq!(token_count_at(&history, "Gadget", &newer), None);
         assert_eq!(
             token_commit_counts(&history, "BackstagePass", RENAME, "2024-12-10"),
