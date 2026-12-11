@@ -717,6 +717,121 @@ pub fn token_commit_counts(
     Some((counts, count))
 }
 
+/// A token's instances after a commit (see `token_counts_after`): right after
+/// it, and after each of the next records which changed them (`later`, up to
+/// `MAX_LATER_COUNTS`, oldest first, by their commits: a summarized week's by
+/// its newest commit), so that a review can say what its stack's last patch
+/// left.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CountsAfter {
+    pub after: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub later: Vec<(String, i64)>,
+}
+
+/// How many of the records after a commit `CountsAfter` keeps the counts
+/// after, and how much of a journal `token_counts_after` reads.
+const MAX_LATER_COUNTS: usize = 40;
+const COUNTS_READ_BUDGET: usize = 8 << 20;
+
+/// `token`'s instances after the commit `rev` (of `iso_date`; see
+/// `CountsAfter`), by its journal: its head's count (`TokenHeader::count`),
+/// less what the records newer than the commit's changed (the journal is
+/// newest first: its head's records, then its segments', back to the
+/// commit's year's; a weekly summary's totals, or its newer commits' details
+/// when it summarizes the commit's week); None if the journal has no count,
+/// or doesn't have the commit's record within `COUNTS_READ_BUDGET`.
+pub fn token_counts_after(
+    history: &TreeHistory,
+    token: &str,
+    rev: &str,
+    iso_date: &str,
+) -> Option<CountsAfter> {
+    if !is_journal_key(token) {
+        return None;
+    }
+    let repo: &Repository = &history.timeline;
+    let tree = history.head_timeline_commit()?.tree().ok()?;
+    let path = token_timeline_path(token).to_string_lossy().into_owned();
+    let head = read_blob(repo, &tree, &path)?;
+    let header = head.lines().next().unwrap_or("").to_string();
+    let now = segments::header_count(&header)?;
+    let year = NaiveDate::parse_from_str(iso_date.get(..10).unwrap_or(""), "%Y-%m-%d")
+        .map(|date| date.iso_week().year())
+        .ok();
+    let mut bytes = head.len();
+    let mut texts = vec![head];
+    for segment_year in segments::segment_years(&header) {
+        if year.is_some_and(|year| segment_year < year) {
+            break;
+        }
+        let segment_path = segments::segment_path(Path::new(&path), segment_year);
+        let segment = read_blob(repo, &tree, &segment_path.to_string_lossy())?;
+        bytes += segment.len();
+        if bytes > COUNTS_READ_BUDGET {
+            return None;
+        }
+        texts.push(segment);
+    }
+    let delta = |delta: &TokenDeltaDetails| came(delta) as i64 - gone(delta) as i64;
+    // (The changes newer than the commit's, newest first.)
+    let mut newer: Vec<(String, i64)> = vec![];
+    let mut found = false;
+    'records: for text in &texts {
+        for line in text.lines().skip(1) {
+            let Ok(record) = serde_json::from_str::<TokenDeltaRecord>(line) else {
+                continue;
+            };
+            match record {
+                TokenDeltaRecord::Detail(detail) => {
+                    if detail.desc.source_rev == rev {
+                        found = true;
+                        break 'records;
+                    }
+                    newer.push((detail.desc.source_rev.clone(), delta(&detail.delta)));
+                }
+                TokenDeltaRecord::Summary(summary) => {
+                    let revs = &summary.desc.source_revs;
+                    if let Some(at) = revs.iter().position(|r| r == rev) {
+                        // (Its commits newer than ours, newest first.)
+                        let wanted: HashSet<&str> = revs[..at].iter().map(String::as_str).collect();
+                        let mut details = summary_details(repo, &summary, &|r| wanted.contains(r));
+                        details.sort_by_key(|detail| {
+                            revs.iter().position(|r| *r == detail.desc.source_rev)
+                        });
+                        newer.extend(
+                            details.iter().map(|detail| {
+                                (detail.desc.source_rev.clone(), delta(&detail.delta))
+                            }),
+                        );
+                        found = true;
+                        break 'records;
+                    }
+                    newer.push((
+                        revs.first().cloned().unwrap_or_default(),
+                        delta(&summary.delta),
+                    ));
+                }
+            }
+        }
+    }
+    if !found {
+        return None;
+    }
+    let after = now - newer.iter().map(|(_, change)| change).sum::<i64>();
+    let mut running = after;
+    let later = newer
+        .iter()
+        .rev()
+        .take(MAX_LATER_COUNTS)
+        .map(|(rev, change)| {
+            running += change;
+            (rev.clone(), running)
+        })
+        .collect();
+    Some(CountsAfter { after, later })
+}
+
 /// The files and symbols named by `token` which a commit removed or renamed.
 fn name_changes(token: &str, summary: &RevSummaryRecord) -> (Vec<NameChange>, Vec<NameChange>) {
     let lower = token.to_ascii_lowercase();
@@ -1058,6 +1173,40 @@ pub(crate) mod tests {
         // (Too few to note.)
         assert_eq!(last_removals(&[1, 2, -4]), None);
         assert_eq!(last_removals(&[]), None);
+    }
+
+    /// A token's instances after a commit, from its journal's count less
+    /// the newer records' changes, and after each of them.
+    #[test]
+    fn test_token_counts_after() {
+        let (dir, history) = test_history("counts-after");
+        let older = "4".repeat(40);
+        let newer = "3".repeat(40);
+        // (Gizmo: 5 now; the newer commit removed 4, the older added 9.)
+        assert_eq!(
+            token_counts_after(&history, "Gizmo", &older, "2025-02-05"),
+            Some(CountsAfter {
+                after: 9,
+                later: vec![(newer.clone(), 5)],
+            })
+        );
+        assert_eq!(
+            token_counts_after(&history, "Gizmo", &newer, "2026-02-04"),
+            Some(CountsAfter {
+                after: 5,
+                later: vec![],
+            })
+        );
+        // (Not without the journal's count, nor without the commit's record.)
+        assert_eq!(
+            token_counts_after(&history, "Gadget", &"b".repeat(40), "2020-03-04"),
+            None
+        );
+        assert_eq!(
+            token_counts_after(&history, "Gizmo", &"f".repeat(40), "2025-01-01"),
+            None
+        );
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

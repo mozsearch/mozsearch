@@ -85,6 +85,14 @@ pub struct TokenEvolution {
     pub changed: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub now: Option<i64>,
+    /// The instances of `from` right after the patch, and after the next
+    /// commits which changed them, by their revisions (see
+    /// `token_history::CountsAfter`), for those after its stack's last
+    /// patch (see `evolutions_html`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub later: Vec<(String, i64)>,
 }
 
 /// The most renamed names, and files, a patch's summary lists.
@@ -113,6 +121,12 @@ fn commit_evolutions(
             .map_or((None, None), |(counts, now)| {
                 (counts.map(|(removed, _)| removed), now)
             });
+            let counts = crate::hyperblame::token_history::token_counts_after(
+                history,
+                from,
+                rev,
+                &renames.iso_date,
+            );
             TokenEvolution {
                 from: from.clone(),
                 to: to.clone(),
@@ -120,6 +134,8 @@ fn commit_evolutions(
                 symbols: *symbols,
                 changed,
                 now,
+                after: counts.as_ref().map(|counts| counts.after),
+                later: counts.map(|counts| counts.later).unwrap_or_default(),
             }
         })
         .collect();
@@ -6380,20 +6396,60 @@ fn evolutions_html(tree: &str, view: &ReviewView, i: usize) -> String {
                 .collect();
             facts.push(format!("{} more in {}", thousands(total), links.join(", ")));
         }
-        if let Some(now) = evolution.now {
-            let left = match now {
-                n if n <= 0 => "none left in the tree now".to_string(),
-                n => format!(
-                    "{} left in the tree now",
-                    thousands(n.min(u32::MAX as i64) as u32)
-                ),
-            };
-            facts.push(format!(
+        // (What was left: right after the patch, after its stack's last
+        // patch, by the latest of the next changes which is a later patch's,
+        // and now, linked to the name's token history; the same count once.)
+        let count = |n: i64| match n {
+            n if n <= 0 => "none".to_string(),
+            n => thousands(n.min(u32::MAX as i64) as u32),
+        };
+        let stack: BTreeSet<&str> = view.patches[i + 1..]
+            .iter()
+            .map(|other| other.rev.as_str())
+            .collect();
+        let after_stack = match stack.is_empty() {
+            true => None,
+            false => evolution
+                .later
+                .iter()
+                .rev()
+                .find(|(rev, _)| stack.contains(rev.as_str()))
+                .map(|(_, n)| *n)
+                .or(evolution.after),
+        };
+        let mut left = vec![];
+        if let Some(after) = evolution.after {
+            left.push(format!("{} left after this patch", count(after)));
+        }
+        if let Some(after_stack) = after_stack
+            && Some(after_stack) != evolution.after
+        {
+            left.push(format!("{} after its stack", count(after_stack)));
+        }
+        let history_link = |text: String| {
+            format!(
                 r#"<a href="/{}/query/default?q={}">{}</a>"#,
                 escape(tree),
                 urlencoding::encode(&format!("token-history:{}", evolution.from)),
-                left
-            ));
+                text
+            )
+        };
+        match evolution.now {
+            Some(now) if left.is_empty() => {
+                facts.push(history_link(format!("{} left in the tree now", count(now))))
+            }
+            Some(now) if after_stack.or(evolution.after) == Some(now) => facts.push(format!(
+                "{} ({})",
+                left.join(", "),
+                history_link("as now".to_string())
+            )),
+            Some(now) => facts.push(format!(
+                "{}, {}",
+                left.join(", "),
+                history_link(format!("{} in the tree now", count(now)))
+            )),
+            None if !left.is_empty() => facts.push(left.join(", ")),
+            None => {}
         }
         if !facts.is_empty() {
             item.push_str(&format!(" ({})", facts.join("; ")));
@@ -8592,6 +8648,8 @@ Binary files img.png and img.png differ
                 ..Default::default()
             },
         ];
+        first.evolutions[0].after = Some(2);
+        first.evolutions[0].later = vec![("bbbb".to_string(), 1), ("cccc".to_string(), 1)];
         let mut second = patch("bbbb", &[], 1, 1);
         second.evolutions = vec![TokenEvolution {
             from: "BackstagePass".to_string(),
@@ -8599,6 +8657,7 @@ Binary files img.png and img.png differ
             symbols: 1,
             changed: Some(1),
             now: Some(1),
+            after: Some(1),
             ..Default::default()
         }];
         let view = ReviewView {
@@ -8626,7 +8685,7 @@ Binary files img.png and img.png differ
         let html = evolutions_html("tests", &view, 0);
         assert!(
             html.contains(
-                r##"Renamed <code>BackstagePass</code> to <code>SystemGlobal</code> in 3 symbols (46 instances of <code>BackstagePass</code> here; 1 more in <a href="#tr-patch-2">patch 2</a>; <a href="/tests/query/default?q=token-history%3ABackstagePass">1 left in the tree now</a>)"##
+                r##"Renamed <code>BackstagePass</code> to <code>SystemGlobal</code> in 3 symbols (46 instances of <code>BackstagePass</code> here; 1 more in <a href="#tr-patch-2">patch 2</a>; 2 left after this patch, 1 after its stack (<a href="/tests/query/default?q=token-history%3ABackstagePass">as now</a>))"##
             ),
             "{}",
             html
@@ -8635,6 +8694,15 @@ Binary files img.png and img.png differ
             html.contains(
                 "Renamed <code>js/BackstagePass.h</code> to <code>js/SystemGlobal.h</code>"
             )
+        );
+        // (The stack's last patch says what it left, and now.)
+        let html = evolutions_html("tests", &view, 1);
+        assert!(
+            html.contains(
+                r#"1 left after this patch (<a href="/tests/query/default?q=token-history%3ABackstagePass">as now</a>)"#
+            ),
+            "{}",
+            html
         );
         assert!(
             evolutions_html(
@@ -8647,6 +8715,34 @@ Binary files img.png and img.png differ
             )
             .is_empty()
         );
+    }
+
+    /// A commit's renames from its rev-summary, with their journals' counts.
+    #[test]
+    fn test_commit_evolutions() {
+        let (dir, history) = crate::hyperblame::token_history::tests::test_history("evolutions");
+        let rename = crate::hyperblame::token_history::tests::RENAME;
+        let evolutions = commit_evolutions(&history, rename);
+        let names: Vec<_> = evolutions
+            .iter()
+            .map(|e| (e.from.as_str(), e.to.as_str(), e.file, e.symbols, e.changed))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("BackstagePass", "SystemGlobal", false, 2, Some(38)),
+                (
+                    "js/xpconnect/src/BackstagePass.h",
+                    "js/xpconnect/src/SystemGlobal.h",
+                    true,
+                    0,
+                    None
+                ),
+            ]
+        );
+        // (Its journal has no count, as older histories' don't.)
+        assert_eq!(evolutions[0].after, None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
