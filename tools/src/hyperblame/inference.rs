@@ -1650,6 +1650,25 @@ fn infer_big_rock_moves<'a>(
 /// from anywhere.
 const LOCAL_MATCH_LEN: usize = 16;
 
+/// Matches shorter than this from elsewhere (`infer_big_rock_moves`' second
+/// round) need a name or a string which isn't one of `VALUE_TOKENS` (see
+/// `match_segment`).
+const SHORT_FAR_MATCH_LEN: usize = 8;
+
+/// Identifier-class tokens which are values any code has, rather than names.
+const VALUE_TOKENS: &[&str] = &[
+    "true",
+    "false",
+    "null",
+    "nullptr",
+    "NULL",
+    "None",
+    "undefined",
+    "this",
+    "self",
+    "Self",
+];
+
 /// How many unchanged tokens can be between adjacent blocks, for
 /// `adjacent_blocks`.
 const ADJACENT_BLOCKS_GAP: u32 = 16;
@@ -1728,6 +1747,30 @@ fn match_segment(
         for k in (2..=ranges.len()).rev() {
             let words = run.word_prefix[i + k] - run.word_prefix[i];
             if !(words >= 2 || (words >= 1 && k >= 3)) {
+                continue;
+            }
+            // (A short match from elsewhere, which the second round matches,
+            // has to have a name in it: an identifier, a string's word, or
+            // prose's (plain text's or a comment's), but not a value; one of
+            // only punctuation, keywords and values (ex: `} else {`, `null )
+            // {`, a data table's `true },`) is as likely anyone's, so its
+            // tokens are added rather than moved from wherever such tokens
+            // were removed.)
+            if !local
+                && k < SHORT_FAR_MATCH_LEN
+                && !(i..i + k).any(|j| {
+                    let token = &state.new_tokens[file][new_start + j];
+                    run.word_prefix[j + 1] > run.word_prefix[j]
+                        && matches!(
+                            token.effective_class(),
+                            TokenClass::Identifier
+                                | TokenClass::String
+                                | TokenClass::Text
+                                | TokenClass::Comment
+                        )
+                        && !VALUE_TOKENS.contains(&token.token)
+                })
+            {
                 continue;
             }
             let (lo, hi) = ranges[k - 1];
@@ -3684,19 +3727,22 @@ mod tests {
 
     #[test]
     fn test_cross_file_moves_need_distinctive_matches() {
-        // A test loses an `enabled : true ,` (it has other `true`s), and
-        // another file gains a `shown : true ,`, which isn't a move from the
+        // A test loses an `enabled : flag ,` (it has other `flag`s), and
+        // another file gains a `shown : flag ,`, which isn't a move from the
         // test (that would blame it on the test's history).  But an
         // `#include` whose path is only where it moved from and to is one.
+        // (With a value, ex: `true`, rather than a name, it isn't a move
+        // anyway: a short match from elsewhere needs a name; see
+        // `SHORT_FAR_MATCH_LEN`.)
         let a_old = toks(
             "test",
-            "check ( { enabled : true , other : true } ) ; ok ( true ) ; #include \"mozilla/Foo.h\"",
+            "check ( { enabled : flag , other : flag } ) ; ok ( flag ) ; #include \"mozilla/Foo.h\"",
         );
-        let a_new = toks("test", "check ( { other : true } ) ; ok ( true ) ;");
+        let a_new = toks("test", "check ( { other : flag } ) ; ok ( flag ) ;");
         let b_old = toks("State", "let state = { open : false } ;");
         let b_new = toks(
             "State",
-            "let state = { open : false , shown : true , } ; #include \"mozilla/Foo.h\"",
+            "let state = { open : false , shown : flag , } ; #include \"mozilla/Foo.h\"",
         );
         let inputs = vec![
             input(FileChangeKind::Modified, &a_old, &a_new),
@@ -3704,7 +3750,7 @@ mod tests {
         ];
         let results = infer_revision(&inputs, &InferenceConfig::default());
         assert_eq!(summarize(&results[1]), "UUUUUUUAAAAAUUMM");
-        // (Without the requirement, the `: true ,` was a move.)
+        // (Without the requirement, the `: flag ,` is a move.)
         let config = InferenceConfig {
             cross_file_min_len: 0,
             ..InferenceConfig::default()
@@ -3793,6 +3839,49 @@ mod tests {
             }
         }
         assert!(moved >= 6, "{}", summarize(&results[0]));
+    }
+
+    /// A short addition of only punctuation and keywords (an `} else {`)
+    /// isn't moved from another function's removed one: its tokens are
+    /// added; but a short one with a name still moves.
+    #[test]
+    fn test_short_far_matches_need_a_name() {
+        let mut old = toks(
+            "a",
+            "void a ( ) { if ( x ) { one ( ) ; } else { two ( ) ; } }",
+        );
+        old.extend(toks("b", "void b ( ) { three ( ) ; }"));
+        old.extend(toks("c", "void c ( ) { gizmo . frob ( ) ; }"));
+        let mut new = toks("a", "void a ( ) { one ( ) ; }");
+        new.extend(toks(
+            "b",
+            "void b ( ) { if ( y ) { three ( ) ; } else { four ( ) ; } }",
+        ));
+        new.extend(toks("c", "void c ( ) { }"));
+        new.extend(toks("d", "void d ( ) { gizmo . frob ( ) ; }"));
+        let inputs = vec![input(FileChangeKind::Modified, &old, &new)];
+        let results = infer_revision(&inputs, &InferenceConfig::default());
+        let origin_of = |context: &str, token: &str| {
+            let idx = new
+                .iter()
+                .position(|line| {
+                    let line = split_token_line(line);
+                    line.context == context && line.token == token
+                })
+                .unwrap();
+            results[0].origins[idx]
+        };
+        assert_eq!(
+            origin_of("b", "else"),
+            TokenOrigin::Added,
+            "{}",
+            summarize(&results[0])
+        );
+        assert!(
+            matches!(origin_of("d", "gizmo"), TokenOrigin::Moved { .. }),
+            "{}",
+            summarize(&results[0])
+        );
     }
 
     #[test]
