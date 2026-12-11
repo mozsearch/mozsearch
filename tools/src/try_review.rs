@@ -97,6 +97,13 @@ pub struct TokenEvolution {
 
 /// The most renamed names, and files, a patch's summary lists.
 const MAX_EVOLUTION_NAMES: usize = 8;
+
+/// A renamed name with more instances than this in the tree (right after its
+/// patch, after its stack, or now) is a common one (ex: a member `bytes`
+/// renamed `vector`), whose instances are mostly other things', so that a
+/// patch's summary says so rather than what was left of it (see
+/// `evolutions_html`).
+const COMMON_NAME_INSTANCES: i64 = 2000;
 const MAX_EVOLUTION_FILES: usize = 8;
 
 /// The renames of the commit `rev` (see `TokenEvolution`), by the history;
@@ -6543,6 +6550,25 @@ fn evolutions_html(tree: &str, view: &ReviewView, i: usize) -> String {
                 text
             )
         };
+        // (A common name's instances are mostly other things', so what's
+        // left of it isn't this rename's.)
+        let most = [
+            after.map(|l| l.count),
+            after_stack.map(|l| l.count),
+            evolution.now,
+        ]
+        .into_iter()
+        .flatten()
+        .max();
+        if let Some(most) = most.filter(|&most| most > COMMON_NAME_INSTANCES) {
+            facts.push(history_link(format!(
+                "a common name, with {} instances in the tree",
+                count(most)
+            )));
+            item.push_str(&format!(" ({})", facts.join("; ")));
+            items.push(format!("<li>{}</li>", item));
+            continue;
+        }
         match evolution.now {
             Some(now) if left.is_empty() => {
                 facts.push(history_link(format!("{} left in the tree now", count(now))))
@@ -8917,6 +8943,16 @@ Binary files img.png and img.png differ
                 "Renamed <code>js/BackstagePass.h</code> to <code>js/SystemGlobal.h</code>"
             )
         );
+        // (A common name says so, rather than what's left of it.)
+        let mut common = view.clone();
+        common.patches[0].evolutions[0].now = Some(81058);
+        let html = evolutions_html("tests", &common, 0);
+        assert!(
+            html.contains(r##"46 instances of <code>BackstagePass</code> here; 1 more in <a href="#tr-patch-2">patch 2</a>; <a href="/tests/query/default?q=token-history%3ABackstagePass">a common name, with 81,058 instances in the tree</a>)</li>"##),
+            "{}",
+            html
+        );
+        assert!(!html.contains("left after"), "{}", html);
         // (A name renamed to two, once, with both.)
         let mut split = view.clone();
         let other = TokenEvolution {
