@@ -494,7 +494,10 @@ pub const LANGUAGE_PROFILES: &[LanguageProfile] = &[
 /// - 19: Markup's and specs' start tags whose names run into an attribute
 ///   (ex: `<pclass="Copy">`) are the name's token and the attribute's, rather
 ///   than a token of both and the attribute's, which overlapped.
-pub const TOKENIZER_VERSION: u32 = 19;
+/// - 20: A build's preprocessed `.in` files with a known inner extension (ex:
+///   `.java.in`, `.h.in`, `.xml.in`) are tokenized as that language rather
+///   than as plain text (see `default_profile_for_path`).
+pub const TOKENIZER_VERSION: u32 = 20;
 
 /// The node to name a container by, given the node its query captured as its
 /// name.  tree-sitter's error recovery can make that span unrecognized macros
@@ -621,6 +624,20 @@ pub fn default_profile_for_path(path: &Path) -> Option<LanguageProfile> {
         Some(ext) => ext.to_str().unwrap_or(""),
         None => "",
     };
+    // (A build's preprocessed `.in` files are tokenized as what they're
+    // preprocessed into, if their inner extension says, so that their tokens
+    // keep their history when they stop being preprocessed and are renamed,
+    // as `.xul`'s do: ex: firefox's `.java.in` files, which became `.java`
+    // (bug 856163), and `.h.in`, `.xml.in` and `.py.in` ones.  Preprocessor
+    // lines (`#ifdef MOZ_...`, `#filter substitution`) and `@VAR@`
+    // substitutions only make small error regions in their grammar's parse.
+    // Else, and for binary inner extensions, plain text, as before.)
+    if ext == "in"
+        && let Some(stem) = path.file_stem()
+        && Path::new(stem).extension().is_some()
+    {
+        return default_profile_for_path(Path::new(stem)).or_else(|| profile_for_lang("none"));
+    }
     let lang = match ext {
         // (`.inc` files are mostly C/C++ fragments, ex: generated tables; a
         // history's attributes can say which aren't, ex: firefox's XUL
@@ -3267,8 +3284,36 @@ mod tests {
             ("a/b.svg", "xml"),
             ("a/b.css", "css"),
             ("a/README", "none"),
+            // (Preprocessed files, as what they're preprocessed into.)
+            ("mobile/android/base/db/BrowserContract.java.in", "java"),
+            ("a/config.h.in", "cpp"),
+            ("a/install.rdf.in", "xml"),
+            ("a/setup.py.in", "py"),
+            ("a/Makefile.in", "make"),
+            ("a/foo.pc.in", "none"),
+            ("a/configure.in", "none"),
+            ("a/logo.png.in", "none"),
         ] {
             assert_eq!(lang(path), Some(expected), "{}", path);
+        }
+        // (A preprocessed Java file's code is Java's tokens, around its
+        // preprocessor lines and substitutions, whose error regions take the
+        // keywords next to them as identifiers, ex: `package`, and `public`
+        // after `#endif`.)
+        let java = classes(
+            "a/GeckoApp.java.in",
+            "#filter substitution\npackage @ANDROID_PACKAGE_NAME@;\n\n#ifdef MOZ_CRASHREPORTER\nimport org.mozilla.gecko.CrashHandler;\n#endif\n\npublic class GeckoApp {\n  private int mCount;\n}\n",
+        );
+        for token in [
+            "k:import",
+            "i:CrashHandler",
+            "k:class",
+            "i:GeckoApp",
+            "k:private",
+            "k:int",
+            "i:mCount",
+        ] {
+            assert!(java.iter().any(|t| t == token), "{} in {:?}", token, java);
         }
         // (Plain text's punctuation is its own tokens, as prose's is.)
         assert_eq!(
