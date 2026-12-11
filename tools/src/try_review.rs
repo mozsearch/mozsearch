@@ -6449,6 +6449,7 @@ fn evolutions_html(tree: &str, view: &ReviewView, i: usize) -> String {
     }
     let plural = |n: u32| if n == 1 { "" } else { "s" };
     let mut items = vec![];
+    let mut listed: BTreeSet<&str> = BTreeSet::new();
     for evolution in &patch.evolutions {
         let (from, to) = (escape(&evolution.from), escape(&evolution.to));
         if evolution.file {
@@ -6458,10 +6459,30 @@ fn evolutions_html(tree: &str, view: &ReviewView, i: usize) -> String {
             ));
             continue;
         }
-        let mut item = format!("Renamed <code>{}</code> to <code>{}</code>", from, to);
-        if evolution.symbols > 1 {
-            item.push_str(&format!(" in {} symbols", thousands(evolution.symbols)));
+        // (A name renamed to several, ex: a class split in two, once, with
+        // its new names: its counts are its own.)
+        if !listed.insert(evolution.from.as_str()) {
+            continue;
         }
+        let targets: Vec<String> = patch
+            .evolutions
+            .iter()
+            .filter(|other| !other.file && other.from == evolution.from)
+            .map(|other| match other.symbols {
+                n if n > 1 => format!(
+                    "<code>{}</code> in {} symbols",
+                    escape(&other.to),
+                    thousands(n)
+                ),
+                _ => format!("<code>{}</code>", escape(&other.to)),
+            })
+            .collect();
+        let targets = match targets.split_last() {
+            Some((last, [])) => last.clone(),
+            Some((last, rest)) => format!("{} and {}", rest.join(", "), last),
+            None => String::new(),
+        };
+        let mut item = format!("Renamed <code>{}</code> to {}", from, targets);
         let mut facts = vec![];
         if let Some(changed) = evolution.changed {
             facts.push(format!(
@@ -8895,6 +8916,27 @@ Binary files img.png and img.png differ
             html.contains(
                 "Renamed <code>js/BackstagePass.h</code> to <code>js/SystemGlobal.h</code>"
             )
+        );
+        // (A name renamed to two, once, with both.)
+        let mut split = view.clone();
+        let other = TokenEvolution {
+            from: "BackstagePass".to_string(),
+            to: "OtherGlobal".to_string(),
+            symbols: 1,
+            ..split.patches[0].evolutions[0].clone()
+        };
+        split.patches[0].evolutions.insert(1, other);
+        let html = evolutions_html("tests", &split, 0);
+        assert_eq!(
+            html.matches("Renamed <code>BackstagePass</code>").count(),
+            1,
+            "{}",
+            html
+        );
+        assert!(
+            html.contains("Renamed <code>BackstagePass</code> to <code>SystemGlobal</code> in 3 symbols and <code>OtherGlobal</code> (46 instances"),
+            "{}",
+            html
         );
         // (The stack's last patch says what it left, and now.)
         let html = evolutions_html("tests", &view, 1);

@@ -141,17 +141,47 @@ pub struct CommitRenames {
     pub iso_date: String,
 }
 
+/// A pretty identifier's names, for its renames (see `commit_renames`): its
+/// parts (by "::", "." and "#"), without template arguments and destructors'
+/// "~", so that a class's template (`nsPIDOMWindow<T>`) and destructor
+/// (`BackstagePass::~BackstagePass`) are renamed as it is, rather than as
+/// names of their own.  (An operator's "<", without a ">", is kept.)
+pub(crate) fn renamed_name_parts(pretty: &str) -> Vec<String> {
+    let chars: Vec<char> = pretty.chars().collect();
+    let mut plain = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '<' {
+            // (Its matching ">", if any.)
+            let mut depth = 0;
+            let close = (i..chars.len()).find(|&j| {
+                match chars[j] {
+                    '<' => depth += 1,
+                    '>' => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            });
+            if let Some(close) = close {
+                i = close + 1;
+                continue;
+            }
+        }
+        plain.push(chars[i]);
+        i += 1;
+    }
+    plain
+        .split(['.', '#'])
+        .flat_map(|part| part.split("::"))
+        .map(|part| part.trim_start_matches('~').to_string())
+        .collect()
+}
+
 /// The renames of the commit `rev` (see `CommitRenames`), if the history has
 /// its rev-summary.
 pub fn commit_renames(history: &TreeHistory, rev: &str) -> Option<CommitRenames> {
     let summary = rev_summary(history, rev)?;
-    let parts = |pretty: &str| -> Vec<String> {
-        pretty
-            .split(['.', '#'])
-            .flat_map(|part| part.split("::"))
-            .map(str::to_string)
-            .collect()
-    };
+    let parts = renamed_name_parts;
     let mut names: BTreeMap<(String, String), u32> = BTreeMap::new();
     let mut files = vec![];
     for (path, file) in &summary.file_deltas {
@@ -797,6 +827,32 @@ pub fn blot_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Renamed names' parts: without template arguments, nor destructors'
+    /// "~"; operators' "<" kept.
+    #[test]
+    fn test_renamed_name_parts() {
+        assert_eq!(
+            renamed_name_parts("BackstagePass::~BackstagePass"),
+            vec!["BackstagePass", "BackstagePass"]
+        );
+        assert_eq!(
+            renamed_name_parts("nsPIDOMWindow<T>::GetDoc"),
+            vec!["nsPIDOMWindow", "GetDoc"]
+        );
+        assert_eq!(
+            renamed_name_parts("Holder<mozilla::dom::Foo<int>>::Get"),
+            vec!["Holder", "Get"]
+        );
+        assert_eq!(
+            renamed_name_parts("Widget::operator<"),
+            vec!["Widget", "operator<"]
+        );
+        assert_eq!(
+            renamed_name_parts("Gizmo#private.x"),
+            vec!["Gizmo", "private", "x"]
+        );
+    }
 
     #[test]
     fn test_symbol_parents() {

@@ -150,7 +150,11 @@ pub fn name_leftovers(
     for (path, file) in &summary.file_deltas {
         for (pretty, symbol) in &file.delta.symbol_group.symbol_deltas {
             let renamed = symbol.change == ChangeKind::Removed && symbol.evolved_into.is_some();
-            if !renamed || !name_parts(pretty).contains(&name) {
+            if !renamed
+                || !super::explore::renamed_name_parts(pretty)
+                    .iter()
+                    .any(|part| part == name)
+            {
                 continue;
             }
             let lang = file_namespace(&history.syntax, &syntax_tree, path);
@@ -267,14 +271,6 @@ fn line_of(text: &str, offset: usize) -> u32 {
         .iter()
         .filter(|&&b| b == b'\n')
         .count() as u32
-}
-
-/// A pretty identifier's parts (see `explore::commit_renames`).
-fn name_parts(pretty: &str) -> Vec<&str> {
-    pretty
-        .split(['.', '#'])
-        .flat_map(|part| part.split("::"))
-        .collect()
 }
 
 #[cfg(test)]
