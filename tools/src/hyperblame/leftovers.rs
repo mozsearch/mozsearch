@@ -81,6 +81,12 @@ const MAX_LEFTOVER_FILES: usize = 200;
 /// How many of the commits which changed a name after its rename
 /// `name_leftovers` looks in the files of.
 const LATER_COMMITS: usize = 20;
+
+/// How long `name_leftovers` looks for a name's leftovers, at most: past it,
+/// it stops at the next file (or later commit), with what it found (ex:
+/// later commits whose rev-summaries are big, or candidates which are), as a
+/// review's summary lists up to 8 names a patch.
+const LEFTOVERS_TIME_BUDGET: std::time::Duration = std::time::Duration::from_millis(750);
 const MAX_LEFTOVER_COUNT: i64 = 200;
 
 /// The leftovers (see `Leftovers`) of the names the commit `renamed_in`
@@ -135,6 +141,7 @@ pub fn name_leftovers(
     if count <= 0 || count > MAX_LEFTOVER_COUNT {
         return Some(leftovers);
     }
+    let deadline = std::time::Instant::now() + LEFTOVERS_TIME_BUDGET;
     let summary = rev_summary(history, renamed_in)?;
     let timeline_commit = history.timeline_commit(Oid::from_str(at).ok()?)?;
     let meta = timeline_commit_to_meta(&timeline_commit);
@@ -200,6 +207,9 @@ pub fn name_leftovers(
     // changed them changed, the next first: the likeliest to have had them
     // left, ex: a later patch renaming those the rename missed.)
     for later in token_revs_after(history, name, renamed_in, &summary.iso_date, LATER_COMMITS) {
+        if std::time::Instant::now() > deadline {
+            break;
+        }
         let Some(later_summary) = rev_summary(history, &later) else {
             continue;
         };
@@ -217,7 +227,7 @@ pub fn name_leftovers(
     }
 
     for path in files.iter().take(MAX_LEFTOVER_FILES) {
-        if i64::from(leftovers.found) >= count {
+        if i64::from(leftovers.found) >= count || std::time::Instant::now() > deadline {
             break;
         }
         let Some(contents) = read(&format!("files/{}", path)) else {
