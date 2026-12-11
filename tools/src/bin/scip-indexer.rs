@@ -11,7 +11,7 @@ use lazy_static::lazy_static;
 use regex::Regex;
 use scip::types::descriptor::Suffix;
 use scip::types::occurrence::Typed_range;
-use scip::types::{MultiLineRange, SingleLineRange};
+use scip::types::{Document, MultiLineRange, SingleLineRange};
 use serde_json::Map;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -25,7 +25,6 @@ use tools::file_format::analysis::{
     StructuredSuperInfo, StructuredTag, TargetTag, WithLocation,
 };
 use tools::file_format::analysis_manglings::mangle_file;
-use tools::file_format::config;
 use ustr::{Ustr, UstrMap, UstrSet, ustr};
 
 use tree_sitter::StreamingIterator as _;
@@ -48,28 +47,15 @@ fn create_output_dir(output_file: &Path) -> io::Result<()> {
 
 #[derive(Parser)]
 struct ScipIndexerCli {
-    /// Path to the variable-expanded config file
-    #[clap(value_parser)]
-    config_file: String,
-
-    /// The tree in the config file we're cross-referencing
-    #[clap(value_parser)]
-    tree_name: String,
-
+    /// Path to the indexed sources (typically $FILES_ROOT)
     #[arg(long, value_parser)]
-    subtree_name: Option<String>,
+    sources_dir: PathBuf,
 
-    /// Relative path from the root of the searchfox source tree to the SCIP
-    /// index's contents.  If the SCIP index is from the root then this should
-    /// be ".", otherwise it should be the relative path like "js-subtree/".
+    /// Path to the output directory (typically $INDEX_ROOT/analysis or $INDEX_ROOT/analysis-$PLATFORM)
     #[arg(long, value_parser)]
-    subtree_root: String,
+    target_dir: PathBuf,
 
-    /// Platform name if this is per-platform.
-    #[arg(long, value_parser)]
-    platform: Option<String>,
-
-    /// rustc analysis directories or scip inputs
+    /// SCIP input files
     #[arg(value_parser)]
     inputs: Vec<PathBuf>,
 }
@@ -491,12 +477,8 @@ struct SymbolAnalysis {
     contributes_to_parent: bool,
 }
 
-fn symbol_name(lang_name: &str, subtree_name: Option<&str>, scip_symbol: &str) -> Ustr {
-    if let Some(subtree_name) = subtree_name {
-        ustr(&format!("S_{}_{}_{}", lang_name, subtree_name, scip_symbol))
-    } else {
-        ustr(&format!("S_{}_{}", lang_name, scip_symbol))
-    }
+fn symbol_name(lang_name: &str, scip_symbol: &str) -> Ustr {
+    ustr(&format!("S_{}_{}", lang_name, scip_symbol))
 }
 
 fn analyse_symbol(
@@ -504,7 +486,6 @@ fn analyse_symbol(
     enclosing: Option<Ustr>,
     lang: &ScipLang,
     lang_name: &str,
-    subtree_name: Option<&str>,
     relative_path: &str,
     doc_name: Option<&str>,
 ) -> SymbolAnalysis {
@@ -691,14 +672,13 @@ fn analyse_symbol(
     // previously used by mozsearch and used as a convention on MDN
     // URLs.
     let pretty = ustr(&pretty_pieces.join("::"));
-    let norm_sym = symbol_name(lang_name, subtree_name, &sym_pieces.join(""));
+    let norm_sym = symbol_name(lang_name, &sym_pieces.join(""));
 
     // Infer a parent sym if it seems to be a slice
     let parent_sym = enclosing.or_else(|| {
         if prev_kind == Some("class") && sym_pieces.len() >= 2 {
             Some(symbol_name(
                 lang_name,
-                subtree_name,
                 &sym_pieces[..sym_pieces.len() - 1].join(""),
             ))
         } else {
@@ -715,13 +695,7 @@ fn analyse_symbol(
     }
 }
 
-fn analyze_using_scip(
-    tree_config: &config::TreeConfig,
-    subtree_name: Option<&str>,
-    subtree_root: &str,
-    platform: &Option<String>,
-    scip_file: PathBuf,
-) {
+fn analyze_using_scip(config: &ScipIndexerCli, scip_file: &Path) {
     use protobuf::Message;
     use scip::types::*;
 
@@ -763,702 +737,36 @@ fn analyze_using_scip(
     // sure to only emit structured information at the point of definition
     // (which we do not know until we look at the occurrences).
     for doc in &index.documents {
-        info!(
-            "Processing symbols/definitions for '{}'",
-            &doc.relative_path,
+        preprocess_document(
+            &mut scip_symbol_to_structured,
+            &mut our_symbol_to_scip_sym,
+            &mut possible_unknown_scip_symbols,
+            lang_name,
+            lang,
+            doc,
         );
-
-        for scip_sym_info in &doc.symbols {
-            // Process each symbol to:
-            // - Derive a canonical mozsearch symbol name and map it.
-            // - Derive structured analysis information that we will emit in the
-            //   next pass if/when we see the definition.
-            if let Ok(scip_sym) = scip::symbol::parse_symbol(&scip_sym_info.symbol) {
-                // ### Extract Metadata from Documentation Markdown
-                //
-                // The documentation is what VS Code shows in tooltips for
-                // symbols, which means there's dense information in there that
-                // can be quite useful, but that it's intended for human
-                // consumption, which means we need to regex it out.
-
-                // XXX these should be made Option<u32>, but StructuredFieldInfo
-                // needs to have its signature updated.  Right now this is hacky.
-                let size_bytes = 0;
-                //let mut align_bytes = 0;
-                let offset_bytes = 0;
-
-                // High confidence identifier name of what's being defined for
-                // fallback use in the case of locals as extracted from the doc
-                // strings.
-                //
-                // Because the doc strings are intended to be human-readable
-                // rather than machine-readable, this may not always be
-                // something we can reliably parse.  In particular, rust-analyzer
-                // likes to excerpt the declaration, and our whole point in
-                // using SCIP is to not be writing our own rust parser, although
-                // we can probably evolve good-enough regexps, etc.
-                //
-                // TODO: Consider allowing for a fix-up pass when processing the
-                // occurrences when we can potentially have the underlying token
-                // available and/or a full tree-sitter parse.
-                let mut fallback_kind = None;
-                let mut doc_name = None;
-                let mut type_pretty = None;
-
-                lazy_static! {
-                    // used for modules, classes
-                    static ref RE_KT_FUNCTION: Regex =
-                        Regex::new(r"^```kt\n([^ ]+) ([^ ]+) fun ([^ ]+)\(.*\)(?:: (.*))?\n```$").unwrap();
-                }
-
-                // TODO: Consider trying to do something where the documentation
-                // is actually a real docstring.
-                for (i, doc) in scip_sym_info.documentation.iter().enumerate() {
-                    if i == 0 {
-                        match &lang {
-                            ScipLang::Python => {
-                                // TODO: try and extract some info from here;
-                                // It looks like this could be very descriptor-dependent.
-                            }
-                            ScipLang::Rust => {}
-                            ScipLang::Typescript => {}
-                            ScipLang::Jvm => {
-                                if let Some(caps) = RE_KT_FUNCTION.captures(doc) {
-                                    fallback_kind = Some("method");
-                                    if let Some(s) = caps.get(3) {
-                                        doc_name = Some(s.as_str().to_string());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // Otherwise this is an extracted docstring, which we can't
-                    //use yet.
-                }
-
-                // Signature documentation is new and a more reliable source of
-                // type information.
-                if let Some(doc) = scip_sym_info.signature_documentation.as_ref()
-                    && !doc.text.is_empty()
-                {
-                    lazy_static! {
-                        // used for fields, methods, arguments/parameters
-                        static ref RE_TS_TYPED: Regex =
-                            Regex::new(r"^([^ ]+) (.+): ([^\n]+)$").unwrap();
-                        // used for modules, classes
-                        static ref RE_TS_UNTYPED: Regex =
-                            Regex::new(r"^([^ ]+) (.+)\$").unwrap();
-                    }
-
-                    if lang == ScipLang::Typescript
-                        && let Some(caps) = RE_TS_TYPED.captures(&doc.text)
-                    {
-                        if let Some(s) = caps.get(1) {
-                            fallback_kind = Some(s.as_str().trim_matches(|c| c == '(' || c == ')'));
-                        }
-                        if let Some(s) = caps.get(2) {
-                            doc_name = Some(s.as_str().to_string());
-                        }
-                        if let Some(s) = caps.get(3) {
-                            type_pretty = Some(ustr(s.as_str()));
-                        }
-                    } else if lang == ScipLang::Typescript
-                        && let Some(caps) = RE_TS_UNTYPED.captures(&doc.text)
-                        && let Some(s) = caps.get(2)
-                    {
-                        doc_name = Some(s.as_str().to_string());
-                    } else {
-                        type_pretty = Some(ustr(&doc.text));
-                    }
-                }
-
-                let display_name = if !scip_sym_info.display_name.is_empty() {
-                    Some(scip_sym_info.display_name.as_str())
-                } else {
-                    doc_name.as_deref()
-                };
-
-                let enclosing_symbol = if !scip_sym_info.enclosing_symbol.is_empty() {
-                    if let Ok(enclosing_symbol) =
-                        scip::symbol::parse_symbol(&scip_sym_info.enclosing_symbol)
-                    {
-                        let enclosing_symbol_info = analyse_symbol(
-                            &enclosing_symbol,
-                            None,
-                            &lang,
-                            lang_name,
-                            subtree_name,
-                            &doc.relative_path,
-                            None,
-                        );
-                        Some(enclosing_symbol_info.norm_sym)
-                    } else {
-                        info!("bad enclosing symbol: {}", scip_sym_info.enclosing_symbol);
-                        None
-                    }
-                } else {
-                    None
-                };
-
-                let mut symbol_info = analyse_symbol(
-                    &scip_sym,
-                    enclosing_symbol,
-                    &lang,
-                    lang_name,
-                    subtree_name,
-                    &doc.relative_path,
-                    display_name,
-                );
-
-                let mut supers = vec![];
-                let mut overrides = vec![];
-
-                // SCIP provides the full transitive closure of relationships,
-                // but our current model favors only having the immediate links.
-                // TODO: filter out indirect ancestors
-                for rel in &scip_sym_info.relationships {
-                    let Ok(rel_scip_sym) = scip::symbol::parse_symbol(&rel.symbol) else {
-                        info!("bad relationship symbol: {}", rel.symbol);
-                        continue;
-                    };
-                    let parent_symbol_info = analyse_symbol(
-                        &rel_scip_sym,
-                        None,
-                        &lang,
-                        lang_name,
-                        subtree_name,
-                        &doc.relative_path,
-                        None,
-                    );
-
-                    // If our symbol is a local (or if we failed to unwrap its kind for any reason),
-                    // fallback to the kind of the symbol it is related to
-                    if symbol_info.kind.is_none() {
-                        symbol_info.kind = parent_symbol_info.kind;
-                    }
-                    match symbol_info.kind {
-                        Some("class") => {
-                            supers.push(StructuredSuperInfo {
-                                sym: ustr(&parent_symbol_info.norm_sym),
-                                offset_bytes: Some(0),
-                                props: vec![],
-                                layout: None,
-                            });
-                        }
-                        Some("method") => {
-                            overrides.push(StructuredOverrideInfo {
-                                sym: ustr(&parent_symbol_info.norm_sym),
-                            });
-                        }
-                        _ => {}
-                    }
-                    // Add this symbol to consideration for needing a fake structured rep generated
-                    // if we don't already know about it.  (We will also remove things from the map
-                    // as we add entries to scip_symbol_to_structured.)
-                    let urel_sym = ustr(&rel.symbol);
-                    if !scip_symbol_to_structured.contains_key(&urel_sym) {
-                        possible_unknown_scip_symbols.insert(urel_sym, parent_symbol_info);
-                    }
-                }
-
-                // Ensure that supers and overrides are sorted to avoid flaky tests
-                supers.sort_unstable_by_key(|r| r.sym);
-                overrides.sort_unstable_by_key(|r| r.sym);
-
-                let (slot_owner, binding_slots) = binding_links(scip_sym_info, lang);
-
-                let js_sym = if lang == ScipLang::Typescript
-                    && let Some(last_descriptor) = scip_sym.descriptors.last()
-                    && let Ok(suffix) = last_descriptor.suffix.enum_value()
-                {
-                    use Suffix::*;
-                    match suffix {
-                        Type | Term | Method => Some(format!("#{}", last_descriptor.name).into()),
-                        UnspecifiedSuffix | Namespace | Package | TypeParameter | Parameter
-                        | Meta | Local | Macro => None,
-                    }
-                } else {
-                    None
-                };
-
-                let structured = AnalysisStructured {
-                    structured: StructuredTag::Structured,
-                    pretty: symbol_info.pretty,
-                    sym: symbol_info.norm_sym,
-                    js_sym,
-                    type_pretty,
-                    kind: ustr(symbol_info.kind.or(fallback_kind).unwrap_or("")),
-                    subsystem: None,
-                    parent_sym: symbol_info.parent_sym,
-                    slot_owner,
-                    impl_kind: ustr("impl"),
-                    size_bytes: if size_bytes > 0 {
-                        Some(size_bytes)
-                    } else {
-                        None
-                    },
-                    alignment_bytes: None,
-                    own_vf_ptr_bytes: None,
-                    binding_slots,
-                    ontology_slots: vec![],
-                    supers,
-                    methods: vec![],
-                    fields: vec![],
-                    overrides,
-                    props: vec![],
-                    labels: BTreeSet::default(),
-
-                    subclass_syms: vec![],
-                    overridden_by_syms: vec![],
-                    variants: vec![],
-                    extra: Map::default(),
-
-                    can_gc: None,
-                    gc_path: None,
-                };
-                // for local symbols we use our own symbol because the SCIP symbol is not
-                // actually unique; we also need to update our helper mapping.
-                if scip_sym_info.symbol.starts_with("local ") {
-                    scip_symbol_to_structured.insert(symbol_info.norm_sym, structured);
-                    // I don't think there should potentially be such a key, but there's no harm.
-                    possible_unknown_scip_symbols.remove(&symbol_info.norm_sym);
-                    our_symbol_to_scip_sym.insert(symbol_info.norm_sym, symbol_info.norm_sym);
-                } else {
-                    let usym = ustr(&scip_sym_info.symbol);
-                    scip_symbol_to_structured.insert(usym, structured);
-                    possible_unknown_scip_symbols.remove(&usym);
-                    our_symbol_to_scip_sym.insert(symbol_info.norm_sym, usym);
-                }
-
-                if symbol_info.contributes_to_parent
-                    && let Some(psym) = symbol_info.parent_sym
-                    && let Some(scip_psym) = our_symbol_to_scip_sym.get(&psym)
-                    && let Some(pstruct) = scip_symbol_to_structured.get_mut(scip_psym)
-                {
-                    match &symbol_info.kind {
-                        Some("method") => {
-                            pstruct.methods.push(StructuredMethodInfo {
-                                pretty: symbol_info.pretty,
-                                sym: symbol_info.norm_sym,
-                                props: vec![],
-                                labels: BTreeSet::default(),
-                                // TODO: see about trying to extract args from markdown?
-                                args: vec![],
-                            });
-                        }
-                        Some("field") => {
-                            pstruct.fields.push(StructuredFieldInfo {
-                                line_range: ustr(""),
-                                pretty: symbol_info.pretty,
-                                sym: symbol_info.norm_sym,
-                                type_pretty: type_pretty.unwrap_or_else(|| ustr("")),
-                                type_sym: ustr(""),
-                                offset_bytes: Some(offset_bytes),
-                                bit_positions: None,
-                                size_bytes: if size_bytes > 0 {
-                                    Some(size_bytes)
-                                } else {
-                                    None
-                                },
-                                labels: BTreeSet::default(),
-                                pointer_info: vec![],
-                            });
-                        }
-                        _ => {}
-                    }
-                }
-            } else {
-                warn!(
-                    "Unable to parse SCIP symbol: {}\n:{:?}",
-                    scip_sym_info.symbol,
-                    scip::symbol::parse_symbol(&scip_sym_info.symbol)
-                );
-            }
-        }
     }
 
-    let analysis_root = Path::new(&tree_config.paths.index_path).join(match platform {
-        None => "analysis".to_string(),
-        Some(platform) => format!("analysis-{}", platform),
-    });
+    let analysis_root = &config.target_dir;
 
     // We keep track of what SCIP symbols we have emitted structured records
     // for so we can emit what's leftover at the end.
     let mut emitted_scip_structured: UstrSet = UstrSet::default();
 
     for doc in &index.documents {
-        let searchfox_path = Path::new(&doc.relative_path).to_owned();
-        let searchfox_path = Path::new(&subtree_root).to_owned().join(&searchfox_path);
-
-        let output_file = analysis_root.join(&searchfox_path);
-        if let Err(err) = create_output_dir(&output_file) {
-            error!(
-                "Couldn't create dir for: {}, {:?}",
-                output_file.display(),
-                err
-            );
-            continue;
-        }
-        let mut file = match File::create(&output_file) {
-            Ok(f) => f,
-            Err(err) => {
-                error!(
-                    "Couldn't open output file: {}, {:?}",
-                    output_file.display(),
-                    err
-                );
-                continue;
-            }
-        };
-
-        let source_fname =
-            tree_config.find_source_file(&format!("{}/{}", subtree_root, &doc.relative_path));
-        let source_contents = match std::fs::read(source_fname.clone()) {
-            Ok(f) => f,
-            Err(_) => {
-                error!("Unable to open source file {}", source_fname);
-                continue;
-            }
-        };
-
-        let file_pretty = doc.relative_path.clone();
-        let file_sym = format!("FILE_{}", mangle_file(&file_pretty));
-        let file_target_data = WithLocation {
-            data: AnalysisTarget {
-                target: TargetTag::Target,
-                kind: AnalysisKind::Def,
-                pretty: ustr(&file_pretty),
-                sym: ustr(&file_sym),
-                context: ustr(""),
-                contextsym: ustr(""),
-                peek_range: LineRange {
-                    start_lineno: 0,
-                    end_lineno: 0,
-                },
-                arg_ranges: vec![],
-            },
-            loc: Location {
-                lineno: 1,
-                col_start: 0,
-                col_end: 0,
-            },
-        };
-        write_line(&mut file, &file_target_data);
-
-        // XXX Because typescript has different languages for typescript and tsx,
-        // we currently need to create the parser and the queries on a per-file
-        // basis.  We should revisit this if profiling shows this is a big problem.
-        // Same thing with Java and Kotlin
-        let mut parser = tree_sitter::Parser::new();
-        let (ts_lang, ts_nesting): (tree_sitter::Language, &Vec<SitterNesting>) = match &lang {
-            ScipLang::Python => (tree_sitter_python::LANGUAGE.into(), &PYTHON_NESTING),
-            ScipLang::Rust => (tree_sitter_rust::LANGUAGE.into(), &RUST_NESTING),
-            ScipLang::Typescript => {
-                if doc.relative_path.ends_with(".tsx") || doc.relative_path.ends_with(".jsx") {
-                    (tree_sitter_typescript::LANGUAGE_TSX.into(), &JS_NESTING)
-                } else {
-                    (
-                        tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-                        &JS_NESTING,
-                    )
-                }
-            }
-            ScipLang::Jvm => {
-                if doc.relative_path.ends_with(".kt") {
-                    (tree_sitter_kotlin_ng::LANGUAGE.into(), &KOTLIN_NESTING)
-                } else {
-                    (tree_sitter_java::LANGUAGE.into(), &JAVA_NESTING)
-                }
-            }
-        };
-        parser
-            .set_language(&ts_lang)
-            .expect("Error loading grammar");
-        let ts_query = compile_nesting_queries(&ts_lang, ts_nesting);
-        let name_capture_ix = ts_query.capture_index_for_name("name").unwrap();
-        let body_capture_ix = ts_query.capture_index_for_name("body").unwrap();
-
-        let parse_tree = match parser.parse(&source_contents[..], None) {
-            Some(t) => t,
-            _ => {
-                warn!("tree-sitter parse failed, skipping file.");
-                continue;
-            }
-        };
-
-        let mut query_cursor = tree_sitter::QueryCursor::new();
-        let mut query_matches =
-            query_cursor.matches(&ts_query, parse_tree.root_node(), &source_contents[..]);
-        let mut next_parse_match;
-        let mut next_parse_loc = Location::default();
-        let mut next_parse_nesting = SourceRange::default();
-
-        let mut nesting_stack: Vec<NestedSymbol> = vec![];
-
-        // Be chatty about the files we're outputting so that it's easier to follow
-        // the path of rust analysis generation.
-        info!(
-            "Processing occurrences for '{}' to '{}'",
-            searchfox_path.display(),
-            output_file.display()
+        let source_file = config.sources_dir.join(&doc.relative_path);
+        let output_file = analysis_root.join(&doc.relative_path);
+        process_document(
+            &mut scip_symbol_to_structured,
+            &mut our_symbol_to_scip_sym,
+            &mut possible_unknown_scip_symbols,
+            &mut emitted_scip_structured,
+            lang_name,
+            lang,
+            &source_file,
+            &output_file,
+            doc,
         );
-
-        for occurrence in &doc.occurrences {
-            // We need to normalize locals to include the file path, consistent
-            // with how we handled them in the prior pass.  Note that this is
-            // not actually an official SCIP symbol, but because the local symbols
-            // are not namespaced, we just store it using our normalized version.
-            let (is_local, norm_scip_sym) = if occurrence.symbol.starts_with("local ") {
-                (
-                    true,
-                    symbol_name(
-                        lang_name,
-                        subtree_name,
-                        &format!(
-                            "{}/#{}",
-                            sanitize_symbol(&doc.relative_path),
-                            &occurrence.symbol[6..]
-                        ),
-                    ),
-                )
-            } else {
-                (false, ustr(&occurrence.symbol))
-            };
-
-            let sinfo = match scip_symbol_to_structured.get(&norm_scip_sym) {
-                Some(s) => s,
-                None => {
-                    // For occurences that don't match any symbol, we create a new structured fake,
-                    // save it, and return it.
-
-                    let symbol = match scip::symbol::parse_symbol(&occurrence.symbol) {
-                        Ok(s) => s,
-                        Err(e) => {
-                            error!("{:?}", e);
-                            continue;
-                        }
-                    };
-
-                    let symbol_info = analyse_symbol(
-                        &symbol,
-                        None,
-                        &lang,
-                        lang_name,
-                        subtree_name,
-                        &doc.relative_path,
-                        None,
-                    );
-
-                    let fake = AnalysisStructured {
-                        structured: StructuredTag::Structured,
-                        pretty: symbol_info.pretty,
-                        sym: symbol_info.norm_sym,
-                        js_sym: None,
-                        type_pretty: None,
-                        kind: ustr(symbol_info.kind.unwrap_or("")),
-                        subsystem: None,
-                        parent_sym: symbol_info.parent_sym,
-                        slot_owner: None,
-                        // Introducing the concept of "external" here to make it
-                        // more obvious when we generate a fake structured
-                        // record and that it is missing much of the expected
-                        // metadata.
-                        impl_kind: ustr("external"),
-                        size_bytes: None,
-                        alignment_bytes: None,
-                        own_vf_ptr_bytes: None,
-                        binding_slots: vec![],
-                        ontology_slots: vec![],
-                        supers: vec![],
-                        methods: vec![],
-                        fields: vec![],
-                        overrides: vec![],
-                        props: vec![],
-                        labels: BTreeSet::default(),
-
-                        subclass_syms: vec![],
-                        overridden_by_syms: vec![],
-                        variants: vec![],
-                        extra: Map::default(),
-
-                        can_gc: None,
-                        gc_path: None,
-                    };
-                    scip_symbol_to_structured.insert(norm_scip_sym, fake);
-                    possible_unknown_scip_symbols.remove(&norm_scip_sym);
-                    our_symbol_to_scip_sym.insert(symbol_info.norm_sym, norm_scip_sym);
-                    scip_symbol_to_structured.get(&norm_scip_sym).unwrap()
-                }
-            };
-            let loc = occurrence
-                .typed_range
-                .as_ref()
-                .map(scip_typed_range_to_searchfox_location)
-                .unwrap_or_else(|| scip_range_to_searchfox_location(&occurrence.range));
-            let kind = scip_roles_to_searchfox_analysis_kind(occurrence.symbol_roles);
-
-            // ## Tree-Sitter Nesting Magic
-            //
-            // Goals:
-            // 1. Provide `nesting_range` information for source records for
-            //    relevant namespaces.
-            // 2. Contribute context/contextsym information to target records.
-            //    These should usually line up with the nesting information we
-            //    want from the above.
-            //
-            // There are broadly 2 implementation approaches:
-            // 1. Detailed AST traversal: We walk the AST ourselves and keep our
-            //    cursor close to the occurrences.
-            // 2. Use tree-sitter's query mechanism to have it give us a
-            //    filtered set of the AST nodes that should correspond to the
-            //    relevant nesting and namespace nesting levels.
-            //
-            // We're going with the 2nd approach because anything we do is going
-            // to need to involve language-specific configuration data, and it
-            // seems very silly to re-invent a worse version of the query
-            // mechanism.
-            //
-            // A very nice thing about the query mechanism is it can tell you
-            // which pattern index matched, which means we can define a little
-            // data structure that we use to derive the query and also have
-            // structured rust data that we can consult without any hacks.
-            // (NB: As documented on the SitterNesting type, we probably should
-            // be using a different approach based on `.scm` files.)
-
-            // Pop off any nested symbols which don't include the current line.
-            while let Some(nested) = nesting_stack.last() {
-                if loc.lineno > nested.nesting_range.end_lineno {
-                    nesting_stack.pop();
-                } else {
-                    break;
-                }
-            }
-
-            // Check if this symbol starts a nesting range or if we need to skip.
-            // We defer pushing any nesting we start to simplify the logic below
-            // that's nesting aware; a symbol shouldn't be its own contextsym!
-
-            // Skip any matched symbols that are earlier than our current symbol.
-            while next_parse_loc < loc {
-                next_parse_match = query_matches.next();
-                (next_parse_loc, next_parse_nesting) = if let Some(pm) = &next_parse_match {
-                    (
-                        node_range_to_searchfox_location(
-                            pm.nodes_for_capture_index(name_capture_ix)
-                                .next()
-                                .unwrap()
-                                .range(),
-                        ),
-                        node_range_to_searchfox_range(
-                            pm.nodes_for_capture_index(body_capture_ix)
-                                .next()
-                                .unwrap()
-                                .range(),
-                        ),
-                    )
-                } else {
-                    (
-                        Location {
-                            lineno: u32::MAX,
-                            col_start: 0,
-                            col_end: 0,
-                        },
-                        SourceRange {
-                            start_lineno: u32::MAX,
-                            start_col: 0,
-                            end_lineno: u32::MAX,
-                            end_col: 0,
-                        },
-                    )
-                }
-            }
-
-            // If we match the name, then push this.
-            let starts_nest = if next_parse_loc == loc {
-                // Note that it's possible this current approach could result
-                // with us defining the start of 2+ nesting ranges on the same
-                // line.  format.rs handles this and we similarly require any
-                // other consumers to handle this.
-                Some(NestedSymbol {
-                    sym: sinfo.sym,
-                    pretty: sinfo.pretty,
-                    nesting_range: next_parse_nesting.clone(),
-                })
-            } else {
-                None
-            };
-
-            let no_crossref = is_local && sinfo.supers.is_empty() && sinfo.overrides.is_empty();
-
-            {
-                let mut syntax = vec![kind.to_ustr()];
-                if !sinfo.kind.is_empty() {
-                    syntax.push(sinfo.kind);
-                }
-                let source_data = WithLocation {
-                    data: AnalysisSource {
-                        source: SourceTag::Source,
-                        syntax,
-                        pretty: ustr(&format!("{} {}", sinfo.kind, sinfo.pretty)),
-                        sym: vec![sinfo.sym],
-                        no_crossref,
-                        nesting_range: if let Some(nest) = &starts_nest {
-                            nest.nesting_range.clone()
-                        } else {
-                            SourceRange::default()
-                        },
-                        // TODO: Expose type information for fields/etc.
-                        type_pretty: sinfo.type_pretty,
-                        type_sym: None,
-                        arg_ranges: vec![],
-                        expansion_info: None,
-                        confidence: None,
-                    },
-                    loc,
-                };
-                write_line(&mut file, &source_data);
-            }
-
-            // If this was the definition point, then write out the structured record.
-            if kind == AnalysisKind::Def {
-                emitted_scip_structured.insert(norm_scip_sym);
-                write_line(&mut file, &WithLocation { data: sinfo, loc });
-            }
-
-            // TODO: Contextual info.
-
-            if !no_crossref {
-                let (contextsym, context) = if let Some(nested) = nesting_stack.last() {
-                    (nested.sym, nested.pretty)
-                } else {
-                    (ustr(""), ustr(""))
-                };
-
-                let target_data = WithLocation {
-                    data: AnalysisTarget {
-                        target: TargetTag::Target,
-                        kind,
-                        pretty: sinfo.pretty,
-                        sym: sinfo.sym,
-                        context,
-                        contextsym,
-                        peek_range: LineRange {
-                            start_lineno: 0,
-                            end_lineno: 0,
-                        },
-                        arg_ranges: vec![],
-                    },
-                    loc,
-                };
-                write_line(&mut file, &target_data);
-            }
-
-            // Push the nesting now that we've finished processing the symbol
-            // and this avoids any consultations of the stack above.
-            if let Some(nested) = starts_nest {
-                nesting_stack.push(nested);
-            }
-        }
     }
 
     // ## Create fake structured records for any remaining unknown scip symbols
@@ -1540,6 +848,696 @@ fn analyze_using_scip(
     }
 
     assert_eq!(file.pos(), byte_count, "Should've processed the whole file");
+}
+
+fn preprocess_document(
+    scip_symbol_to_structured: &mut UstrMap<AnalysisStructured>,
+    our_symbol_to_scip_sym: &mut UstrMap<Ustr>,
+    possible_unknown_scip_symbols: &mut UstrMap<SymbolAnalysis>,
+    lang_name: &str,
+    lang: ScipLang,
+    doc: &Document,
+) {
+    info!(
+        "Processing symbols/definitions for '{}'",
+        &doc.relative_path,
+    );
+
+    for scip_sym_info in &doc.symbols {
+        // Process each symbol to:
+        // - Derive a canonical mozsearch symbol name and map it.
+        // - Derive structured analysis information that we will emit in the
+        //   next pass if/when we see the definition.
+        if let Ok(scip_sym) = scip::symbol::parse_symbol(&scip_sym_info.symbol) {
+            // ### Extract Metadata from Documentation Markdown
+            //
+            // The documentation is what VS Code shows in tooltips for
+            // symbols, which means there's dense information in there that
+            // can be quite useful, but that it's intended for human
+            // consumption, which means we need to regex it out.
+
+            // XXX these should be made Option<u32>, but StructuredFieldInfo
+            // needs to have its signature updated.  Right now this is hacky.
+            let size_bytes = 0;
+            //let mut align_bytes = 0;
+            let offset_bytes = 0;
+
+            // High confidence identifier name of what's being defined for
+            // fallback use in the case of locals as extracted from the doc
+            // strings.
+            //
+            // Because the doc strings are intended to be human-readable
+            // rather than machine-readable, this may not always be
+            // something we can reliably parse.  In particular, rust-analyzer
+            // likes to excerpt the declaration, and our whole point in
+            // using SCIP is to not be writing our own rust parser, although
+            // we can probably evolve good-enough regexps, etc.
+            //
+            // TODO: Consider allowing for a fix-up pass when processing the
+            // occurrences when we can potentially have the underlying token
+            // available and/or a full tree-sitter parse.
+            let mut fallback_kind = None;
+            let mut doc_name = None;
+            let mut type_pretty = None;
+
+            lazy_static! {
+                // used for modules, classes
+                static ref RE_KT_FUNCTION: Regex =
+                    Regex::new(r"^```kt\n([^ ]+) ([^ ]+) fun ([^ ]+)\(.*\)(?:: (.*))?\n```$").unwrap();
+            }
+
+            // TODO: Consider trying to do something where the documentation
+            // is actually a real docstring.
+            for (i, doc) in scip_sym_info.documentation.iter().enumerate() {
+                if i == 0 {
+                    match &lang {
+                        ScipLang::Python => {
+                            // TODO: try and extract some info from here;
+                            // It looks like this could be very descriptor-dependent.
+                        }
+                        ScipLang::Rust => {}
+                        ScipLang::Typescript => {}
+                        ScipLang::Jvm => {
+                            if let Some(caps) = RE_KT_FUNCTION.captures(doc) {
+                                fallback_kind = Some("method");
+                                if let Some(s) = caps.get(3) {
+                                    doc_name = Some(s.as_str().to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                // Otherwise this is an extracted docstring, which we can't
+                //use yet.
+            }
+
+            // Signature documentation is new and a more reliable source of
+            // type information.
+            if let Some(doc) = scip_sym_info.signature_documentation.as_ref()
+                && !doc.text.is_empty()
+            {
+                lazy_static! {
+                    // used for fields, methods, arguments/parameters
+                    static ref RE_TS_TYPED: Regex =
+                        Regex::new(r"^([^ ]+) (.+): ([^\n]+)$").unwrap();
+                    // used for modules, classes
+                    static ref RE_TS_UNTYPED: Regex =
+                        Regex::new(r"^([^ ]+) (.+)\$").unwrap();
+                }
+
+                if lang == ScipLang::Typescript
+                    && let Some(caps) = RE_TS_TYPED.captures(&doc.text)
+                {
+                    if let Some(s) = caps.get(1) {
+                        fallback_kind = Some(s.as_str().trim_matches(|c| c == '(' || c == ')'));
+                    }
+                    if let Some(s) = caps.get(2) {
+                        doc_name = Some(s.as_str().to_string());
+                    }
+                    if let Some(s) = caps.get(3) {
+                        type_pretty = Some(ustr(s.as_str()));
+                    }
+                } else if lang == ScipLang::Typescript
+                    && let Some(caps) = RE_TS_UNTYPED.captures(&doc.text)
+                    && let Some(s) = caps.get(2)
+                {
+                    doc_name = Some(s.as_str().to_string());
+                } else {
+                    type_pretty = Some(ustr(&doc.text));
+                }
+            }
+
+            let display_name = if !scip_sym_info.display_name.is_empty() {
+                Some(scip_sym_info.display_name.as_str())
+            } else {
+                doc_name.as_deref()
+            };
+
+            let enclosing_symbol = if !scip_sym_info.enclosing_symbol.is_empty() {
+                if let Ok(enclosing_symbol) =
+                    scip::symbol::parse_symbol(&scip_sym_info.enclosing_symbol)
+                {
+                    let enclosing_symbol_info = analyse_symbol(
+                        &enclosing_symbol,
+                        None,
+                        &lang,
+                        lang_name,
+                        &doc.relative_path,
+                        None,
+                    );
+                    Some(enclosing_symbol_info.norm_sym)
+                } else {
+                    info!("bad enclosing symbol: {}", scip_sym_info.enclosing_symbol);
+                    None
+                }
+            } else {
+                None
+            };
+
+            let mut symbol_info = analyse_symbol(
+                &scip_sym,
+                enclosing_symbol,
+                &lang,
+                lang_name,
+                &doc.relative_path,
+                display_name,
+            );
+
+            let mut supers = vec![];
+            let mut overrides = vec![];
+
+            // SCIP provides the full transitive closure of relationships,
+            // but our current model favors only having the immediate links.
+            // TODO: filter out indirect ancestors
+            for rel in &scip_sym_info.relationships {
+                let Ok(rel_scip_sym) = scip::symbol::parse_symbol(&rel.symbol) else {
+                    info!("bad relationship symbol: {}", rel.symbol);
+                    continue;
+                };
+                let parent_symbol_info = analyse_symbol(
+                    &rel_scip_sym,
+                    None,
+                    &lang,
+                    lang_name,
+                    &doc.relative_path,
+                    None,
+                );
+
+                // If our symbol is a local (or if we failed to unwrap its kind for any reason),
+                // fallback to the kind of the symbol it is related to
+                if symbol_info.kind.is_none() {
+                    symbol_info.kind = parent_symbol_info.kind;
+                }
+                match symbol_info.kind {
+                    Some("class") => {
+                        supers.push(StructuredSuperInfo {
+                            sym: ustr(&parent_symbol_info.norm_sym),
+                            offset_bytes: Some(0),
+                            props: vec![],
+                            layout: None,
+                        });
+                    }
+                    Some("method") => {
+                        overrides.push(StructuredOverrideInfo {
+                            sym: ustr(&parent_symbol_info.norm_sym),
+                        });
+                    }
+                    _ => {}
+                }
+                // Add this symbol to consideration for needing a fake structured rep generated
+                // if we don't already know about it.  (We will also remove things from the map
+                // as we add entries to scip_symbol_to_structured.)
+                let urel_sym = ustr(&rel.symbol);
+                if !scip_symbol_to_structured.contains_key(&urel_sym) {
+                    possible_unknown_scip_symbols.insert(urel_sym, parent_symbol_info);
+                }
+            }
+
+            // Ensure that supers and overrides are sorted to avoid flaky tests
+            supers.sort_unstable_by_key(|r| r.sym);
+            overrides.sort_unstable_by_key(|r| r.sym);
+
+            let (slot_owner, binding_slots) = binding_links(scip_sym_info, lang);
+
+            let js_sym = if lang == ScipLang::Typescript
+                && let Some(last_descriptor) = scip_sym.descriptors.last()
+                && let Ok(suffix) = last_descriptor.suffix.enum_value()
+            {
+                use Suffix::*;
+                match suffix {
+                    Type | Term | Method => Some(format!("#{}", last_descriptor.name).into()),
+                    UnspecifiedSuffix | Namespace | Package | TypeParameter | Parameter | Meta
+                    | Local | Macro => None,
+                }
+            } else {
+                None
+            };
+
+            let structured = AnalysisStructured {
+                structured: StructuredTag::Structured,
+                pretty: symbol_info.pretty,
+                sym: symbol_info.norm_sym,
+                js_sym,
+                type_pretty,
+                kind: ustr(symbol_info.kind.or(fallback_kind).unwrap_or("")),
+                subsystem: None,
+                parent_sym: symbol_info.parent_sym,
+                slot_owner,
+                impl_kind: ustr("impl"),
+                size_bytes: if size_bytes > 0 {
+                    Some(size_bytes)
+                } else {
+                    None
+                },
+                alignment_bytes: None,
+                own_vf_ptr_bytes: None,
+                binding_slots,
+                ontology_slots: vec![],
+                supers,
+                methods: vec![],
+                fields: vec![],
+                overrides,
+                props: vec![],
+                labels: BTreeSet::default(),
+
+                subclass_syms: vec![],
+                overridden_by_syms: vec![],
+                variants: vec![],
+                extra: Map::default(),
+
+                can_gc: None,
+                gc_path: None,
+            };
+            // for local symbols we use our own symbol because the SCIP symbol is not
+            // actually unique; we also need to update our helper mapping.
+            if scip_sym_info.symbol.starts_with("local ") {
+                scip_symbol_to_structured.insert(symbol_info.norm_sym, structured);
+                // I don't think there should potentially be such a key, but there's no harm.
+                possible_unknown_scip_symbols.remove(&symbol_info.norm_sym);
+                our_symbol_to_scip_sym.insert(symbol_info.norm_sym, symbol_info.norm_sym);
+            } else {
+                let usym = ustr(&scip_sym_info.symbol);
+                scip_symbol_to_structured.insert(usym, structured);
+                possible_unknown_scip_symbols.remove(&usym);
+                our_symbol_to_scip_sym.insert(symbol_info.norm_sym, usym);
+            }
+
+            if symbol_info.contributes_to_parent
+                && let Some(psym) = symbol_info.parent_sym
+                && let Some(scip_psym) = our_symbol_to_scip_sym.get(&psym)
+                && let Some(pstruct) = scip_symbol_to_structured.get_mut(scip_psym)
+            {
+                match &symbol_info.kind {
+                    Some("method") => {
+                        pstruct.methods.push(StructuredMethodInfo {
+                            pretty: symbol_info.pretty,
+                            sym: symbol_info.norm_sym,
+                            props: vec![],
+                            labels: BTreeSet::default(),
+                            // TODO: see about trying to extract args from markdown?
+                            args: vec![],
+                        });
+                    }
+                    Some("field") => {
+                        pstruct.fields.push(StructuredFieldInfo {
+                            line_range: ustr(""),
+                            pretty: symbol_info.pretty,
+                            sym: symbol_info.norm_sym,
+                            type_pretty: type_pretty.unwrap_or_else(|| ustr("")),
+                            type_sym: ustr(""),
+                            offset_bytes: Some(offset_bytes),
+                            bit_positions: None,
+                            size_bytes: if size_bytes > 0 {
+                                Some(size_bytes)
+                            } else {
+                                None
+                            },
+                            labels: BTreeSet::default(),
+                            pointer_info: vec![],
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            warn!(
+                "Unable to parse SCIP symbol: {}\n:{:?}",
+                scip_sym_info.symbol,
+                scip::symbol::parse_symbol(&scip_sym_info.symbol)
+            );
+        }
+    }
+}
+
+fn process_document(
+    scip_symbol_to_structured: &mut UstrMap<AnalysisStructured>,
+    our_symbol_to_scip_sym: &mut UstrMap<Ustr>,
+    possible_unknown_scip_symbols: &mut UstrMap<SymbolAnalysis>,
+    emitted_scip_structured: &mut UstrSet,
+    lang_name: &str,
+    lang: ScipLang,
+    source_file: &Path,
+    output_file: &Path,
+    doc: &Document,
+) {
+    if let Err(err) = create_output_dir(&output_file) {
+        error!(
+            "Couldn't create dir for: {}, {:?}",
+            output_file.display(),
+            err
+        );
+        return;
+    }
+    let mut file = match File::create(&output_file) {
+        Ok(f) => f,
+        Err(err) => {
+            error!(
+                "Couldn't open output file: {}, {:?}",
+                output_file.display(),
+                err
+            );
+            return;
+        }
+    };
+
+    let source_contents = match std::fs::read(source_file) {
+        Ok(f) => f,
+        Err(_) => {
+            error!("Unable to open source file {:?}", source_file);
+            return;
+        }
+    };
+
+    let file_pretty = doc.relative_path.clone();
+    let file_sym = format!("FILE_{}", mangle_file(&file_pretty));
+    let file_target_data = WithLocation {
+        data: AnalysisTarget {
+            target: TargetTag::Target,
+            kind: AnalysisKind::Def,
+            pretty: ustr(&file_pretty),
+            sym: ustr(&file_sym),
+            context: ustr(""),
+            contextsym: ustr(""),
+            peek_range: LineRange {
+                start_lineno: 0,
+                end_lineno: 0,
+            },
+            arg_ranges: vec![],
+        },
+        loc: Location {
+            lineno: 1,
+            col_start: 0,
+            col_end: 0,
+        },
+    };
+    write_line(&mut file, &file_target_data);
+
+    // XXX Because typescript has different languages for typescript and tsx,
+    // we currently need to create the parser and the queries on a per-file
+    // basis.  We should revisit this if profiling shows this is a big problem.
+    // Same thing with Java and Kotlin
+    let mut parser = tree_sitter::Parser::new();
+    let (ts_lang, ts_nesting): (tree_sitter::Language, &Vec<SitterNesting>) = match &lang {
+        ScipLang::Python => (tree_sitter_python::LANGUAGE.into(), &PYTHON_NESTING),
+        ScipLang::Rust => (tree_sitter_rust::LANGUAGE.into(), &RUST_NESTING),
+        ScipLang::Typescript => {
+            if doc.relative_path.ends_with(".tsx") || doc.relative_path.ends_with(".jsx") {
+                (tree_sitter_typescript::LANGUAGE_TSX.into(), &JS_NESTING)
+            } else {
+                (
+                    tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                    &JS_NESTING,
+                )
+            }
+        }
+        ScipLang::Jvm => {
+            if doc.relative_path.ends_with(".kt") {
+                (tree_sitter_kotlin_ng::LANGUAGE.into(), &KOTLIN_NESTING)
+            } else {
+                (tree_sitter_java::LANGUAGE.into(), &JAVA_NESTING)
+            }
+        }
+    };
+    parser
+        .set_language(&ts_lang)
+        .expect("Error loading grammar");
+    let ts_query = compile_nesting_queries(&ts_lang, ts_nesting);
+    let name_capture_ix = ts_query.capture_index_for_name("name").unwrap();
+    let body_capture_ix = ts_query.capture_index_for_name("body").unwrap();
+
+    let parse_tree = match parser.parse(&source_contents[..], None) {
+        Some(t) => t,
+        _ => {
+            warn!("tree-sitter parse failed, skipping file.");
+            return;
+        }
+    };
+
+    let mut query_cursor = tree_sitter::QueryCursor::new();
+    let mut query_matches =
+        query_cursor.matches(&ts_query, parse_tree.root_node(), &source_contents[..]);
+    let mut next_parse_match;
+    let mut next_parse_loc = Location::default();
+    let mut next_parse_nesting = SourceRange::default();
+
+    let mut nesting_stack: Vec<NestedSymbol> = vec![];
+
+    // Be chatty about the files we're outputting so that it's easier to follow
+    // the path of rust analysis generation.
+    info!(
+        "Processing occurrences for '{}' to '{}'",
+        source_file.display(),
+        output_file.display()
+    );
+
+    for occurrence in &doc.occurrences {
+        // We need to normalize locals to include the file path, consistent
+        // with how we handled them in the prior pass.  Note that this is
+        // not actually an official SCIP symbol, but because the local symbols
+        // are not namespaced, we just store it using our normalized version.
+        let (is_local, norm_scip_sym) = if occurrence.symbol.starts_with("local ") {
+            (
+                true,
+                symbol_name(
+                    lang_name,
+                    &format!(
+                        "{}/#{}",
+                        sanitize_symbol(&doc.relative_path),
+                        &occurrence.symbol[6..]
+                    ),
+                ),
+            )
+        } else {
+            (false, ustr(&occurrence.symbol))
+        };
+
+        let sinfo = match scip_symbol_to_structured.get(&norm_scip_sym) {
+            Some(s) => s,
+            None => {
+                // For occurences that don't match any symbol, we create a new structured fake,
+                // save it, and return it.
+
+                let symbol = match scip::symbol::parse_symbol(&occurrence.symbol) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        error!("{:?}", e);
+                        continue;
+                    }
+                };
+
+                let symbol_info =
+                    analyse_symbol(&symbol, None, &lang, lang_name, &doc.relative_path, None);
+
+                let fake = AnalysisStructured {
+                    structured: StructuredTag::Structured,
+                    pretty: symbol_info.pretty,
+                    sym: symbol_info.norm_sym,
+                    js_sym: None,
+                    type_pretty: None,
+                    kind: ustr(symbol_info.kind.unwrap_or("")),
+                    subsystem: None,
+                    parent_sym: symbol_info.parent_sym,
+                    slot_owner: None,
+                    // Introducing the concept of "external" here to make it
+                    // more obvious when we generate a fake structured
+                    // record and that it is missing much of the expected
+                    // metadata.
+                    impl_kind: ustr("external"),
+                    size_bytes: None,
+                    alignment_bytes: None,
+                    own_vf_ptr_bytes: None,
+                    binding_slots: vec![],
+                    ontology_slots: vec![],
+                    supers: vec![],
+                    methods: vec![],
+                    fields: vec![],
+                    overrides: vec![],
+                    props: vec![],
+                    labels: BTreeSet::default(),
+
+                    subclass_syms: vec![],
+                    overridden_by_syms: vec![],
+                    variants: vec![],
+                    extra: Map::default(),
+
+                    can_gc: None,
+                    gc_path: None,
+                };
+                scip_symbol_to_structured.insert(norm_scip_sym, fake);
+                possible_unknown_scip_symbols.remove(&norm_scip_sym);
+                our_symbol_to_scip_sym.insert(symbol_info.norm_sym, norm_scip_sym);
+                scip_symbol_to_structured.get(&norm_scip_sym).unwrap()
+            }
+        };
+        let loc = occurrence
+            .typed_range
+            .as_ref()
+            .map(scip_typed_range_to_searchfox_location)
+            .unwrap_or_else(|| scip_range_to_searchfox_location(&occurrence.range));
+        let kind = scip_roles_to_searchfox_analysis_kind(occurrence.symbol_roles);
+
+        // ## Tree-Sitter Nesting Magic
+        //
+        // Goals:
+        // 1. Provide `nesting_range` information for source records for
+        //    relevant namespaces.
+        // 2. Contribute context/contextsym information to target records.
+        //    These should usually line up with the nesting information we
+        //    want from the above.
+        //
+        // There are broadly 2 implementation approaches:
+        // 1. Detailed AST traversal: We walk the AST ourselves and keep our
+        //    cursor close to the occurrences.
+        // 2. Use tree-sitter's query mechanism to have it give us a
+        //    filtered set of the AST nodes that should correspond to the
+        //    relevant nesting and namespace nesting levels.
+        //
+        // We're going with the 2nd approach because anything we do is going
+        // to need to involve language-specific configuration data, and it
+        // seems very silly to re-invent a worse version of the query
+        // mechanism.
+        //
+        // A very nice thing about the query mechanism is it can tell you
+        // which pattern index matched, which means we can define a little
+        // data structure that we use to derive the query and also have
+        // structured rust data that we can consult without any hacks.
+        // (NB: As documented on the SitterNesting type, we probably should
+        // be using a different approach based on `.scm` files.)
+
+        // Pop off any nested symbols which don't include the current line.
+        while let Some(nested) = nesting_stack.last() {
+            if loc.lineno > nested.nesting_range.end_lineno {
+                nesting_stack.pop();
+            } else {
+                break;
+            }
+        }
+
+        // Check if this symbol starts a nesting range or if we need to skip.
+        // We defer pushing any nesting we start to simplify the logic below
+        // that's nesting aware; a symbol shouldn't be its own contextsym!
+
+        // Skip any matched symbols that are earlier than our current symbol.
+        while next_parse_loc < loc {
+            next_parse_match = query_matches.next();
+            (next_parse_loc, next_parse_nesting) = if let Some(pm) = &next_parse_match {
+                (
+                    node_range_to_searchfox_location(
+                        pm.nodes_for_capture_index(name_capture_ix)
+                            .next()
+                            .unwrap()
+                            .range(),
+                    ),
+                    node_range_to_searchfox_range(
+                        pm.nodes_for_capture_index(body_capture_ix)
+                            .next()
+                            .unwrap()
+                            .range(),
+                    ),
+                )
+            } else {
+                (
+                    Location {
+                        lineno: u32::MAX,
+                        col_start: 0,
+                        col_end: 0,
+                    },
+                    SourceRange {
+                        start_lineno: u32::MAX,
+                        start_col: 0,
+                        end_lineno: u32::MAX,
+                        end_col: 0,
+                    },
+                )
+            }
+        }
+
+        // If we match the name, then push this.
+        let starts_nest = if next_parse_loc == loc {
+            // Note that it's possible this current approach could result
+            // with us defining the start of 2+ nesting ranges on the same
+            // line.  format.rs handles this and we similarly require any
+            // other consumers to handle this.
+            Some(NestedSymbol {
+                sym: sinfo.sym,
+                pretty: sinfo.pretty,
+                nesting_range: next_parse_nesting.clone(),
+            })
+        } else {
+            None
+        };
+
+        let no_crossref = is_local && sinfo.supers.is_empty() && sinfo.overrides.is_empty();
+
+        {
+            let mut syntax = vec![kind.to_ustr()];
+            if !sinfo.kind.is_empty() {
+                syntax.push(sinfo.kind);
+            }
+            let source_data = WithLocation {
+                data: AnalysisSource {
+                    source: SourceTag::Source,
+                    syntax,
+                    pretty: ustr(&format!("{} {}", sinfo.kind, sinfo.pretty)),
+                    sym: vec![sinfo.sym],
+                    no_crossref,
+                    nesting_range: if let Some(nest) = &starts_nest {
+                        nest.nesting_range.clone()
+                    } else {
+                        SourceRange::default()
+                    },
+                    // TODO: Expose type information for fields/etc.
+                    type_pretty: sinfo.type_pretty,
+                    type_sym: None,
+                    arg_ranges: vec![],
+                    expansion_info: None,
+                    confidence: None,
+                },
+                loc,
+            };
+            write_line(&mut file, &source_data);
+        }
+
+        // If this was the definition point, then write out the structured record.
+        if kind == AnalysisKind::Def {
+            emitted_scip_structured.insert(norm_scip_sym);
+            write_line(&mut file, &WithLocation { data: sinfo, loc });
+        }
+
+        // TODO: Contextual info.
+
+        if !no_crossref {
+            let (contextsym, context) = if let Some(nested) = nesting_stack.last() {
+                (nested.sym, nested.pretty)
+            } else {
+                (ustr(""), ustr(""))
+            };
+
+            let target_data = WithLocation {
+                data: AnalysisTarget {
+                    target: TargetTag::Target,
+                    kind,
+                    pretty: sinfo.pretty,
+                    sym: sinfo.sym,
+                    context,
+                    contextsym,
+                    peek_range: LineRange {
+                        start_lineno: 0,
+                        end_lineno: 0,
+                    },
+                    arg_ranges: vec![],
+                },
+                loc,
+            };
+            write_line(&mut file, &target_data);
+        }
+
+        // Push the nesting now that we've finished processing the symbol
+        // and this avoids any consultations of the stack above.
+        if let Some(nested) = starts_nest {
+            nesting_stack.push(nested);
+        }
+    }
 }
 
 /// Returns the binding slot data for scip_sym_info.
@@ -1641,20 +1639,10 @@ fn main() {
 
     let cli = ScipIndexerCli::parse();
 
-    let tree_name = &cli.tree_name;
-    let cfg = config::load(&cli.config_file, false, Some(tree_name), None, None);
-    let tree_config = cfg.trees.get(tree_name).unwrap();
-
-    for file in cli.inputs {
+    for file in &cli.inputs {
         if file.to_str() == Some("null") {
             continue;
         }
-        analyze_using_scip(
-            tree_config,
-            cli.subtree_name.as_deref(),
-            &cli.subtree_root,
-            &cli.platform,
-            file,
-        );
+        analyze_using_scip(&cli, file);
     }
 }
