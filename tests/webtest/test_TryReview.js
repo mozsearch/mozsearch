@@ -846,3 +846,29 @@ add_task(async function test_TryReviewNotImported() {
   ok(doc().body.textContent.includes("isn't imported"),
      "A push that isn't imported says so");
 });
+
+// (A patch's renames say where it left the old name: 0ddba11c0ffe's first
+// patch renames gadget.h's FrobTwice to FrobDouble, leaving it in a comment
+// in user.cpp's UseWidget, which its second patch renames too; the tree
+// still has both of its instances.)
+add_task(async function test_TryReviewRenameLeftovers() {
+  await TestUtils.loadPath("/trydelta/try/hg/0ddba11c0ffe");
+  if (!doc().querySelector("#try-review")) {
+    doc().querySelector(".try-import-button").click();
+    await waitForCondition(() => doc()?.querySelector("#try-review"),
+                           "The push is imported", 500, 240);
+  }
+  await waitForCondition(() => doc().querySelector("#try-review[data-review-ready]"),
+                         "The review is loaded");
+  const renames = doc().querySelector("#tr-patch-1 .tr-patch-evolutions");
+  const text = renames?.textContent ?? "";
+  ok(text.includes("Renamed FrobTwice to FrobDouble"), `The first patch's renames say so (${text})`);
+  ok(text.includes("1 left after this patch, none after its stack"),
+     "with how many it left, and its stack (by the try push's own history)");
+  const left = renames?.querySelector(".tr-leftovers");
+  ok(left?.textContent.startsWith("Left after this patch: user.cpp:9 (comment in trydelta::UseWidget)"),
+     `and where (${left?.textContent})`);
+  ok(/^\/trydelta\/try\/hg\/0ddba11c0ffe\/source\/[0-9a-f]{40}\/user\.cpp#9$/.test(left?.querySelector("a")?.getAttribute("href") ?? ""),
+     `linked to its line as of the patch (${left?.querySelector("a")?.getAttribute("href")})`);
+  ok(!doc().querySelector("#tr-patch-2 .tr-patch-evolutions"), "The second patch renames no symbols");
+});

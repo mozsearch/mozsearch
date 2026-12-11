@@ -325,6 +325,14 @@ impl AbstractServer for TryOverlay {
         self.base.commit_diff(rev).await
     }
 
+    async fn rename_leftovers(
+        &self,
+        renamed_in: &str,
+        at: &str,
+    ) -> Result<Vec<(String, crate::hyperblame::leftovers::Leftovers)>> {
+        self.base.rename_leftovers(renamed_in, at).await
+    }
+
     async fn rev_text(&self, rev: &str, path: &str) -> Result<Option<String>> {
         self.base.rev_text(rev, path).await
     }

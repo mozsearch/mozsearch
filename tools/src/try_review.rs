@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::abstract_server::{AbstractServer, ErrorDetails, ErrorLayer, Result, ServerError};
+use crate::hyperblame::leftovers::Leftovers;
 use crate::hyperblame::outline_diff::{OutlineDiff, OutlineEntry, OutlineStatus};
 use crate::rendered_docs::escape;
 
@@ -69,10 +70,10 @@ pub struct CommitDiff {
 /// A rename a patch made, for its summary (see `evolutions_html`): a name its
 /// symbols' names changed (`from` to `to`, in `symbols` of them; see
 /// `explore::commit_renames`), with the instances of `from` the patch
-/// changed (removed, or evolved into others) and those the tree has now
-/// (its history's head), by `from`'s journal (see
-/// `token_history::token_commit_counts`), if it says; or a file it renamed
-/// (`file`).
+/// changed (removed, or evolved into others), those left right after it, and
+/// those the tree has now (its history's head), by `from`'s journal (see
+/// `token_history::token_commit_counts`), if it says, and where those left
+/// are (see `leftovers::Leftovers`); or a file it renamed (`file`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TokenEvolution {
     pub from: String,
@@ -85,24 +86,26 @@ pub struct TokenEvolution {
     pub changed: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub now: Option<i64>,
-    /// The instances of `from` right after the patch, and after the next
-    /// commits which changed them, by their revisions (see
-    /// `token_history::CountsAfter`), for those after its stack's last
-    /// patch (see `evolutions_html`).
+    /// The instances of `from` right after the patch, and where.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<i64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub later: Vec<(String, i64)>,
+    pub after: Option<Leftovers>,
+    /// And after its stack's last patch, for a patch before it (see
+    /// `add_stack_leftovers`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_stack: Option<Leftovers>,
 }
 
 /// The most renamed names, and files, a patch's summary lists.
 const MAX_EVOLUTION_NAMES: usize = 8;
 const MAX_EVOLUTION_FILES: usize = 8;
 
-/// The renames of the commit `rev` (see `TokenEvolution`), by the history.
+/// The renames of the commit `rev` (see `TokenEvolution`), by the history;
+/// `source` gives a file's source as of `rev`, for where its old names are
+/// left (see `leftovers::name_leftovers`).
 fn commit_evolutions(
     history: &crate::hyperblame::token_blame::TreeHistory,
     rev: &str,
+    source: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<TokenEvolution> {
     let Some(renames) = crate::hyperblame::explore::commit_renames(history, rev) else {
         return vec![];
@@ -112,30 +115,29 @@ fn commit_evolutions(
         .iter()
         .take(MAX_EVOLUTION_NAMES)
         .map(|(from, to, symbols)| {
-            let (changed, now) = crate::hyperblame::token_history::token_commit_counts(
+            let counts = crate::hyperblame::token_history::token_commit_counts(
                 history,
                 from,
                 rev,
                 &renames.iso_date,
             )
-            .map_or((None, None), |(counts, now)| {
-                (counts.map(|(removed, _)| removed), now)
+            .unwrap_or_default();
+            let after = counts.after.map(|count| {
+                crate::hyperblame::leftovers::name_leftovers(history, rev, rev, from, count, source)
+                    .unwrap_or(Leftovers {
+                        count,
+                        ..Default::default()
+                    })
             });
-            let counts = crate::hyperblame::token_history::token_counts_after(
-                history,
-                from,
-                rev,
-                &renames.iso_date,
-            );
             TokenEvolution {
                 from: from.clone(),
                 to: to.clone(),
                 file: false,
                 symbols: *symbols,
-                changed,
-                now,
-                after: counts.as_ref().map(|counts| counts.after),
-                later: counts.map(|counts| counts.later).unwrap_or_default(),
+                changed: counts.changed.map(|(removed, _)| removed),
+                now: counts.now,
+                after,
+                after_stack: None,
             }
         })
         .collect();
@@ -662,7 +664,7 @@ pub fn commit_diff_data(
         );
     }
     let evolutions = match &git.history {
-        Some(history) => commit_evolutions(history, &rev),
+        Some(history) => commit_evolutions(history, &rev, &|path| source_at(&git.repo, &rev, path)),
         None => vec![],
     };
     Ok(CommitDiff {
@@ -674,6 +676,50 @@ pub fn commit_diff_data(
         files,
         evolutions,
     })
+}
+
+/// The text of `path` in the commit `rev` of `repo`, if it has it and it's
+/// UTF-8.
+fn source_at(repo: &git2::Repository, rev: &str, path: &str) -> Option<String> {
+    let commit = repo.find_commit(git2::Oid::from_str(rev).ok()?).ok()?;
+    let entry = commit
+        .tree()
+        .ok()?
+        .get_path(std::path::Path::new(path))
+        .ok()?;
+    let blob = repo.find_blob(entry.id()).ok()?;
+    String::from_utf8(blob.content().to_vec()).ok()
+}
+
+/// Where the names the commit `renamed_in` renamed are left as of the commit
+/// `at` (see `leftovers::rename_leftovers`), by the tree's history, for a
+/// review's stack's earlier patches' renames after its last patch (see
+/// `add_stack_leftovers`).
+pub fn rename_leftovers_data(
+    cfg: &crate::file_format::config::Config,
+    tree_name: &str,
+    renamed_in: &str,
+    at: &str,
+) -> std::result::Result<Vec<(String, Leftovers)>, &'static str> {
+    let tree_config = cfg.trees.get(tree_name).ok_or("Invalid tree")?;
+    let git = tree_config.get_git()?;
+    let Some(history) = &git.history else {
+        return Ok(vec![]);
+    };
+    let resolve = |rev: &str| -> std::result::Result<String, &'static str> {
+        git.repo
+            .revparse_single(rev)
+            .and_then(|object| object.peel_to_commit())
+            .map(|commit| commit.id().to_string())
+            .map_err(|_| "Bad revision")
+    };
+    let (renamed_in, at) = (resolve(renamed_in)?, resolve(at)?);
+    Ok(crate::hyperblame::leftovers::rename_leftovers(
+        history,
+        &renamed_in,
+        &at,
+        &|path| source_at(&git.repo, &at, path),
+    ))
 }
 
 /// The most of a commit's files whose changes are those from the files the
@@ -799,6 +845,35 @@ fn with_context(hunk: &Hunk, context: usize) -> Vec<Hunk> {
             ..Default::default()
         })
         .collect()
+}
+
+/// Where a stack's earlier patches' renamed names are left after its last
+/// patch (`TokenEvolution::after_stack`), by the server (see
+/// `AbstractServer::rename_leftovers`), by their commits (their rebased
+/// ones', if they have them, as their diffs are).
+async fn add_stack_leftovers(
+    server: &(dyn AbstractServer + Send + Sync),
+    patches: &mut [ReviewPatch],
+) {
+    let Some((last, earlier)) = patches.split_last_mut() else {
+        return;
+    };
+    let at = last.shown.clone().unwrap_or_else(|| last.rev.clone());
+    for patch in earlier {
+        if !patch.evolutions.iter().any(|evolution| !evolution.file) {
+            continue;
+        }
+        let renamed_in = patch.shown.clone().unwrap_or_else(|| patch.rev.clone());
+        let Ok(leftovers) = server.rename_leftovers(&renamed_in, &at).await else {
+            continue;
+        };
+        for evolution in patch.evolutions.iter_mut().filter(|e| !e.file) {
+            evolution.after_stack = leftovers
+                .iter()
+                .find(|(name, _)| *name == evolution.from)
+                .map(|(_, leftovers)| leftovers.clone());
+        }
+    }
 }
 
 /// A commit's diff from a server without `AbstractServer::commit_diff` of
@@ -2431,6 +2506,7 @@ pub async fn review_view(
             evolutions: diff.evolutions,
         });
     }
+    add_stack_leftovers(server, &mut patches).await;
     let mut seen = BTreeSet::new();
     indices.retain(|index| seen.insert(index.to_string()));
     let groups = group_patches(&patches);
@@ -6419,35 +6495,25 @@ fn evolutions_html(tree: &str, view: &ReviewView, i: usize) -> String {
             facts.push(format!("{} more in {}", thousands(total), links.join(", ")));
         }
         // (What was left: right after the patch, after its stack's last
-        // patch, by the latest of the next changes which is a later patch's,
-        // and now, linked to the name's token history; the same count once.)
+        // patch, and now, linked to the name's token history; the same count
+        // once.)
         let count = |n: i64| match n {
             n if n <= 0 => "none".to_string(),
             n => thousands(n.min(u32::MAX as i64) as u32),
         };
-        let stack: BTreeSet<&str> = view.patches[i + 1..]
-            .iter()
-            .map(|other| other.rev.as_str())
-            .collect();
-        let after_stack = match stack.is_empty() {
-            true => None,
-            false => evolution
-                .later
-                .iter()
-                .rev()
-                .find(|(rev, _)| stack.contains(rev.as_str()))
-                .map(|(_, n)| *n)
-                .or(evolution.after),
-        };
+        let last = view.patches.len() - 1;
+        let after = evolution.after.as_ref();
+        let after_stack = evolution.after_stack.as_ref().filter(|_| i < last);
         let mut left = vec![];
-        if let Some(after) = evolution.after {
-            left.push(format!("{} left after this patch", count(after)));
+        if let Some(after) = after {
+            left.push(format!("{} left after this patch", count(after.count)));
         }
         if let Some(after_stack) = after_stack
-            && Some(after_stack) != evolution.after
+            && Some(after_stack.count) != after.map(|after| after.count)
         {
-            left.push(format!("{} after its stack", count(after_stack)));
+            left.push(format!("{} after its stack", count(after_stack.count)));
         }
+        let latest = after_stack.or(after).map(|leftovers| leftovers.count);
         let history_link = |text: String| {
             format!(
                 r#"<a href="/{}/query/default?q={}">{}</a>"#,
@@ -6460,7 +6526,7 @@ fn evolutions_html(tree: &str, view: &ReviewView, i: usize) -> String {
             Some(now) if left.is_empty() => {
                 facts.push(history_link(format!("{} left in the tree now", count(now))))
             }
-            Some(now) if after_stack.or(evolution.after) == Some(now) => facts.push(format!(
+            Some(now) if latest == Some(now) => facts.push(format!(
                 "{} ({})",
                 left.join(", "),
                 history_link("as now".to_string())
@@ -6476,11 +6542,83 @@ fn evolutions_html(tree: &str, view: &ReviewView, i: usize) -> String {
         if !facts.is_empty() {
             item.push_str(&format!(" ({})", facts.join("; ")));
         }
+        // (Where they're left: after the stack, else after the patch, ex:
+        // where it left some which a later patch renamed.)
+        let places = match after_stack {
+            Some(leftovers) if !leftovers.places.is_empty() => {
+                Some((leftovers, "after its stack", &view.patches[last].rev))
+            }
+            _ => after.map(|leftovers| (leftovers, "after this patch", &patch.rev)),
+        };
+        if let Some((leftovers, when, rev)) = places {
+            item.push_str(&leftovers_html(tree, &view.push, rev, when, leftovers));
+        }
         items.push(format!("<li>{}</li>", item));
     }
     format!(
         r#"<div class="tr-patch-evolutions"><span class="tr-evolutions-head">Renames</span><ul>{}</ul></div>"#,
         items.join("")
+    )
+}
+
+/// Where a renamed name is left (see `leftovers::Leftovers`), after a patch or
+/// its stack (`when`), as of its commit `rev` (whose code the web-server's
+/// `/try/.../source/` route goes to, as `hunk_lines_html`'s links): each line
+/// (its file's name and line, linked, with what its instances are, code or
+/// comments or strings, and the definition holding them), and how many more
+/// there are; nothing if none were found.
+fn leftovers_html(tree: &str, push: &str, rev: &str, when: &str, leftovers: &Leftovers) -> String {
+    if leftovers.places.is_empty() {
+        return String::new();
+    }
+    let stack = review_stack_path(push);
+    let mut places = vec![];
+    for place in &leftovers.places {
+        let name = place.path.rsplit('/').next().unwrap_or(&place.path);
+        let link = format!(
+            "/{}/{}/source/{}/{}{}",
+            escape(tree),
+            escape(&stack),
+            escape(rev),
+            crate::url_encode_path::url_encode_path(&place.path),
+            match place.line {
+                0 => String::new(),
+                line => format!("#{}", line),
+            }
+        );
+        let text = match place.line {
+            0 => escape(name).to_string(),
+            line => format!("{}:{}", escape(name), line),
+        };
+        let mut about = place.kind.clone();
+        if let Some(symbol) = &place.symbol {
+            about.push_str(&format!(" in <code>{}</code>", escape(symbol)));
+        }
+        if place.count > 1 {
+            about.push_str(&format!(", {} instances", place.count));
+        }
+        places.push(format!(
+            r#"<a href="{}" title="{}">{}</a> ({})"#,
+            link,
+            escape(&place.path),
+            text,
+            about
+        ));
+    }
+    let shown: i64 = leftovers
+        .places
+        .iter()
+        .map(|place| place.count as i64)
+        .sum();
+    let more = match leftovers.count - shown {
+        n if n > 0 => format!("; and {} more", thousands(n.min(u32::MAX as i64) as u32)),
+        _ => String::new(),
+    };
+    format!(
+        r#"<div class="tr-leftovers">Left {}: {}{}</div>"#,
+        when,
+        places.join("; "),
+        more
     )
 }
 
@@ -8683,8 +8821,28 @@ Binary files img.png and img.png differ
                 ..Default::default()
             },
         ];
-        first.evolutions[0].after = Some(2);
-        first.evolutions[0].later = vec![("bbbb".to_string(), 1), ("cccc".to_string(), 1)];
+        // (Left in a comment, which the stack leaves, and in code.)
+        let comment = crate::hyperblame::leftovers::LeftoverPlace {
+            path: "js/xpconnect/src/XPCShellImpl.cpp".to_string(),
+            line: 120,
+            count: 1,
+            kind: "comment".to_string(),
+            symbol: Some("XPCShellEnvironment::Init".to_string()),
+        };
+        let code = crate::hyperblame::leftovers::LeftoverPlace {
+            path: "js/xpconnect/src/xpcprivate.h".to_string(),
+            line: 40,
+            count: 1,
+            kind: "code".to_string(),
+            symbol: None,
+        };
+        let leftovers = |places: Vec<crate::hyperblame::leftovers::LeftoverPlace>| Leftovers {
+            count: places.len() as i64,
+            found: places.len() as u32,
+            places,
+        };
+        first.evolutions[0].after = Some(leftovers(vec![comment.clone(), code.clone()]));
+        first.evolutions[0].after_stack = Some(leftovers(vec![comment.clone()]));
         let mut second = patch("bbbb", &[], 1, 1);
         second.evolutions = vec![TokenEvolution {
             from: "BackstagePass".to_string(),
@@ -8692,7 +8850,7 @@ Binary files img.png and img.png differ
             symbols: 1,
             changed: Some(1),
             now: Some(1),
-            after: Some(1),
+            after: Some(leftovers(vec![comment.clone()])),
             ..Default::default()
         }];
         let view = ReviewView {
@@ -8725,6 +8883,14 @@ Binary files img.png and img.png differ
             "{}",
             html
         );
+        // (Where: after the stack, as of its last patch.)
+        assert!(
+            html.contains(
+                r#"<div class="tr-leftovers">Left after its stack: <a href="/tests/try/hg/landed/source/bbbb/js/xpconnect/src/XPCShellImpl.cpp#120" title="js/xpconnect/src/XPCShellImpl.cpp">XPCShellImpl.cpp:120</a> (comment in <code>XPCShellEnvironment::Init</code>)</div>"#
+            ),
+            "{}",
+            html
+        );
         assert!(
             html.contains(
                 "Renamed <code>js/BackstagePass.h</code> to <code>js/SystemGlobal.h</code>"
@@ -8739,6 +8905,7 @@ Binary files img.png and img.png differ
             "{}",
             html
         );
+        assert!(html.contains("Left after this patch: <a"), "{}", html);
         assert!(
             evolutions_html(
                 "tests",
@@ -8757,7 +8924,7 @@ Binary files img.png and img.png differ
     fn test_commit_evolutions() {
         let (dir, history) = crate::hyperblame::token_history::tests::test_history("evolutions");
         let rename = crate::hyperblame::token_history::tests::RENAME;
-        let evolutions = commit_evolutions(&history, rename);
+        let evolutions = commit_evolutions(&history, rename, &|_| None);
         let names: Vec<_> = evolutions
             .iter()
             .map(|e| (e.from.as_str(), e.to.as_str(), e.file, e.symbols, e.changed))
@@ -8778,6 +8945,50 @@ Binary files img.png and img.png differ
         // (Its journal has no count, as older histories' don't.)
         assert_eq!(evolutions[0].after, None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Where a renamed name is left: each line, what its instances are and
+    /// where, and how many more there are.
+    #[test]
+    fn test_leftovers_html() {
+        let leftovers = Leftovers {
+            count: 5,
+            places: vec![
+                crate::hyperblame::leftovers::LeftoverPlace {
+                    path: "a/b.cpp".to_string(),
+                    line: 7,
+                    count: 2,
+                    kind: "string".to_string(),
+                    symbol: Some("ns::F".to_string()),
+                },
+                crate::hyperblame::leftovers::LeftoverPlace {
+                    path: "c.txt".to_string(),
+                    line: 0,
+                    count: 1,
+                    kind: "text".to_string(),
+                    symbol: None,
+                },
+            ],
+            found: 3,
+        };
+        assert_eq!(
+            leftovers_html("t", "bug/1", "r2", "after this patch", &leftovers),
+            r##"<div class="tr-leftovers">Left after this patch: <a href="/t/explore/bug/1/source/r2/a/b.cpp#7" title="a/b.cpp">b.cpp:7</a> (string in <code>ns::F</code>, 2 instances); <a href="/t/explore/bug/1/source/r2/c.txt" title="c.txt">c.txt</a> (text); and 2 more</div>"##
+        );
+        // (None found, nothing said.)
+        assert_eq!(
+            leftovers_html(
+                "t",
+                "bug/1",
+                "r2",
+                "after this patch",
+                &Leftovers {
+                    count: 3,
+                    ..Default::default()
+                }
+            ),
+            ""
+        );
     }
 
     #[test]

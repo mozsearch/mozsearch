@@ -456,6 +456,15 @@ const ROUTES: &[Route] = &[
         host: Host::PipelineServer,
         post: false,
     },
+    // (Where the names a commit renamed are left as of a later commit; see
+    // `try_review::rename_leftovers_data`.)
+    Route {
+        name: "rename-leftovers",
+        takes_path: false,
+        params: &["commit", "at"],
+        host: Host::PipelineServer,
+        post: false,
+    },
     Route {
         name: "commit",
         takes_path: false,
@@ -1247,6 +1256,15 @@ async fn route_body(
                 .await
                 .map_err(error)?;
             Ok(Body::json(&serde_json::to_value(diff).unwrap_or_default()))
+        }
+        "rename-leftovers" => {
+            let leftovers = server
+                .rename_leftovers(&commit_param(params)?, &commit_param_named(params, "at")?)
+                .await
+                .map_err(error)?;
+            Ok(Body::json(
+                &serde_json::to_value(leftovers).unwrap_or_default(),
+            ))
         }
         "rev-diff" => {
             let commit = commit_param(params)?;

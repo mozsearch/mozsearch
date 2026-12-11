@@ -661,28 +661,50 @@ fn message_votes(
     votes
 }
 
-/// What `token`'s journal says of the commit `rev` (of `iso_date`, whose year's
-/// segment has its record if the journal's head doesn't): the token's
-/// instances it removed (with those which evolved into other tokens, ex: a
-/// rename's) and added, if the journal has its record; and the token's
-/// instances now, by the journal's head (`TokenHeader::count`), if it says;
-/// None if the token has no journal.  (For reviews' summaries of their
-/// patches' renames; see try_review.rs's `TokenEvolution`.)
+/// What `token`'s journal says of the commit `rev` (see `token_commit_counts`),
+/// for reviews' summaries of their patches' renames (see try_review.rs's
+/// `TokenEvolution`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CommitTokenCounts {
+    /// The token's instances the commit removed (with those which evolved
+    /// into other tokens, ex: a rename's) and added, if its record's had.
+    pub changed: Option<(u32, u32)>,
+    /// The token's instances right after the commit (see `token_count_at`).
+    pub after: Option<i64>,
+    /// And now, at the history's head.
+    pub now: Option<i64>,
+}
+
+/// What `token`'s journal says of the commit `rev` (of `iso_date`; see
+/// `CommitTokenCounts`): its record, in the journal as of the commit (its
+/// timeline commit's, which has it newest, on the history's branch or from an
+/// imported try push; else the head's, in its head or the commit's year's
+/// segment), and the journal's counts (`TokenHeader::count`) then and now;
+/// None if the token has no journal.
 pub fn token_commit_counts(
     history: &TreeHistory,
     token: &str,
     rev: &str,
     iso_date: &str,
-) -> Option<(Option<(u32, u32)>, Option<i64>)> {
+) -> Option<CommitTokenCounts> {
     if !is_journal_key(token) {
         return None;
     }
     let repo: &Repository = &history.timeline;
-    let tree = history.head_timeline_commit()?.tree().ok()?;
+    let head_tree = history.head_timeline_commit()?.tree().ok()?;
     let path = token_timeline_path(token).to_string_lossy().into_owned();
-    let head = read_blob(repo, &tree, &path)?;
+    let now = read_blob(repo, &head_tree, &path)
+        .and_then(|head| segments::header_count(head.lines().next().unwrap_or("")));
+    let at_tree = Oid::from_str(rev)
+        .ok()
+        .and_then(|oid| history.timeline_commit(oid))
+        .and_then(|commit| commit.tree().ok());
+    let tree = at_tree.as_ref().unwrap_or(&head_tree);
+    let head = read_blob(repo, tree, &path)?;
     let header = head.lines().next().unwrap_or("");
-    let count = segments::header_count(header);
+    let after = at_tree
+        .as_ref()
+        .and_then(|_| segments::header_count(header));
     let year = NaiveDate::parse_from_str(iso_date.get(..10).unwrap_or(""), "%Y-%m-%d")
         .map(|date| date.iso_week().year())
         .ok();
@@ -692,9 +714,9 @@ pub fn token_commit_counts(
         && segments::segment_years(header).contains(&year)
     {
         let segment_path = segments::segment_path(Path::new(&path), year);
-        texts.extend(read_blob(repo, &tree, &segment_path.to_string_lossy()));
+        texts.extend(read_blob(repo, tree, &segment_path.to_string_lossy()));
     }
-    let mut counts: Option<(u32, u32)> = None;
+    let mut changed: Option<(u32, u32)> = None;
     for record in texts
         .iter()
         .flat_map(|text| text.lines().skip(1))
@@ -709,127 +731,33 @@ pub fn token_commit_counts(
             .iter()
             .filter(|detail| detail.desc.source_rev == rev)
         {
-            let (removed, added) = counts.get_or_insert((0, 0));
+            let (removed, added) = changed.get_or_insert((0, 0));
             *removed += gone(&detail.delta);
             *added += came(&detail.delta);
         }
     }
-    Some((counts, count))
+    Some(CommitTokenCounts {
+        changed,
+        after,
+        now,
+    })
 }
 
-/// A token's instances after a commit (see `token_counts_after`): right after
-/// it, and after each of the next records which changed them (`later`, up to
-/// `MAX_LATER_COUNTS`, oldest first, by their commits: a summarized week's by
-/// its newest commit), so that a review can say what its stack's last patch
-/// left.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct CountsAfter {
-    pub after: i64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub later: Vec<(String, i64)>,
-}
-
-/// How many of the records after a commit `CountsAfter` keeps the counts
-/// after, and how much of a journal `token_counts_after` reads.
-const MAX_LATER_COUNTS: usize = 40;
-const COUNTS_READ_BUDGET: usize = 8 << 20;
-
-/// `token`'s instances after the commit `rev` (of `iso_date`; see
-/// `CountsAfter`), by its journal: its head's count (`TokenHeader::count`),
-/// less what the records newer than the commit's changed (the journal is
-/// newest first: its head's records, then its segments', back to the
-/// commit's year's; a weekly summary's totals, or its newer commits' details
-/// when it summarizes the commit's week); None if the journal has no count,
-/// or doesn't have the commit's record within `COUNTS_READ_BUDGET`.
-pub fn token_counts_after(
-    history: &TreeHistory,
-    token: &str,
-    rev: &str,
-    iso_date: &str,
-) -> Option<CountsAfter> {
+/// `token`'s instances right after the commit `rev`: its journal's count
+/// (`TokenHeader::count`) in `rev`'s timeline commit (on the history's
+/// branch, or from an imported try push), whose tree has the journal as of
+/// then; None if the history doesn't have the commit or the journal then, or
+/// the journal has no count (histories from before journals' sums were
+/// exact).
+pub fn token_count_at(history: &TreeHistory, token: &str, rev: &str) -> Option<i64> {
     if !is_journal_key(token) {
         return None;
     }
-    let repo: &Repository = &history.timeline;
-    let tree = history.head_timeline_commit()?.tree().ok()?;
+    let commit = history.timeline_commit(Oid::from_str(rev).ok()?)?;
+    let tree = commit.tree().ok()?;
     let path = token_timeline_path(token).to_string_lossy().into_owned();
-    let head = read_blob(repo, &tree, &path)?;
-    let header = head.lines().next().unwrap_or("").to_string();
-    let now = segments::header_count(&header)?;
-    let year = NaiveDate::parse_from_str(iso_date.get(..10).unwrap_or(""), "%Y-%m-%d")
-        .map(|date| date.iso_week().year())
-        .ok();
-    let mut bytes = head.len();
-    let mut texts = vec![head];
-    for segment_year in segments::segment_years(&header) {
-        if year.is_some_and(|year| segment_year < year) {
-            break;
-        }
-        let segment_path = segments::segment_path(Path::new(&path), segment_year);
-        let segment = read_blob(repo, &tree, &segment_path.to_string_lossy())?;
-        bytes += segment.len();
-        if bytes > COUNTS_READ_BUDGET {
-            return None;
-        }
-        texts.push(segment);
-    }
-    let delta = |delta: &TokenDeltaDetails| came(delta) as i64 - gone(delta) as i64;
-    // (The changes newer than the commit's, newest first.)
-    let mut newer: Vec<(String, i64)> = vec![];
-    let mut found = false;
-    'records: for text in &texts {
-        for line in text.lines().skip(1) {
-            let Ok(record) = serde_json::from_str::<TokenDeltaRecord>(line) else {
-                continue;
-            };
-            match record {
-                TokenDeltaRecord::Detail(detail) => {
-                    if detail.desc.source_rev == rev {
-                        found = true;
-                        break 'records;
-                    }
-                    newer.push((detail.desc.source_rev.clone(), delta(&detail.delta)));
-                }
-                TokenDeltaRecord::Summary(summary) => {
-                    let revs = &summary.desc.source_revs;
-                    if let Some(at) = revs.iter().position(|r| r == rev) {
-                        // (Its commits newer than ours, newest first.)
-                        let wanted: HashSet<&str> = revs[..at].iter().map(String::as_str).collect();
-                        let mut details = summary_details(repo, &summary, &|r| wanted.contains(r));
-                        details.sort_by_key(|detail| {
-                            revs.iter().position(|r| *r == detail.desc.source_rev)
-                        });
-                        newer.extend(
-                            details.iter().map(|detail| {
-                                (detail.desc.source_rev.clone(), delta(&detail.delta))
-                            }),
-                        );
-                        found = true;
-                        break 'records;
-                    }
-                    newer.push((
-                        revs.first().cloned().unwrap_or_default(),
-                        delta(&summary.delta),
-                    ));
-                }
-            }
-        }
-    }
-    if !found {
-        return None;
-    }
-    let after = now - newer.iter().map(|(_, change)| change).sum::<i64>();
-    let mut running = after;
-    let later = newer
-        .iter()
-        .rev()
-        .take(MAX_LATER_COUNTS)
-        .map(|(rev, change)| {
-            running += change;
-            (rev.clone(), running)
-        })
-        .collect();
-    Some(CountsAfter { after, later })
+    let head = read_blob(&history.timeline, &tree, &path)?;
+    segments::header_count(head.lines().next().unwrap_or(""))
 }
 
 /// The files and symbols named by `token` which a commit removed or renamed.
@@ -1175,36 +1103,45 @@ pub(crate) mod tests {
         assert_eq!(last_removals(&[]), None);
     }
 
-    /// A token's instances after a commit, from its journal's count less
-    /// the newer records' changes, and after each of them.
+    /// A token's instances after a commit, from its journal's count as of
+    /// the commit (its timeline commit's), with the commit's record and the
+    /// count now.
     #[test]
-    fn test_token_counts_after() {
-        let (dir, history) = test_history("counts-after");
+    fn test_token_counts_at() {
+        let (dir, history) = test_history("counts-at");
         let older = "4".repeat(40);
         let newer = "3".repeat(40);
         // (Gizmo: 5 now; the newer commit removed 4, the older added 9.)
+        assert_eq!(token_count_at(&history, "Gizmo", &older), Some(9));
+        assert_eq!(token_count_at(&history, "Gizmo", &newer), Some(5));
         assert_eq!(
-            token_counts_after(&history, "Gizmo", &older, "2025-02-05"),
-            Some(CountsAfter {
-                after: 9,
-                later: vec![(newer.clone(), 5)],
+            token_commit_counts(&history, "Gizmo", &older, "2025-02-05"),
+            Some(CommitTokenCounts {
+                changed: Some((0, 9)),
+                after: Some(9),
+                now: Some(5),
             })
         );
         assert_eq!(
-            token_counts_after(&history, "Gizmo", &newer, "2026-02-04"),
-            Some(CountsAfter {
-                after: 5,
-                later: vec![],
+            token_commit_counts(&history, "Gizmo", &newer, "2026-02-04"),
+            Some(CommitTokenCounts {
+                changed: Some((4, 0)),
+                after: Some(5),
+                now: Some(5),
             })
         );
-        // (Not without the journal's count, nor without the commit's record.)
+        // (Not without the commit's timeline commit, nor without the
+        // journal's count; a commit which isn't mapped has its record in the
+        // head's journal, but not its count then.)
+        assert_eq!(token_count_at(&history, "Gizmo", &"f".repeat(40)), None);
+        assert_eq!(token_count_at(&history, "Gadget", &newer), None);
         assert_eq!(
-            token_counts_after(&history, "Gadget", &"b".repeat(40), "2020-03-04"),
-            None
-        );
-        assert_eq!(
-            token_counts_after(&history, "Gizmo", &"f".repeat(40), "2025-01-01"),
-            None
+            token_commit_counts(&history, "BackstagePass", RENAME, "2024-12-10"),
+            Some(CommitTokenCounts {
+                changed: Some((38, 0)),
+                after: None,
+                now: None,
+            })
         );
         let _ = fs::remove_dir_all(dir);
     }
@@ -1266,6 +1203,17 @@ pub(crate) mod tests {
         parent: Option<Oid>,
         files: &[(String, String)],
     ) -> Oid {
+        commit_files_with(repo, parent, files, "timeline")
+    }
+
+    /// `commit_files`, with the commit's `message` (ex: a timeline commit's
+    /// "git REV syntax REV"; see `timeline_commit_to_meta`).
+    pub(crate) fn commit_files_with(
+        repo: &Repository,
+        parent: Option<Oid>,
+        files: &[(String, String)],
+        message: &str,
+    ) -> Oid {
         let mut index = git2::Index::new().unwrap();
         for (path, contents) in files {
             let blob = repo.blob(contents.as_bytes()).unwrap();
@@ -1293,7 +1241,7 @@ pub(crate) mod tests {
             .map(|p| repo.find_commit(p).unwrap())
             .collect();
         let parent_refs: Vec<&git2::Commit> = parents.iter().collect();
-        repo.commit(Some("HEAD"), &sig, &sig, "timeline", &tree, &parent_refs)
+        repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &parent_refs)
             .unwrap()
     }
 
@@ -1414,7 +1362,28 @@ pub(crate) mod tests {
                 ),
             ),
         ];
-        commit_files(&repo, Some(c0), &files);
+        // (Gizmo's journal as of its older commit, and the notes mapping its
+        // commits to the timeline commits as of them; see `token_count_at`.)
+        let c1 = commit_files(
+            &repo,
+            Some(c0),
+            &[(
+                token_path("Gizmo"),
+                journal(
+                    r#"{"count":9}"#,
+                    &[detail(&"4".repeat(40), "2025-02-05", r#","added":9"#)],
+                ),
+            )],
+        );
+        let c2 = commit_files(&repo, Some(c1), &files);
+        crate::git_notes::test_support::write_notes(
+            &repo,
+            &crate::source_mapping::default_notes_ref(&repo, "HEAD"),
+            &[
+                (Oid::from_str(&"4".repeat(40)).unwrap(), c1),
+                (Oid::from_str(&"3".repeat(40)).unwrap(), c2),
+            ],
+        );
 
         let rev_summary = format!(
             r#"{{"source_rev":"{rev}","syntax_rev":"x","timeline_rev":"y",

@@ -15,6 +15,7 @@ pub mod inference;
 pub mod interdiff;
 pub mod journals;
 pub mod landing;
+pub mod leftovers;
 pub mod outline_diff;
 pub mod page_blame;
 pub mod page_data_cache;

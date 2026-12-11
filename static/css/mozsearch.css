@@ -8431,6 +8431,12 @@ textarea.monospace {
   margin: 0.2em 0 0;
   padding-inline-start: 1.5em;
 }
+/* Where a renamed name is left, below its rename (see try_review.rs's
+   `leftovers_html`). */
+.tr-leftovers {
+  font-size: 0.9em;
+  color: var(--page-subtle-foreground);
+}
 
 /* A patch's files renamed or copied without changes, which none of its
    sections have. */

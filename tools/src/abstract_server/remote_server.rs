@@ -1144,6 +1144,22 @@ impl AbstractServer for RemoteServer {
         }
     }
 
+    async fn rename_leftovers(
+        &self,
+        renamed_in: &str,
+        at: &str,
+    ) -> Result<Vec<(String, crate::hyperblame::leftovers::Leftovers)>> {
+        parse(
+            &self
+                .api(
+                    "rename-leftovers",
+                    None,
+                    &[("commit", renamed_in), ("at", at)],
+                )
+                .await?,
+        )
+    }
+
     async fn rev_diff(&self, rev: &str, path: &str) -> Result<Option<crate::format::RevDiff>> {
         parse(
             &self

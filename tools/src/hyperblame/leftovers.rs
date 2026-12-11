@@ -1,0 +1,396 @@
+//! Where a commit's renamed names are left (see `rename_leftovers`), for
+//! reviews' summaries of their patches' renames (see try_review.rs's
+//! `TokenEvolution`): right after the patch, and after its stack's last patch.
+//!
+//! A name's journal says how many instances of it there are as of a commit
+//! (see `token_history::token_count_at`), but not where.  They're found in the
+//! files most likely to have them: those whose definitions are still named by
+//! it then (the symdex's files of the commit's renamed symbols' old pretty
+//! identifiers, ex: a forward declaration left in a header the commit didn't
+//! change), then those whose tokens the commit renamed (the rename's own
+//! files, where it missed some), then its other files, as of that revision.
+//! Each is counted as its journal counts it (see
+//! `token_counts::add_tracked_counts`), with its tokens' classes (code,
+//! comments, strings, plain text) and structural contexts (the definitions
+//! holding them), and their lines (by tokenizing the file's source then, as
+//! `TreeHistory::token_ranges` does).  How many of the instances the files
+//! have says whether they're all of them.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use git2::Oid;
+use serde::{Deserialize, Serialize};
+
+use super::explore::{commit_renames, rev_summary};
+use super::token_blame::TreeHistory;
+use super::token_counts::file_namespace;
+use super::token_history::token_count_at;
+use crate::file_format::config::timeline_commit_to_meta;
+use crate::file_format::history::syntax_files::{TokenClass, split_token_line, token_file_lines};
+use crate::file_format::history::syntax_symdex::{SymdexRecord, symdex_file_path};
+use crate::file_format::history::timeline_common::ChangeKind;
+use crate::file_format::history::timeline_tokens::{KeyRules, tracked_token_keys};
+
+/// A line where a name's instances are left (see `Leftovers`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LeftoverPlace {
+    pub path: String,
+    /// Its (1-based) line, if the file's source then is had and tokenizes as
+    /// the history's tokens have it; else 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub line: u32,
+    /// How many of the instances it has.
+    pub count: u32,
+    /// What they are, by their tokens' class: "code", "comment", "string", or
+    /// "text" (plain text, ex: a file without a grammar).
+    pub kind: String,
+    /// The definition holding them (their tokens' structural context), if
+    /// any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// A name's instances as of a commit, by its journal (`count`), and where
+/// those found are (the first `MAX_LEFTOVER_PLACES` lines of them), and how
+/// many were found (`found`, all of them if it's `count`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Leftovers {
+    pub count: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<LeftoverPlace>,
+    #[serde(default)]
+    pub found: u32,
+}
+
+/// The most of a commit's renamed names `rename_leftovers` looks for (a
+/// review's summary lists as many; see try_review.rs's `MAX_EVOLUTION_NAMES`).
+pub const MAX_RENAMED_NAMES: usize = 8;
+
+/// The most lines `Leftovers` has, the most files it looks in, and the most
+/// instances it looks for (a name left in more places isn't left over).
+pub const MAX_LEFTOVER_PLACES: usize = 12;
+const MAX_LEFTOVER_FILES: usize = 200;
+const MAX_LEFTOVER_COUNT: i64 = 200;
+
+/// The leftovers (see `Leftovers`) of the names the commit `renamed_in`
+/// renamed (see `explore::commit_renames`), as of the commit `at` (itself, or
+/// a later one, ex: its stack's last patch), by name; `source` gives a file's
+/// source as of `at`, for its instances' lines.  A name without a count then
+/// (see `token_count_at`) has none.
+pub fn rename_leftovers(
+    history: &TreeHistory,
+    renamed_in: &str,
+    at: &str,
+    source: &dyn Fn(&str) -> Option<String>,
+) -> Vec<(String, Leftovers)> {
+    let Some(renames) = commit_renames(history, renamed_in) else {
+        return vec![];
+    };
+    renames
+        .names
+        .iter()
+        .take(MAX_RENAMED_NAMES)
+        .filter_map(|(name, _, _)| {
+            let count = token_count_at(history, name, at)?;
+            Some((
+                name.clone(),
+                name_leftovers(history, renamed_in, at, name, count, source).unwrap_or(Leftovers {
+                    count,
+                    ..Default::default()
+                }),
+            ))
+        })
+        .collect()
+}
+
+/// `name`'s leftovers as of the commit `at` (`count` of them; see
+/// `rename_leftovers`), in the files most likely to have them: the symdex's
+/// files of the symbols `renamed_in` renamed from names with it, then
+/// `renamed_in`'s files whose tokens named by it it changed, then its other
+/// files.
+pub fn name_leftovers(
+    history: &TreeHistory,
+    renamed_in: &str,
+    at: &str,
+    name: &str,
+    count: i64,
+    source: &dyn Fn(&str) -> Option<String>,
+) -> Option<Leftovers> {
+    let mut leftovers = Leftovers {
+        count,
+        ..Default::default()
+    };
+    if count <= 0 || count > MAX_LEFTOVER_COUNT {
+        return Some(leftovers);
+    }
+    let summary = rev_summary(history, renamed_in)?;
+    let timeline_commit = history.timeline_commit(Oid::from_str(at).ok()?)?;
+    let meta = timeline_commit_to_meta(&timeline_commit);
+    let syntax_tree = history
+        .syntax
+        .find_commit(meta.syntax_rev)
+        .ok()?
+        .tree()
+        .ok()?;
+    let rules = KeyRules::of_tree(&history.timeline, &timeline_commit.tree().ok()?).ok()?;
+    let read = |path: &str| -> Option<String> {
+        let entry = syntax_tree.get_path(Path::new(path)).ok()?;
+        let blob = history.syntax.find_blob(entry.id()).ok()?;
+        String::from_utf8(blob.content().to_vec()).ok()
+    };
+
+    // (The files to look in, in order, each once.)
+    let mut files: Vec<String> = vec![];
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for (path, file) in &summary.file_deltas {
+        for (pretty, symbol) in &file.delta.symbol_group.symbol_deltas {
+            let renamed = symbol.change == ChangeKind::Removed && symbol.evolved_into.is_some();
+            if !renamed || !name_parts(pretty).contains(&name) {
+                continue;
+            }
+            let lang = file_namespace(&history.syntax, &syntax_tree, path);
+            let Some(records) = read(&symdex_file_path(&lang, pretty)) else {
+                continue;
+            };
+            for line in records.lines().skip(1) {
+                if let Ok(record) = serde_json::from_str::<SymdexRecord>(line)
+                    && seen.insert(record.path.clone())
+                {
+                    files.push(record.path);
+                }
+            }
+        }
+    }
+    // (Its files whose instances of the name it changed, then its others,
+    // ex: one whose instance the diff kept, moved into a comment.)
+    let (changed, others): (Vec<&String>, Vec<&String>) = summary
+        .file_deltas
+        .iter()
+        .map(|(path, _)| path)
+        .partition(|path| {
+            summary.file_deltas[*path]
+                .delta
+                .symbol_group
+                .symbol_deltas
+                .values()
+                .any(|symbol| symbol.token_changes.contains_key(name))
+        });
+    for path in changed.into_iter().chain(others) {
+        if seen.insert(path.clone()) {
+            files.push(path.clone());
+        }
+    }
+
+    for path in files.iter().take(MAX_LEFTOVER_FILES) {
+        if i64::from(leftovers.found) >= count {
+            break;
+        }
+        let Some(contents) = read(&format!("files/{}", path)) else {
+            continue;
+        };
+        if !contents.contains(name) {
+            continue;
+        }
+        let namespace = file_namespace(&history.syntax, &syntax_tree, path);
+        // (Its instances: their tokens' indices, classes and contexts.)
+        let mut instances: Vec<(usize, TokenClass, String)> = vec![];
+        let lines = token_file_lines(&contents);
+        let mut prev = None;
+        for (index, line) in lines.iter().enumerate() {
+            let line = split_token_line(line);
+            let mut matched = false;
+            tracked_token_keys(rules, &namespace, &line, prev.as_ref(), &mut |key| {
+                matched |= key == name;
+            });
+            if matched {
+                instances.push((index, line.effective_class(), line.context.to_string()));
+            }
+            prev = Some(line);
+        }
+        if instances.is_empty() {
+            continue;
+        }
+        leftovers.found += instances.len() as u32;
+        // (Their lines, by the file's tokens' positions in its source.)
+        let text = source(path);
+        let ranges = text.as_deref().and_then(|text| {
+            history
+                .token_ranges(&timeline_commit, path, text)
+                .ok()
+                .flatten()
+        });
+        for (index, class, context) in instances {
+            let line = match (&text, &ranges) {
+                (Some(text), Some(ranges)) => ranges
+                    .get(index)
+                    .map(|(range, _)| line_of(text, range.start))
+                    .unwrap_or(0),
+                _ => 0,
+            };
+            let kind = match class {
+                TokenClass::Comment | TokenClass::Boilerplate => "comment",
+                TokenClass::String => "string",
+                TokenClass::Text => "text",
+                _ => "code",
+            };
+            let symbol = Some(context).filter(|context| !context.is_empty() && context != "%");
+            let same = leftovers.places.iter().position(|place| {
+                place.path == *path && place.line == line && place.kind == kind && line > 0
+            });
+            match same {
+                Some(at) => leftovers.places[at].count += 1,
+                None if leftovers.places.len() < MAX_LEFTOVER_PLACES => {
+                    leftovers.places.push(LeftoverPlace {
+                        path: path.clone(),
+                        line,
+                        count: 1,
+                        kind: kind.to_string(),
+                        symbol,
+                    })
+                }
+                None => {}
+            }
+        }
+    }
+    Some(leftovers)
+}
+
+/// The (1-based) line of the byte `offset` of `text`.
+fn line_of(text: &str, offset: usize) -> u32 {
+    let offset = offset.min(text.len());
+    1 + text.as_bytes()[..offset]
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count() as u32
+}
+
+/// A pretty identifier's parts (see `explore::commit_renames`).
+fn name_parts(pretty: &str) -> Vec<&str> {
+    pretty
+        .split(['.', '#'])
+        .flat_map(|part| part.split("::"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file_format::history::rev_summaries::rev_summary_path;
+    use crate::hyperblame::token_history::tests::{
+        commit_files, commit_files_with, journal, token_path,
+    };
+    use crate::tree_sitter_support::cst_tokenizer::{hypertokenize_with_profile, profile_for_lang};
+    use git2::Repository;
+
+    /// A rename's leftovers right after it: in a comment in a function it
+    /// changed, and in a forward declaration in a header it didn't change,
+    /// which the symdex has; with their lines.
+    #[test]
+    fn test_rename_leftovers() {
+        let dir = std::env::temp_dir().join(format!("leftovers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let syntax = Repository::init(dir.join("syntax")).unwrap();
+        let timeline = Repository::init(dir.join("timeline")).unwrap();
+        let at = "5".repeat(40);
+        let shell = "#include \"x.h\"\nvoid XPCShellEnvironment::Init() {\n  // Was a BackstagePass.\n  SystemGlobal* global = nullptr;\n}\n";
+        let header = "namespace xpc {\nclass BackstagePass;\n}\n";
+        let tokens = |source: &str| {
+            hypertokenize_with_profile(profile_for_lang("cpp").unwrap(), source)
+                .unwrap()
+                .tokenized
+                .join("\n")
+        };
+        let shell_path = "ipc/testshell/XPCShellEnvironment.cpp";
+        let header_path = "js/xpconnect/src/xpcpublic.h";
+        let files = vec![
+            (format!("files/{}", shell_path), tokens(shell)),
+            (
+                format!("files-struct/{}", shell_path),
+                r#"{"lang":"cpp"}"#.to_string(),
+            ),
+            (format!("files/{}", header_path), tokens(header)),
+            (
+                format!("files-struct/{}", header_path),
+                r#"{"lang":"cpp"}"#.to_string(),
+            ),
+            (
+                symdex_file_path("cpp", "BackstagePass"),
+                format!(
+                    "{{}}\n{{\"pretty\":\"BackstagePass\",\"isDef\":false,\"kind\":\"class\",\"path\":\"{}\"}}",
+                    header_path
+                ),
+            ),
+        ];
+        let syntax_rev = commit_files(&syntax, None, &files);
+        let timeline_rev = commit_files_with(
+            &timeline,
+            None,
+            &[(token_path("BackstagePass"), journal(r#"{"count":2}"#, &[]))],
+            &format!("git {} syntax {}", at, syntax_rev),
+        );
+        crate::git_notes::test_support::write_notes(
+            &timeline,
+            &crate::source_mapping::default_notes_ref(&timeline, "HEAD"),
+            &[(Oid::from_str(&at).unwrap(), timeline_rev)],
+        );
+        let summary = format!(
+            r#"{{"source_rev":"{at}","syntax_rev":"x","timeline_rev":"y","message":"Rename","iso_date":"2024-12-10T16:08:58Z","unmapped_author":"a",
+            "file_deltas":{{
+              "{shell_path}":{{"change":"changed","symbol_deltas":{{
+                "XPCShellEnvironment::Init":{{"change":"changed","token_changes":{{"BackstagePass":{{"evolved_into":1}},"SystemGlobal":{{"evolved_from":1}}}}}}}}}},
+              "js/xpconnect/src/SystemGlobal.h":{{"change":"evolved","moved_from":"js/xpconnect/src/BackstagePass.h","symbol_deltas":{{
+                "BackstagePass":{{"change":"removed","evolved_into":"SystemGlobal","token_changes":{{"BackstagePass":{{"evolved_into":2}}}}}}}}}}
+            }}}}"#,
+        );
+        let path = dir.join("rev-summaries").join(rev_summary_path(&at));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, summary).unwrap();
+        let history = TreeHistory::open(dir.to_str().unwrap(), None).unwrap();
+
+        let source = |path: &str| match path {
+            p if p == shell_path => Some(shell.to_string()),
+            p if p == header_path => Some(header.to_string()),
+            _ => None,
+        };
+        let leftovers = rename_leftovers(&history, &at, &at, &source);
+        assert_eq!(
+            leftovers,
+            vec![(
+                "BackstagePass".to_string(),
+                Leftovers {
+                    count: 2,
+                    places: vec![
+                        LeftoverPlace {
+                            path: header_path.to_string(),
+                            line: 2,
+                            count: 1,
+                            kind: "code".to_string(),
+                            // (A forward declaration's token's context is
+                            // its namespace.)
+                            symbol: Some("xpc".to_string()),
+                        },
+                        LeftoverPlace {
+                            path: shell_path.to_string(),
+                            line: 3,
+                            count: 1,
+                            kind: "comment".to_string(),
+                            symbol: Some("XPCShellEnvironment::Init".to_string()),
+                        },
+                    ],
+                    found: 2,
+                }
+            )]
+        );
+        // (Without the sources, no lines.)
+        let leftovers = rename_leftovers(&history, &at, &at, &|_| None);
+        assert!(leftovers[0].1.places.iter().all(|place| place.line == 0));
+        // (Nor as of a commit the history doesn't have.)
+        assert!(rename_leftovers(&history, &at, &"6".repeat(40), &source).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

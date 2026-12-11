@@ -851,6 +851,16 @@ pub trait AbstractServer {
         Err(ServerError::Unsupported)
     }
 
+    /// Where the names the commit `renamed_in` renamed are left as of the
+    /// commit `at`, by name (see `try_review::rename_leftovers_data`).
+    async fn rename_leftovers(
+        &self,
+        _renamed_in: &str,
+        _at: &str,
+    ) -> Result<Vec<(String, crate::hyperblame::leftovers::Leftovers)>> {
+        Err(ServerError::Unsupported)
+    }
+
     /// The data of the diff of the file at `path` in the revision `rev`, if
     /// it changes it (see `format::rev_diff_data`).
     async fn rev_diff(&self, _rev: &str, _path: &str) -> Result<Option<crate::format::RevDiff>> {

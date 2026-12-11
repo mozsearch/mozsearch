@@ -107,7 +107,7 @@ pub fn order_commits(repo: &Repository, refs: &mut Vec<CommitRef>, index: Option
 pub type CommitChanges = BTreeMap<String, BTreeMap<String, u32>>;
 
 /// The rev-summary of the commit `rev`, if the history has it.
-fn rev_summary(history: &TreeHistory, rev: &str) -> Option<RevSummaryRecord> {
+pub(crate) fn rev_summary(history: &TreeHistory, rev: &str) -> Option<RevSummaryRecord> {
     let path = Path::new(&history.path)
         .join("rev-summaries")
         .join(rev_summary_path(rev));
