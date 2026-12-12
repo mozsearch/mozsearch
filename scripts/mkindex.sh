@@ -100,6 +100,11 @@ should_perform() {
     fi
 
     echo "Performing $1 step for $TREE_NAME : $(date +"%Y-%m-%dT%H:%M:%S%z")"
+    # (And in an AWS indexer's status tag, but not the next tree's early steps,
+    # which run in the background beside this tree's; see step-status.sh.)
+    if [[ ${ONLY:-} == "" ]]; then
+        $MOZSEARCH_PATH/scripts/step-status.sh "$TREE_NAME${INDEXER_TREE_POSITION:+ ($INDEXER_TREE_POSITION)}: $1"
+    fi
     return 0
 }
 

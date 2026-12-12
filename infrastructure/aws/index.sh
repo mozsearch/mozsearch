@@ -38,6 +38,26 @@ echo "  mozsearch repo $MOZSEARCH_REPO_URL rev is $MOZSEARCH_REV"
 echo "  config repo $CONFIG_REPO_URL rev is $CONFIG_REV"
 echo "Channel is $CHANNEL"
 
+# What the indexing is doing goes in the instance's status tag, for
+# reblame-status.py: its steps write it in a file (see scripts/step-status.sh,
+# also setup's history tools' progress, by HISTORY_STATUS_COMMAND), which
+# status-reporter.sh puts in the tag when it changes.  It's stopped before this
+# script exits, so that it never overwrites main.sh's "failed: ..." status.
+export INDEXER_STATUS_FILE=$HOME/indexer-status
+export HISTORY_STATUS_COMMAND="$MOZSEARCH_PATH/scripts/step-status.sh --progress"
+STEP_STATUS=$MOZSEARCH_PATH/scripts/step-status.sh
+$STEP_STATUS "attaching the index volume"
+$AWS_ROOT/status-reporter.sh "$INDEXER_STATUS_FILE" &
+STATUS_REPORTER_PID=$!
+stop_status_reporter() {
+    if [[ -n ${STATUS_REPORTER_PID:-} ]]; then
+        kill $STATUS_REPORTER_PID 2> /dev/null || true
+        wait $STATUS_REPORTER_PID 2> /dev/null || true
+        STATUS_REPORTER_PID=""
+    fi
+}
+trap stop_status_reporter EXIT
+
 VOLUME_ID=$($AWS_ROOT/attach-index-volume.py $CHANNEL $EC2_INSTANCE_ID "$CONFIG_REPO_PATH/$CONFIG_FILE_NAME")
 
 # Since we know the volume id and it's exposed as the `SerialNumber` in the JSON
@@ -67,7 +87,9 @@ sudo mount $EBS_NVME_DEV /index-ebs
 sudo chown ubuntu.ubuntu /index-ebs
 
 # Do indexer setup locally on disk.
+$STEP_STATUS "setting up the trees (clones, downloads, histories)"
 $MOZSEARCH_PATH/infrastructure/indexer-setup.sh $CONFIG_REPO_PATH $CONFIG_FILE_NAME /index
+$STEP_STATUS "indexing"
 case "$CHANNEL" in
 release* )
     # Only upload files on release channels.
@@ -102,6 +124,7 @@ esac
 
 date
 echo "Indexing complete"
+$STEP_STATUS "indexed; carrying over imports and crash sets"
 
 # The spec pull requests which the channel's web server imported, for the new
 # one to import again, since they're only on the old one's index volume (see
@@ -152,6 +175,7 @@ if [[ $IN_PLACE ]]; then
     # its IOPS bound.  (/index is mounted again afterwards for the web server's
     # checks, which read its config.json; see web-server-check.sh.)
     date
+    $STEP_STATUS "copying the index to its volume"
     INDEX_DEV=$(findmnt -n -o SOURCE /index)
     if ! sudo umount /index; then
         sudo fuser -vm /index || true
@@ -165,6 +189,7 @@ if [[ $IN_PLACE ]]; then
 fi
 
 $AWS_ROOT/detach-volume.py $EC2_INSTANCE_ID $VOLUME_ID
+$STEP_STATUS "starting the web server"
 # Path notes:
 # - "/index" is passed below to be the 2nd arg to web-server-check.sh which
 #   is used exclusively for its config.json file which stuck around.
@@ -194,7 +219,9 @@ esac
 
 $AWS_ROOT/send-warning-email.py "$AWS_ROOT/warning-suppression.patterns" "$CHANNEL/$BRANCH" "$DEST_EMAIL" /home/ubuntu/index-log
 
-$AWS_ROOT/upload-log.sh index "${CHANNEL}_${CONFIG_FILE_NAME%.*}"
+LOG_KEY=$($AWS_ROOT/upload-log.sh index "${CHANNEL}_${CONFIG_FILE_NAME%.*}")
+stop_status_reporter
+$AWS_ROOT/set-status.py "done; the log is indexer-logs/$LOG_KEY; terminating"
 
 case "$CHANNEL" in
 release* )

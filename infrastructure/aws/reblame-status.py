@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 
 # Show the status of blame/history rebuilding ("reblame") instances launched by
-# trigger_blame_rebuild.py, and costly maintenance instances launched by
-# trigger_costly_maintenance.py, without ssh-ing into them: their state and the
+# trigger_blame_rebuild.py, costly maintenance instances launched by
+# trigger_costly_maintenance.py, and indexers launched by trigger_indexer.py
+# (whose status says their current tree and step; see scripts/step-status.sh),
+# without ssh-ing into them: their state and the
 # status they record in their "status" tag as they go (see set-status.py; ex:
 # "timeline: 1200/5000 revisions (24.0%), 350/min, ETA 11m"), and the most
 # recent of their logs, which are uploaded to S3 when they finish or fail.
@@ -31,6 +33,9 @@ KINDS = {
     'blame-builder': ('reblame-', 'rebuild-blame'),
     'costly-maintenance': ('costly-maintenance-', 'costly-maintenance'),
 }
+# And indexers, whose instances are listed, but not their logs, which the
+# release channels' daily runs would crowd the others out of.
+INSTANCE_KINDS = list(KINDS) + ['indexer']
 LOG_BUCKET = 'indexer-logs'
 
 # A history tool's progress in a status, with its earlier sample (see above).
@@ -57,13 +62,13 @@ def duration(seconds):
 
 def show_instances(now):
     ec2 = boto3.resource('ec2')
-    instances = list(ec2.instances.filter(Filters=[{'Name': 'tag-key', 'Values': list(KINDS)}]))
+    instances = list(ec2.instances.filter(Filters=[{'Name': 'tag-key', 'Values': INSTANCE_KINDS}]))
     if not instances:
-        print('No reblame or costly maintenance instances.')
+        print('No reblame, costly maintenance or indexer instances.')
         return
     for instance in sorted(instances, key=lambda i: i.launch_time):
         tags = {tag['Key']: tag['Value'] for tag in instance.tags or []}
-        kind = next(kind for kind in KINDS if kind in tags)
+        kind = next(kind for kind in INSTANCE_KINDS if kind in tags)
         print(f"{instance.id} ({kind}) {instance.instance_type} {instance.state['Name']}, "
               f"up {age(instance.launch_time, now)}, channel {tags.get('channel')}, "
               f"{tags.get('cfile')} on {tags.get('branch')}")

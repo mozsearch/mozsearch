@@ -50,6 +50,8 @@ start_early_steps() {
 for TREE_INDEX in "${!TREES[@]}"
 do
     TREE_NAME=${TREES[$TREE_INDEX]}
+    # (Which tree of how many, for its steps' statuses; see step-status.sh.)
+    export INDEXER_TREE_POSITION="$((TREE_INDEX + 1))/${#TREES[@]}"
     echo "Performing indexer-run section for $TREE_NAME : $(date +"%Y-%m-%dT%H:%M:%S%z")"
 
     echo "Performing load-vars step for $TREE_NAME : $(date +"%Y-%m-%dT%H:%M:%S%z")"
