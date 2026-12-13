@@ -216,8 +216,10 @@ function move_file {
 # Enter objdir to normalize the rust build script paths.
 pushd $OBJDIR
 
-# Difference: We have no RUST_PLATFORM dir at the root, just "debug".
-PATH_TRANSFORM="s#^((debug|release)/build/([^/]+)-[0-9a-f]+/out/(.+))\$#\1 __RUST_BUILD_SCRIPT__/\3/\4#p"
+# Difference: We have no RUST_PLATFORM dir at the root, just "debug".  (And
+# either of cargo's build directory layouts: `build/CRATE-HASH/out/` or, newer,
+# `build/CRATE/HASH/out/`.)
+PATH_TRANSFORM="s#^((debug|release)/build/([^/]+)[-/][0-9a-f]{16}/out/(.+))\$#\1 __RUST_BUILD_SCRIPT__/\3/\4#p"
 find "debug" -type f  | sed -nEe "$PATH_TRANSFORM" | while read -r source target; do
   move_file "$source" "$target"
 done
