@@ -36,6 +36,11 @@ pub struct ExploreCommit {
     /// For backouts, the interdiff of the commits they backed out and their
     /// reland, if any (see `relands`).
     pub interdiff: Option<String>,
+    /// For backouts, the page's commits they backed out (see
+    /// `page_backouts`), for a landed stack's review to show only its final
+    /// landing (see try_review.rs's `landed_stack`).
+    #[serde(rename = "backsOut", skip_serializing_if = "Vec::is_empty")]
+    pub backs_out: Vec<String>,
     /// The commit's header (see `blame::commit_info_json`), as HTML.
     pub header: String,
     /// The first line of the header: the commit message's summary line.
@@ -396,6 +401,35 @@ pub fn mark_history_backouts(history_path: Option<&Path>, refs: &mut [CommitRef]
             .is_some_and(|summary| !summary.backs_out.is_empty());
         commit_ref.backout = backs_out;
     }
+}
+
+/// The commits on a page (`refs`) which each of its backouts backed out (by
+/// index in `refs`, earlier commits only), by their rev-summaries' `backs_out`
+/// (see `RevSummaryRecord`): for each backout which backed out some, its index
+/// and theirs.
+pub fn page_backouts(
+    history: Option<&TreeHistory>,
+    refs: &[CommitRef],
+) -> Vec<(usize, Vec<usize>)> {
+    let Some(history) = history else {
+        return vec![];
+    };
+    refs.iter()
+        .enumerate()
+        .filter(|(_, r)| r.backout)
+        .filter_map(|(k, backout)| {
+            let path = Path::new(&history.path)
+                .join("rev-summaries")
+                .join(rev_summary_path(&backout.rev));
+            let summary = fs::read_to_string(path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<RevSummaryRecord>(&text).ok())?;
+            let backed_out: Vec<usize> = (0..k)
+                .filter(|&i| summary.backs_out.contains(&refs[i].rev))
+                .collect();
+            (!backed_out.is_empty()).then_some((k, backed_out))
+        })
+        .collect()
 }
 
 /// The relands on a page (see `format::interdiff_file_data`): for each backout

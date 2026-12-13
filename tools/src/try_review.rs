@@ -1081,9 +1081,258 @@ pub struct LandedOf {
     pub missing: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_branches: Vec<OtherBranch>,
+    /// If it bounced (its commits were backed out and landed again), how,
+    /// as its review shows only its final landing (see `Bounces`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounces: Option<Bounces>,
 }
 
-/// A landed stack's commits on another branch (see `LandedOf`): the branch,
+/// A bounced landed stack's landings (see `landed_stack`), as its review's
+/// notes say them (asuth, 2026-12-13, of bug 1417837's: "the ideal thing for
+/// us to do is only to show the final landed stack and to have some prose at
+/// the top of the page like "This stack bounced N times; this page shows the
+/// final landing.  The following patches evolved or were added during the
+/// re-landings:""): how many backouts there were, how many landings, and its
+/// final landing's patches which were added after the first landing or
+/// changed since (see `PatchLandings`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Bounces {
+    pub backouts: usize,
+    pub landings: usize,
+    pub patches: Vec<PatchLandings>,
+}
+
+/// A final landing's patch's landings (see `Bounces`): its index in the
+/// review's patches, the landing it was added in, the one in which it was
+/// first as it finally is (both 1-based), and the version of it before that
+/// one, if any (its revision and its landing), with how many of its diff's
+/// changed lines (added or removed) that one's doesn't have, and how many of
+/// that one's it doesn't (for the inter-diff's link).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PatchLandings {
+    pub patch: usize,
+    pub added: usize,
+    pub stable: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<(String, usize)>,
+    #[serde(default)]
+    pub lines: (u32, u32),
+}
+
+/// A landed stack's commits' landings (see `landed_stack`), before their
+/// diffs are compared (see `bounces`): how many backouts and landings, and
+/// for each of its final landing's commits, its landing and its earlier
+/// versions' (backed out commits of the same summary): their revisions and
+/// landings, oldest first.
+struct Landings {
+    backouts: usize,
+    landings: usize,
+    versions: Vec<(usize, Vec<(String, usize)>)>,
+}
+
+/// A diff's changed lines, by file, for comparing a patch's versions (see
+/// `bounces`): each file's path and its lines' kinds and texts, in order.
+fn changed_lines(diff: &CommitDiff) -> Vec<(String, String, String)> {
+    diff.files
+        .iter()
+        .flat_map(|file| {
+            file.hunks.iter().flat_map(move |hunk| {
+                hunk.lines
+                    .iter()
+                    .filter(|line| line.kind == "+" || line.kind == "-")
+                    .map(move |line| (file.path.clone(), line.kind.clone(), line.text.clone()))
+            })
+        })
+        .collect()
+}
+
+/// A bounced stack's `Bounces`, by its final landing's patches' diffs
+/// (`diffs`, the review's) and their earlier versions' (`landings`): each
+/// patch's first landing as it finally is (the first version whose changed
+/// lines are its), and the version before it, with how many lines it adds and
+/// removes past it; but not the patches as they first landed.
+async fn bounces(
+    server: &(dyn AbstractServer + Send + Sync),
+    diffs: &[CommitDiff],
+    landings: Landings,
+) -> Bounces {
+    let earlier: Vec<String> = landings
+        .versions
+        .iter()
+        .flat_map(|(_, versions)| versions.iter().map(|(rev, _)| rev.clone()))
+        .collect();
+    let fetched = concurrently(server, earlier.clone(), |server, rev| async move {
+        server
+            .commit_diff(&rev)
+            .await
+            .ok()
+            .map(|diff| changed_lines(&diff))
+    })
+    .await;
+    let earlier: HashMap<String, Vec<(String, String, String)>> = earlier
+        .into_iter()
+        .zip(fetched)
+        .filter_map(|(rev, lines)| Some((rev, lines.flatten()?)))
+        .collect();
+    let mut patches = vec![];
+    for (patch, ((landing, versions), diff)) in landings.versions.iter().zip(diffs).enumerate() {
+        let added = versions.first().map_or(*landing, |(_, landing)| *landing);
+        if added == 1 && versions.is_empty() {
+            continue;
+        }
+        let finally = changed_lines(diff);
+        // (Its first version as it finally is, and the one before it.)
+        let first_final = versions
+            .iter()
+            .position(|(rev, _)| earlier.get(rev) == Some(&finally));
+        let (stable, previous) = match first_final {
+            Some(0) => (versions[0].1, None),
+            Some(i) => (versions[i].1, Some(versions[i - 1].clone())),
+            None => (*landing, versions.last().cloned()),
+        };
+        if added == 1 && stable == 1 {
+            continue;
+        }
+        let lines = previous
+            .as_ref()
+            .and_then(|(rev, _)| earlier.get(rev))
+            .map_or((0, 0), |before| {
+                fn count(
+                    lines: &[(String, String, String)],
+                ) -> HashMap<&(String, String, String), i64> {
+                    let mut counts: HashMap<&(String, String, String), i64> = HashMap::new();
+                    for line in lines {
+                        *counts.entry(line).or_default() += 1;
+                    }
+                    counts
+                }
+                let (before, after) = (count(before), count(&finally));
+                let more =
+                    |a: &HashMap<&(String, String, String), i64>,
+                     b: &HashMap<&(String, String, String), i64>| {
+                        a.iter()
+                            .map(|(line, n)| (n - b.get(line).copied().unwrap_or(0)).max(0))
+                            .sum::<i64>() as u32
+                    };
+                (more(&after, &before), more(&before, &after))
+            });
+        patches.push(PatchLandings {
+            patch,
+            added,
+            stable,
+            previous,
+            lines,
+        });
+    }
+    Bounces {
+        backouts: landings.backouts,
+        landings: landings.landings,
+        patches,
+    }
+}
+
+/// A commit's summary as its relandings have it too: without its bug number
+/// and its reviewers, approvals and other trailing annotations (ex: "Bug 1
+/// part 2: Fix it. r=me" and "Bug 1 - Part 2 - Fix it r=me,you a=you" are
+/// "part 2: fix it").
+fn reland_key(summary: &str) -> String {
+    lazy_static! {
+        static ref BUG: regex::Regex = regex::Regex::new(r"(?i)^\s*bug\s*\d+\s*[-:,]?\s*").unwrap();
+        static ref TAIL: regex::Regex =
+            regex::Regex::new(r"(?i)[\s;,.]*(\b[ra][=?]\S*[\s,]*|\bDONTBUILD\b|\(.*?\))*$")
+                .unwrap();
+    }
+    let summary = BUG.replace(summary, "");
+    let summary = TAIL.replace(&summary, "");
+    summary
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A landed stack's commits' landings (`commits`: their revisions,
+/// summaries, whether they're backouts and which earlier ones they back out,
+/// oldest first): a backout ends a landing, and the next commit which isn't
+/// one starts the next; a backed out commit is dead (until a backout of its
+/// backout); the final landing is the commits alive at the end.  None if no
+/// backout backed out any of them, or if none is alive at the end.
+fn landings(commits: &[(String, String, bool, Vec<String>)]) -> Option<(Vec<usize>, Landings)> {
+    let mut alive = vec![false; commits.len()];
+    let mut landing_of = vec![0usize; commits.len()];
+    let mut landing = 1;
+    let mut after_backout = false;
+    let mut backouts = 0;
+    let index: HashMap<&str, usize> = commits
+        .iter()
+        .enumerate()
+        .map(|(i, (rev, _, _, _))| (rev.as_str(), i))
+        .collect();
+    for (i, (_, _, backout, backs_out)) in commits.iter().enumerate() {
+        if !*backout {
+            if after_backout {
+                landing += 1;
+                after_backout = false;
+            }
+            alive[i] = true;
+            landing_of[i] = landing;
+            continue;
+        }
+        if backs_out.is_empty() {
+            continue;
+        }
+        backouts += 1;
+        after_backout = true;
+        for rev in backs_out {
+            let Some(&j) = index.get(rev.as_str()) else {
+                continue;
+            };
+            match commits[j].2 {
+                // (A backout of a backout lands its commits again.)
+                true => {
+                    for rev in &commits[j].3 {
+                        if let Some(&k) = index.get(rev.as_str()) {
+                            alive[k] = true;
+                        }
+                    }
+                }
+                false => alive[j] = false,
+            }
+        }
+    }
+    if backouts == 0 {
+        return None;
+    }
+    let finals: Vec<usize> = (0..commits.len())
+        .filter(|&i| alive[i] && !commits[i].2)
+        .collect();
+    // (A stack backed out and not landed again has no final landing: its
+    // review shows all of its commits, as before.)
+    if finals.is_empty() {
+        return None;
+    }
+    let versions = finals
+        .iter()
+        .map(|&i| {
+            let key = reland_key(&commits[i].1);
+            let earlier: Vec<(String, usize)> = (0..i)
+                .filter(|&j| !alive[j] && !commits[j].2 && reland_key(&commits[j].1) == key)
+                .map(|j| (commits[j].0.clone(), landing_of[j]))
+                .collect();
+            (landing_of[i], earlier)
+        })
+        .collect();
+    Some((
+        finals,
+        Landings {
+            backouts,
+            landings: landing,
+            versions,
+        },
+    ))
+}
+
 /// the tree whose pages have it, and its commits (their revisions and
 /// summaries).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -2577,13 +2826,13 @@ pub async fn review_view(
 ) -> Result<ReviewView> {
     let tree = server.tree_info()?.name;
     // (A landed stack's commits are its explore page's; see `landed_stack`.)
-    let (try_push, landed_of) = match landed_review_name(push) {
+    let (try_push, mut landed_of, landings) = match landed_review_name(push) {
         Some(name) => {
-            let (stack, landed_of) = landed_stack(server, &name).await?;
-            (stack, Some(landed_of))
+            let (stack, landed_of, landings) = landed_stack(server, &name).await?;
+            (stack, Some(landed_of), landings)
         }
         None => match server.try_push(push).await? {
-            Some(try_push) => (try_push, None),
+            Some(try_push) => (try_push, None, None),
             None => {
                 return Err(ServerError::StickyProblem(ErrorDetails {
                     layer: ErrorLayer::DataLayer,
@@ -2651,6 +2900,11 @@ pub async fn review_view(
             })
         })
         .collect();
+    // (A bounced stack's final landing's patches' landings, by their earlier
+    // versions' diffs; see `bounces`.)
+    if let (Some(landed_of), Some(landings)) = (landed_of.as_mut(), landings) {
+        landed_of.bounces = Some(bounces(server, &diffs, landings).await);
+    }
     let mut outlines: HashMap<(String, String), Option<OutlineDiff>> = HashMap::new();
     let keys: Vec<(String, String)> = outline_requests
         .iter()
@@ -2798,23 +3052,46 @@ pub async fn review_view(
 async fn landed_stack(
     server: &(dyn AbstractServer + Send + Sync),
     name: &str,
-) -> Result<(crate::try_import::TryPush, LandedOf)> {
+) -> Result<(crate::try_import::TryPush, LandedOf, Option<Landings>)> {
     let (kind, keys) = name.split_once('/').unwrap_or((name, ""));
     let data = server.explore_keys(kind, keys).await?;
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
-    let stack: Vec<crate::commit_index::CommitRef> = data["explore"]["commits"]
+    let explore_commits: Vec<&Value> = data["explore"]["commits"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|commit| {
-            Some(crate::commit_index::CommitRef {
-                rev: commit["rev"].as_str()?.to_string(),
-                iso_date: text(&commit["isoDate"]),
-                backout: commit["backout"].as_bool().unwrap_or(false),
-                phabricator_revision: None,
-            })
+        .filter(|commit| commit["rev"].is_string())
+        .collect();
+    let mut stack: Vec<crate::commit_index::CommitRef> = explore_commits
+        .iter()
+        .map(|commit| crate::commit_index::CommitRef {
+            rev: text(&commit["rev"]),
+            iso_date: text(&commit["isoDate"]),
+            backout: commit["backout"].as_bool().unwrap_or(false),
+            phabricator_revision: None,
         })
         .collect();
+    // (A bounced stack's final landing only; see `landings`.)
+    let commits: Vec<(String, String, bool, Vec<String>)> = explore_commits
+        .iter()
+        .map(|commit| {
+            (
+                text(&commit["rev"]),
+                text(&commit["summary"]),
+                commit["backout"].as_bool().unwrap_or(false),
+                commit["backsOut"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(text)
+                    .collect(),
+            )
+        })
+        .collect();
+    let landings = landings(&commits).map(|(finals, landings)| {
+        stack = finals.iter().map(|&i| stack[i].clone()).collect();
+        landings
+    });
     let missing: Vec<String> = data["missing"]
         .as_array()
         .into_iter()
@@ -2871,7 +3148,9 @@ async fn landed_stack(
             keys: keys.split(',').map(str::to_string).collect(),
             missing,
             other_branches,
+            bounces: None,
         },
+        landings,
     ))
 }
 
@@ -7998,6 +8277,9 @@ fn landed_notes_html(tree: &str, view: &ReviewView) -> String {
             escape(&of.missing.join(", "))
         ));
     }
+    if let Some(bounces) = &of.bounces {
+        html.push_str(&bounces_html(tree, view, bounces));
+    }
     for branch in &of.other_branches {
         html.push_str(&format!(
             r#"<div class="tr-note tr-landed-branch">On {branch}, too:<ul>"#,
@@ -8013,6 +8295,90 @@ fn landed_notes_html(tree: &str, view: &ReviewView) -> String {
         }
         html.push_str("</ul></div>");
     }
+    html
+}
+
+/// An ordinal number's English (ex: "1st", "2nd", "3rd", "11th", "22nd").
+fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{}{}", n, suffix)
+}
+
+/// A bounced stack's review's note of its landings (see `Bounces`): how many
+/// times it bounced, that the review is its final landing's, and its patches
+/// which were added in a later landing or took their final form in one, each
+/// linked, with an inter-diff from its version before (`/{tree}/interdiff/`),
+/// its counts of lines.
+fn bounces_html(tree: &str, view: &ReviewView, bounces: &Bounces) -> String {
+    let times = match bounces.backouts {
+        1 => "once".to_string(),
+        2 => "twice".to_string(),
+        n => format!("{} times", n),
+    };
+    let mut html = format!(
+        r#"<div class="tr-note tr-bounces"><p>This stack bounced {times}: it was backed out and landed again, {landings} landings in all.  This page shows its final landing ({patches}).{evolved}</p>"#,
+        times = times,
+        landings = bounces.landings,
+        patches = match view.patches.len() {
+            1 => "1 patch".to_string(),
+            n => format!("{} patches", n),
+        },
+        evolved = match bounces.patches.is_empty() {
+            true => "  Its patches are all as they first landed.",
+            false => "  These patches were added or changed as it landed again:",
+        },
+    );
+    if !bounces.patches.is_empty() {
+        html.push_str("<ul>");
+        for patch in &bounces.patches {
+            let Some(reviewed) = view.patches.get(patch.patch) else {
+                continue;
+            };
+            let landing = |n: usize| format!("landing {} of {}", n, bounces.landings);
+            let what = match (patch.added, patch.stable) {
+                (1, stable) => format!("stabilized in {}", landing(stable)),
+                (added, stable) if added == stable => {
+                    format!("added and stable in {}", landing(added))
+                }
+                (added, stable) => format!(
+                    "added in {} and stabilized in {}",
+                    landing(added),
+                    landing(stable)
+                ),
+            };
+            let interdiff = patch
+                .previous
+                .as_ref()
+                .map(|(rev, landed)| {
+                    format!(
+                        r#" (<a href="/{tree}/interdiff/{old}/{new}">inter-diff to the {nth} landing</a>: {added} changed line{added_s} new, {removed} gone)"#,
+                        tree = escape(tree),
+                        old = escape(rev),
+                        new = escape(&reviewed.rev),
+                        nth = ordinal(*landed),
+                        added = patch.lines.0,
+                        added_s = if patch.lines.0 == 1 { "" } else { "s" },
+                        removed = patch.lines.1,
+                    )
+                })
+                .unwrap_or_default();
+            html.push_str(&format!(
+                r##"<li><a href="#tr-patch-{n}" title="{summary}">Patch {n}</a>: {what}{interdiff}</li>"##,
+                n = patch.patch + 1,
+                summary = escape(&reviewed.summary),
+                what = what,
+                interdiff = interdiff,
+            ));
+        }
+        html.push_str("</ul>");
+    }
+    html.push_str("</div>");
     html
 }
 
@@ -8653,6 +9019,60 @@ mod tests {
             dedented[0].then_html.as_deref(),
             Some(r#"<mark class="tr-indent-removed">    </mark>    foo();"#)
         );
+    }
+
+    #[test]
+    fn test_landings() {
+        assert_eq!(
+            reland_key("Bug 1417837 part 4: Move narrate stuff to toolkit. r=Gijs"),
+            reland_key("Bug 1417837 - Part 4: Move narrate stuff to toolkit r=Gijs,mconley")
+        );
+        assert_ne!(
+            reland_key("Bug 1 part 4: Fix"),
+            reland_key("Bug 1 part 5: Fix")
+        );
+        let commit = |rev: &str, summary: &str, backs_out: &[&str]| {
+            (
+                rev.to_string(),
+                summary.to_string(),
+                !backs_out.is_empty(),
+                backs_out
+                    .iter()
+                    .map(|rev| rev.to_string())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        // (Two patches land, are backed out, land again with a third, which
+        // alone is backed out and lands again.)
+        let commits = vec![
+            commit("a1", "Bug 1 part 1: A. r=x", &[]),
+            commit("b1", "Bug 1 part 2: B. r=x", &[]),
+            commit(
+                "x",
+                "Backed out 2 changesets (bug 1) for failures",
+                &["a1", "b1"],
+            ),
+            commit("a2", "Bug 1 part 1: A. r=x", &[]),
+            commit("b2", "Bug 1 - Part 2: B r=x,y", &[]),
+            commit("c2", "Bug 1 part 3: C. r=x", &[]),
+            commit("y", "Backed out changeset c2 (bug 1) for leaks", &["c2"]),
+            commit("c3", "Bug 1 part 3: C. r=x", &[]),
+        ];
+        let (finals, landed) = landings(&commits).expect("it bounced");
+        assert_eq!(finals, vec![3, 4, 7]);
+        assert_eq!((landed.backouts, landed.landings), (2, 3));
+        assert_eq!(
+            landed.versions,
+            vec![
+                (2, vec![("a1".to_string(), 1)]),
+                (2, vec![("b1".to_string(), 1)]),
+                (3, vec![("c2".to_string(), 2)]),
+            ]
+        );
+        // (None without a backout of the page's commits, nor if they're all
+        // backed out.)
+        assert!(landings(&commits[..2]).is_none());
+        assert!(landings(&commits[..3]).is_none());
     }
 
     #[test]

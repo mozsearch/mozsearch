@@ -9928,6 +9928,7 @@ fn explore_commit(
         iso_date: commit_ref.iso_date.clone(),
         backout: commit_ref.backout,
         interdiff: None,
+        backs_out: vec![],
         header,
         summary,
         rebased: None,
@@ -10810,6 +10811,9 @@ pub fn explore_data(
             .map(|commit_ref| commit_changes(history, &git.repo, &commit_ref.rev))
             .collect(),
     };
+    for (backout, backed_out) in explore::page_backouts(history, refs) {
+        commits[backout].backs_out = backed_out.iter().map(|&i| refs[i].rev.clone()).collect();
+    }
     for (backout, backed_out, reland) in explore::relands(history, refs, &changes) {
         let revs = |indices: &[usize]| indices.iter().map(|&i| refs[i].rev.as_str()).join(",");
         commits[backout].interdiff = Some(format!(
