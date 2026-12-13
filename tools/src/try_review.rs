@@ -367,6 +367,9 @@ pub struct LaterChange {
 pub struct LaterGroup {
     pub patch: usize,
     pub summary: String,
+    /// Whether that patch is a backout, which its heading says (asuth,
+    /// 2026-12-13: a later backout's removal looked like the patch's own).
+    pub backout: bool,
     pub element: String,
     pub then_path: String,
     pub path: String,
@@ -4416,6 +4419,7 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
         let group = LaterGroup {
             patch: j,
             summary: view.patches[j].summary.clone(),
+            backout: view.patches[j].backout,
             element: element_id(&other_hunk.id, other_hunk.section),
             then_path: other_file
                 .old_path
@@ -6987,17 +6991,26 @@ fn later_html(tree: &str, hunk: &ReviewHunk) -> String {
             false => format!("lines {}&ndash;{}", group.first, group.last),
         };
         let patch_link = format!(
-            r##"<a href="#{element}" title="{summary}">patch {n}</a>"##,
+            r##"<a href="#{element}" title="{summary}">patch {n}</a>{backout}"##,
             element = escape(&group.element),
             summary = escape(&group.summary),
             n = group.patch + 1,
+            backout = if group.backout { " (a backout)" } else { "" },
+        );
+        // (Its patch, for its rows' notes, ex: where that patch moves them;
+        // see try-review.js's `addLineNotes`.)
+        let patch_attrs = format!(
+            r#" data-patch="{}"{}"#,
+            group.patch + 1,
+            if group.backout { " data-backout" } else { "" }
         );
         // (A removal of the lines as the hunk shows them, all of them as its
         // patch has them until then, says so, rather than showing them
         // again; see `LaterGroup::intact`.)
         if group.removed && group.intact {
             html.push_str(&format!(
-                r#"<div class="tr-later-group tr-later-removed" data-later="{indices}"><div class="tr-later-head">Removed in {patch_link} as shown above ({lines} here).</div></div>"#,
+                r#"<div class="tr-later-group tr-later-removed" data-later="{indices}"{patch_attrs}><div class="tr-later-head">Removed in {patch_link} as shown above ({lines} here).</div></div>"#,
+                patch_attrs = patch_attrs,
                 indices = indices,
                 patch_link = patch_link,
                 lines = lines,
@@ -7017,9 +7030,10 @@ fn later_html(tree: &str, hunk: &ReviewHunk) -> String {
             false => format!("Changed in {}, {} here:", patch_link, lines),
         };
         html.push_str(&format!(
-            r##"<div class="tr-later-group{class}" data-later="{indices}"><div class="tr-later-head">{head}</div><div class="then-now"><div {then_attrs}>{then}</div><div class="file now-code" role="table" data-sym-info="patched">{now}</div></div></div>"##,
+            r##"<div class="tr-later-group{class}" data-later="{indices}"{patch_attrs}><div class="tr-later-head">{head}</div><div class="then-now"><div {then_attrs}>{then}</div><div class="file now-code" role="table" data-sym-info="patched">{now}</div></div></div>"##,
             class = if group.removed { " tr-later-removed" } else { "" },
             indices = indices,
+            patch_attrs = patch_attrs,
             head = head,
             then_attrs = then_attrs,
             then = side_html(&group.lines, true, &then_key, &now_key),
@@ -11625,6 +11639,21 @@ Binary files img.png and img.png differ
         assert!(
             !html.contains("then-now"),
             "without its lines again: {}",
+            html
+        );
+        assert!(
+            html.contains(r#" data-patch="3"><div class="tr-later-head">"#),
+            "naming its patch, for its rows' notes: {}",
+            html
+        );
+        // (A backout's removal says it's a backout's.)
+        let mut backed_out = b.clone();
+        backed_out.changed_later[0].backout = true;
+        let html = later_html("t", &backed_out);
+        assert!(
+            html.contains("patch 3</a> (a backout) as shown above")
+                && html.contains(r#" data-patch="3" data-backout>"#),
+            "{}",
             html
         );
         let html = later_html("t", a);

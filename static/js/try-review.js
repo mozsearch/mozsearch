@@ -697,13 +697,18 @@ var TryReview = new (class TryReview {
         notes.push(note("moved", `Moved here from ${move.path} ${lines}${where}:`, move.lines, "",
                         move.element, "Go to where it moved from"));
       }
-      // (A removed line its patch moved elsewhere, where to.)
+      // (A removed line its patch moved elsewhere, where to; in a later
+      // patch's group, which patch moves it, as its move is that patch's,
+      // not this one's; see the tools' `later_html`.)
       const to = row.dataset.movedTo !== undefined ? movesTo[Number(row.dataset.movedTo)] : null;
       if (to) {
         const lines = to.first == to.last ? `line ${to.first}` : `lines ${to.first}\u2013${to.last}`;
         const where = to.def ? ` (in ${to.def})` : "";
-        notes.push(note("moved", `Moved to ${to.path} ${lines}${where}:`, to.lines, "",
-                        to.element, "Go to where it moved to"));
+        const later = row.closest(".tr-later-group[data-patch]");
+        const head = later
+          ? `Patch ${later.dataset.patch}${"backout" in later.dataset ? " (a backout)" : ""} moves it to ${to.path} ${lines}${where}:`
+          : `Moved to ${to.path} ${lines}${where}:`;
+        notes.push(note("moved", head, to.lines, "", to.element, "Go to where it moved to"));
       }
       const change = row.dataset.later !== undefined ? changes[Number(row.dataset.later)] : null;
       // (One a later patch only removes says so, rather than what it
