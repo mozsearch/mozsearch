@@ -37,12 +37,18 @@ mkdir -p $WORKING/tmp
 # theirs, are only this run's; see scripts/web-analysis-share.sh.)
 rm -rf $WORKING/tmp/web-analysis
 
-# Start the early steps of the tree at index $1 in the background.
+# Start the early steps of the tree at index $1 in the background.  (Their
+# status is their tree's slot's, beside this tree's steps'; see
+# step-status.sh.)
 start_early_steps() {
     local tree=${TREES[$1]}
     (
         . $MOZSEARCH_PATH/scripts/load-vars.sh $CONFIG_FILE $tree
-        ONLY=$EARLY_STEPS $MOZSEARCH_PATH/scripts/mkindex.sh $CONFIG_REPO $CONFIG_FILE $tree
+        export INDEXER_STATUS_SLOT=$tree
+        STATUS=0
+        ONLY=$EARLY_STEPS $MOZSEARCH_PATH/scripts/mkindex.sh $CONFIG_REPO $CONFIG_FILE $tree || STATUS=$?
+        $MOZSEARCH_PATH/scripts/step-status.sh --clear
+        exit $STATUS
     ) > $WORKING/tmp/early-steps-$tree.log 2>&1 &
     EARLY_PID=$!
 }

@@ -41,8 +41,15 @@ setup_tree() {
     # If this fails, we let it propagate to abort the entire indexer. Setup
     # failure is generally pretty bad and can leave the git repo in a weird
     # state that doesn't lend itself to graceful fallback. See bug 1842632.
+    #
+    # (Its status is its slot's, beside the other groups' trees', and its
+    # history tools' progress too; see step-status.sh.)
     echo "Performing setup step for $TREE_NAME : $(date +"%Y-%m-%dT%H:%M:%S%z")"
+    export INDEXER_STATUS_SLOT=$TREE_NAME
+    $MOZSEARCH_PATH/scripts/step-status.sh "setting up"
     $CONFIG_REPO/$TREE_NAME/setup
+    $MOZSEARCH_PATH/scripts/step-status.sh --clear
+    unset INDEXER_STATUS_SLOT
 
     echo "Performed indexer-setup section for $TREE_NAME : $(date +"%Y-%m-%dT%H:%M:%S%z")"
 }
@@ -111,6 +118,8 @@ do
     fi
     setup_tree $TREE_NAME
 done
+# (All of the trees' setups are done, so none has a status.)
+[[ -z "${INDEXER_STATUS_FILE:-}" ]] || rm -rf "$INDEXER_STATUS_FILE.slots"
 
 if [ -n "${CHECK_WARNINGS:-}" ]; then
     $MOZSEARCH_PATH/infrastructure/aws/send-warning-email.py \

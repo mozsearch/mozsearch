@@ -87,7 +87,7 @@ sudo mount $EBS_NVME_DEV /index-ebs
 sudo chown ubuntu.ubuntu /index-ebs
 
 # Do indexer setup locally on disk.
-$STEP_STATUS "setting up the trees (clones, downloads, histories)"
+$STEP_STATUS "setting up the trees"
 $MOZSEARCH_PATH/infrastructure/indexer-setup.sh $CONFIG_REPO_PATH $CONFIG_FILE_NAME /index
 $STEP_STATUS "indexing"
 case "$CHANNEL" in

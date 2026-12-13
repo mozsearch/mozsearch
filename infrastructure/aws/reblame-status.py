@@ -39,7 +39,9 @@ INSTANCE_KINDS = list(KINDS) + ['indexer']
 LOG_BUCKET = 'indexer-logs'
 
 # A history tool's progress in a status, with its earlier sample (see above).
-PROGRESS = re.compile(r'(?P<label>[\w-]+): (?P<done>\d+)/(?P<total>\d+) revisions[^;{]*'
+# (With its tree's name before it, an indexer's setup's, as several trees' can
+# be in a status at once; see compose-status.py.)
+PROGRESS = re.compile(r'(?:(?P<tree>[\w.-]+): )?(?P<label>[\w-]+): (?P<done>\d+)/(?P<total>\d+) revisions[^;{]*'
                       r'\{(?P<then>\d+)@(?P<at>\d+)\}')
 SAMPLE = re.compile(r' \{\d+@\d+\}')
 
@@ -95,7 +97,8 @@ def paces(status, updated):
             continue
         per_second = (done - then) / span
         finish = updated + timedelta(seconds=(total - done) / per_second)
-        line = (f"{m['label']}: {60 * per_second:.0f}/min over the last {duration(span)}, "
+        label = f"{m['tree']} {m['label']}" if m['tree'] else m['label']
+        line = (f"{label}: {60 * per_second:.0f}/min over the last {duration(span)}, "
                 f"waits included: done around {finish:%Y-%m-%d %H:%M} UTC")
         if m['label'] == 'timeline':
             line += ", then the history's final repack and upload"
