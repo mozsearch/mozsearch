@@ -722,7 +722,7 @@ pub fn source_rows_html(
     source: &str,
     analysis: &[WithLocation<Vec<AnalysisSource>>],
 ) -> (String, String) {
-    let format = languages::select_formatting(path);
+    let format = languages::select_formatting_with_text(path, source);
     if let FormatAs::Binary = format {
         return (String::new(), "{}".to_string());
     }
@@ -966,7 +966,7 @@ pub fn format_file_data(
         ..FormatPerfInfo::default()
     };
 
-    let format = languages::select_formatting(path);
+    let format = languages::select_formatting_with_text(path, &data);
     if let FormatAs::Binary = format {
         write!(writer, "Binary file").unwrap();
         return Ok(FormattedFile {
@@ -8266,7 +8266,7 @@ fn write_diff_rows(
     token_blames: &[Option<PageBlame>],
     extras: &DiffRowExtras,
 ) -> Result<(), &'static str> {
-    let format = languages::select_formatting(path);
+    let format = languages::select_formatting_with_text(path, new_lines);
     let analysis = Vec::new();
     let slug = format_to_slug_attribute(&format);
     let (formatted_lines, _) = format_code(
@@ -8971,7 +8971,7 @@ fn interdiff_excerpts<'f>(
     max_rows: usize,
 ) -> Result<(String, usize), &'static str> {
     let (rows, new_lines, _) = parse_diff_rows(&file.difftxt, 1, None, None)?;
-    let format = languages::select_formatting(path);
+    let format = languages::select_formatting_with_text(path, &new_lines);
     if let FormatAs::Binary = format {
         return Ok((String::new(), 0));
     }
@@ -11405,7 +11405,7 @@ pub fn outline_excerpts_json(
     };
     let to_text = text_at(&diff.to.rev, path)?;
     let from_text = text_at(&diff.from.rev, &from_path)?;
-    let format = languages::select_formatting(path);
+    let format = languages::select_formatting_with_text(path, &to_text);
     if let FormatAs::Binary = format {
         return Err("Binary file");
     }

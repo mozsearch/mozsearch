@@ -210,7 +210,7 @@ impl RevRows {
         }
         let found = match server.rev_text(rev, path).await {
             Ok(Some(text)) => {
-                let lines = match crate::languages::select_formatting(path) {
+                let lines = match crate::languages::select_formatting_with_text(path, &text) {
                     crate::languages::FormatAs::Binary => vec![],
                     format => crate::format::format_code(
                         None,

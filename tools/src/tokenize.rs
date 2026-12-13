@@ -481,13 +481,46 @@ fn php_heredoc_end(string: &str, start: usize) -> Option<usize> {
     Some(string.len())
 }
 
+/// If a shell heredoc's `<<LABEL` (`<<-LABEL`, `<< 'LABEL'`, `<<"LABEL"`,
+/// `<<\\LABEL`; not a here-string's `<<<`) starts at `start`: its end, its
+/// label, and whether its terminator can be indented by tabs (`<<-`).
+fn shell_heredoc_header(string: &str, start: usize) -> Option<(usize, String, bool)> {
+    let rest = string[start..].strip_prefix("<<")?;
+    if rest.starts_with('<') {
+        return None;
+    }
+    let (rest, strip_tabs) = match rest.strip_prefix('-') {
+        Some(rest) => (rest, true),
+        None => (rest, false),
+    };
+    let rest = rest.trim_start_matches([' ', '\t']);
+    let (quote, body) = match rest.chars().next()? {
+        quote @ ('\'' | '"') => (Some(quote), &rest[1..]),
+        '\\' => (None, &rest[1..]),
+        _ => (None, rest),
+    };
+    let len = body
+        .find(|c: char| !(c == '_' || c.is_ascii_alphanumeric()))
+        .unwrap_or(body.len());
+    let label = &body[..len];
+    // (Not a shift's `<< 2`.)
+    if label.is_empty() || (quote.is_none() && label.starts_with(|c: char| c.is_ascii_digit())) {
+        return None;
+    }
+    let mut after = &body[len..];
+    if let Some(quote) = quote {
+        after = after.strip_prefix(quote)?;
+    }
+    Some((string.len() - after.len(), label.to_string(), strip_tabs))
+}
+
 pub fn tokenize_c_like(string: &str, spec: &LanguageSpec) -> Vec<Token> {
     let is_ident = |ch: char| -> bool {
         (ch == '_')
             || ch.is_alphabetic()
             || ch.is_ascii_digit()
             || (ch == '#' && spec.hash_identifier)
-            || (ch == '$' && spec.php_tweaks)
+            || (ch == '$' && spec.dollar_identifiers)
     };
     let is_jsx_name = |ch: char| -> bool { is_ident(ch) || ch == '-' || ch == '.' || ch == ':' };
 
@@ -511,6 +544,10 @@ pub fn tokenize_c_like(string: &str, spec: &LanguageSpec) -> Vec<Token> {
     // regexp literal, and between `<` as less-than and as the start of a JSX
     // element.
     let mut next_token_maybe_expression = true;
+
+    // Shell scripts' heredocs whose bodies begin on the next line: their
+    // labels, and whether their terminators can be indented by tabs (`<<-`).
+    let mut pending_heredocs: Vec<(String, bool)> = Vec::new();
 
     let get_char = || {
         let p = cur_pos.get();
@@ -649,6 +686,64 @@ pub fn tokenize_c_like(string: &str, spec: &LanguageSpec) -> Vec<Token> {
                 kind: TokenKind::StringLiteral,
             });
             next_token_maybe_expression = false;
+        } else if spec.shell_tweaks
+            && ch == '$'
+            && matches!(
+                peek_char(),
+                '#' | '?' | '$' | '@' | '*' | '!' | '-' | '0'..='9'
+            )
+        {
+            // A shell script's special parameter (ex: `$#`, `$?`, `$1`).
+            get_char();
+            tokens.push(Token {
+                start,
+                end: peek_pos(),
+                kind: TokenKind::Identifier(None),
+            });
+            next_token_maybe_expression = false;
+        } else if spec.shell_tweaks
+            && ch == '<'
+            && let Some((end, label, strip_tabs)) = shell_heredoc_header(string, start)
+        {
+            // A shell script's heredoc's `<<EOF`, a string, whose body is
+            // the lines after this one's (see the newlines').
+            while peek_pos() < end {
+                get_char();
+            }
+            tokens.push(Token {
+                start,
+                end: peek_pos(),
+                kind: TokenKind::StringLiteral,
+            });
+            pending_heredocs.push((label, strip_tabs));
+            next_token_maybe_expression = false;
+        } else if spec.nix_tweaks && ch == '\'' && peek_char() == '\'' {
+            // Nix's indented strings, to their closing `''` (but its
+            // escapes, `''$`, `'''` and `''\`), a token per line.
+            get_char();
+            let mut start = start;
+            loop {
+                if peek_pos() == string.len() {
+                    break;
+                }
+                let (_, next) = get_char();
+                if next == '\n' {
+                    start = push_newline(start, &mut tokens, TokenKind::StringLiteral);
+                } else if next == '\'' && peek_char() == '\'' {
+                    get_char();
+                    if matches!(peek_char(), '$' | '\'' | '\\') {
+                        get_char();
+                        continue;
+                    }
+                    break;
+                }
+            }
+            tokens.push(Token {
+                start,
+                end: peek_pos(),
+                kind: TokenKind::StringLiteral,
+            });
+            next_token_maybe_expression = false;
         } else if spec.rust_tweaks && ch == 'r' && (peek_char() == '#' || peek_char() == '"') {
             // Rust raw string literals.
             // Consume 0 or more #s.
@@ -770,7 +865,12 @@ pub fn tokenize_c_like(string: &str, spec: &LanguageSpec) -> Vec<Token> {
             next_token_maybe_expression = false;
         } else if is_ident(ch) {
             let cxx14_number = spec.cxx14_digit_separators && ch.is_ascii_digit();
-            while is_ident(peek_char()) || (cxx14_number && peek_char() == '\'') {
+            // (Nix's identifiers can have `-` and `'` after their first
+            // character, ex: `mkDerivation'`, `foo-bar`.)
+            while is_ident(peek_char())
+                || (cxx14_number && peek_char() == '\'')
+                || (spec.nix_tweaks && matches!(peek_char(), '-' | '\''))
+            {
                 get_char();
             }
 
@@ -791,9 +891,56 @@ pub fn tokenize_c_like(string: &str, spec: &LanguageSpec) -> Vec<Token> {
                 end: peek_pos(),
                 kind: TokenKind::Newline,
             });
+            // The bodies of the shell heredocs which began on this line: a
+            // string per line, to their terminators' lines.
+            for (label, strip_tabs) in std::mem::take(&mut pending_heredocs) {
+                while peek_pos() < string.len() {
+                    let line_start = peek_pos();
+                    let line_end = string[line_start..]
+                        .find('\n')
+                        .map_or(string.len(), |at| line_start + at);
+                    let line = &string[line_start..line_end];
+                    let line = if strip_tabs {
+                        line.trim_start_matches('\t')
+                    } else {
+                        line
+                    };
+                    let done = line == label;
+                    while peek_pos() < line_end {
+                        get_char();
+                    }
+                    if line_end > line_start {
+                        tokens.push(Token {
+                            start: line_start,
+                            end: line_end,
+                            kind: TokenKind::StringLiteral,
+                        });
+                    }
+                    if peek_pos() < string.len() {
+                        get_char();
+                        tokens.push(Token {
+                            start: line_end,
+                            end: line_end + 1,
+                            kind: TokenKind::Newline,
+                        });
+                    }
+                    if done {
+                        break;
+                    }
+                }
+            }
         } else if ch == ' ' || ch == '\t' || ch == '\r' {
             // Skip it.
-        } else if ch == '#' && spec.hash_comment {
+        } else if ch == '#'
+            && spec.hash_comment
+            && (!spec.shell_tweaks
+                || start == 0
+                || string[..start].ends_with(|c: char| {
+                    c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')')
+                }))
+        {
+            // (A shell script's `#` begins a comment only at a word's start:
+            // not `$#` or `${#array[@]}`.)
             loop {
                 if peek_pos() == string.len() {
                     tokens.push(Token {
@@ -867,7 +1014,7 @@ pub fn tokenize_c_like(string: &str, spec: &LanguageSpec) -> Vec<Token> {
                 end: peek_pos(),
                 kind: TokenKind::StringLiteral,
             });
-        } else if ch == '/' && spec.c_style_comments {
+        } else if ch == '/' && (spec.c_style_comments || (spec.nix_tweaks && peek_char() == '*')) {
             let ch = peek_char();
             if ch == '*' {
                 let mut nesting = 1;
@@ -1211,7 +1358,9 @@ pub fn tokenize_c_like(string: &str, spec: &LanguageSpec) -> Vec<Token> {
                 } else if next == '\n' {
                     // Tokens shouldn't span across lines.
                     start = push_newline(start, &mut tokens, TokenKind::StringLiteral);
-                } else if next == '\\' && peek_isnot('\n') {
+                } else if next == '\\' && peek_isnot('\n') && !(spec.shell_tweaks && ch == '\'') {
+                    // (A shell script's single-quoted strings have no
+                    // escapes.)
                     get_char();
                 }
             }
@@ -2168,6 +2317,133 @@ mod tests {
         // (`<<<` without a label isn't a heredoc.)
         assert!(php_heredoc_end("<<< 1", 0).is_none());
         assert_eq!(php_heredoc_end("<<<'N'\nraw\nN;", 0), Some(12));
+    }
+
+    /// Each token's text and kind, but newlines (and reserved words'
+    /// classes as "reserved").
+    fn token_kinds<'a>(source: &'a str, spec: &LanguageSpec) -> Vec<(&'a str, String)> {
+        tokenize_c_like(source, spec)
+            .iter()
+            .filter(|token| token.kind != TokenKind::Newline)
+            .map(|token| {
+                let kind = match &token.kind {
+                    TokenKind::Identifier(Some(_)) => "reserved".to_string(),
+                    kind => format!("{:?}", kind),
+                };
+                (&source[token.start..token.end], kind)
+            })
+            .collect()
+    }
+
+    fn expect(tokens: Vec<(&str, String)>, expected: &[(&str, &str)]) {
+        assert_eq!(
+            tokens,
+            expected
+                .iter()
+                .map(|(text, kind)| (*text, kind.to_string()))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn test_shell() {
+        let spec = match select_formatting("build.sh") {
+            FormatAs::FormatCLike(spec) => spec,
+            _ => panic!("wrong spec"),
+        };
+        let source = "#!/bin/sh\nif [ $# -lt 2 ]; then echo 'a\\' \"$HOME\" # done\nfi\ncat <<-EOF | sort\n\tit's $x\n\tEOF\nexit $?\n";
+        expect(
+            token_kinds(source, spec),
+            &[
+                ("#!/bin/sh", "Comment"),
+                ("if", "reserved"),
+                ("[", "Punctuation"),
+                ("$#", "Identifier(None)"),
+                ("-", "Punctuation"),
+                ("lt", "Identifier(None)"),
+                ("2", "Identifier(None)"),
+                ("]", "Punctuation"),
+                (";", "Punctuation"),
+                ("then", "reserved"),
+                ("echo", "Identifier(None)"),
+                ("'a\\'", "StringLiteral"),
+                ("\"$HOME\"", "StringLiteral"),
+                ("# done", "Comment"),
+                ("fi", "reserved"),
+                ("cat", "Identifier(None)"),
+                ("<<-EOF", "StringLiteral"),
+                ("|", "Punctuation"),
+                ("sort", "Identifier(None)"),
+                ("\tit's $x", "StringLiteral"),
+                ("\tEOF", "StringLiteral"),
+                ("exit", "reserved"),
+                ("$?", "Identifier(None)"),
+            ],
+        );
+        // (`<<<` is a here-string, and `<< 2` a shift.)
+        assert!(shell_heredoc_header("<<< x", 0).is_none());
+        assert!(shell_heredoc_header("<< 2", 0).is_none());
+        assert_eq!(
+            shell_heredoc_header("<< 'END' x", 0),
+            Some((8, "END".to_string(), false))
+        );
+    }
+
+    #[test]
+    fn test_nix() {
+        let spec = match select_formatting("flake.nix") {
+            FormatAs::FormatCLike(spec) => spec,
+            _ => panic!("wrong spec"),
+        };
+        // (In an indented string, `''` ends it but in its escapes, `''$`,
+        // `'''` and `''\`.)
+        let source = "# Hi\n{ pkgs, ... }: let\n  x-y' = a // b; /* c */\n  s = ''\n    it's ''${x} '''\n  '';\nin x-y'\n";
+        expect(
+            token_kinds(source, spec),
+            &[
+                ("# Hi", "Comment"),
+                ("{", "Punctuation"),
+                ("pkgs", "Identifier(None)"),
+                (",", "Punctuation"),
+                (".", "Punctuation"),
+                (".", "Punctuation"),
+                (".", "Punctuation"),
+                ("}", "Punctuation"),
+                (":", "Punctuation"),
+                ("let", "reserved"),
+                ("x-y'", "Identifier(None)"),
+                ("=", "Punctuation"),
+                ("a", "Identifier(None)"),
+                ("/", "Punctuation"),
+                ("/", "Punctuation"),
+                ("b", "Identifier(None)"),
+                (";", "Punctuation"),
+                ("/* c */", "Comment"),
+                ("s", "Identifier(None)"),
+                ("=", "Punctuation"),
+                ("''", "StringLiteral"),
+                ("    it's ''${x} '''", "StringLiteral"),
+                ("  ''", "StringLiteral"),
+                (";", "Punctuation"),
+                ("in", "reserved"),
+                ("x-y'", "Identifier(None)"),
+            ],
+        );
+    }
+
+    #[test]
+    fn test_shebangs() {
+        let slug = |path: &str, text: &str| match select_formatting_with_text(path, text) {
+            FormatAs::FormatCLike(spec) => spec.markdown_slug,
+            FormatAs::Plain => "plain",
+            _ => "other",
+        };
+        assert_eq!(slug("setup", "#!/usr/bin/env bash\nset -eu\n"), "sh");
+        assert_eq!(slug("run", "#!/bin/sh\n"), "sh");
+        assert_eq!(slug("mach", "#!/usr/bin/env -S python3 -u\n"), "py");
+        assert_eq!(slug("README", "Hello\n"), "plain");
+        // (A file's name says first.)
+        assert_eq!(slug("a.js", "#!/bin/sh\n"), "js");
     }
 
     #[test]

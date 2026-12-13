@@ -14,9 +14,20 @@ pub struct LanguageSpec {
     pub c_preprocessor: bool,
     // Rust is mostly C-like, with a couple of differences.
     pub rust_tweaks: bool,
-    // As is PHP: its variables' names start with `$`, which is part of their
-    // token (as in the history's tokens), and it has heredocs and nowdocs.
+    // Variables' names start with `$`, which is part of their token (PHP's,
+    // as in the history's tokens, and shell scripts').
+    pub dollar_identifiers: bool,
+    // PHP's heredocs and nowdocs (`<<<EOT`).
     pub php_tweaks: bool,
+    // Shell scripts': `#` begins a comment only at a word's start (not
+    // `$#`), special parameters (`$?`, `$1`) are tokens, heredocs (`<<EOF`,
+    // whose body begins on the next line), and single-quoted strings without
+    // escapes.
+    pub shell_tweaks: bool,
+    // Nix's: indented strings (`''...''`), identifiers with `-` and `'` after
+    // their first character, and `/* */` comments, but not `//` ones (`//` is
+    // its attribute sets' update operator).
+    pub nix_tweaks: bool,
     pub cxx14_digit_separators: bool,
     pub jsx: bool,
     pub markdown_slug: &'static str,
@@ -573,6 +584,17 @@ static RESERVED_WORDS_KOTLIN: &[&str] = &[
     "it",
 ];
 
+static RESERVED_WORDS_SHELL: &[&str] = &[
+    "case", "do", "done", "elif", "else", "esac", "fi", "for", "function", "if", "in", "select",
+    "then", "until", "while", "time", "break", "continue", "return", "exit", "local", "export",
+    "readonly", "declare", "typeset", "unset", "shift", "source", "eval", "exec", "trap", "set",
+];
+
+static RESERVED_WORDS_NIX: &[&str] = &[
+    "assert", "else", "if", "in", "inherit", "let", "or", "rec", "then", "with", "import", "true",
+    "false", "null", "builtins",
+];
+
 static RESERVED_WORDS_PHP: &[&str] = &[
     "abstract",
     "and",
@@ -752,8 +774,26 @@ lazy_static! {
         reserved_words: make_reserved(RESERVED_WORDS_PHP),
         hash_comment: true,
         c_style_comments: true,
+        dollar_identifiers: true,
         php_tweaks: true,
         markdown_slug: "php",
+        .. LanguageSpec::default()
+    };
+
+    static ref SHELL_SPEC : LanguageSpec = LanguageSpec {
+        reserved_words: make_reserved(RESERVED_WORDS_SHELL),
+        hash_comment: true,
+        dollar_identifiers: true,
+        shell_tweaks: true,
+        markdown_slug: "sh",
+        .. LanguageSpec::default()
+    };
+
+    static ref NIX_SPEC : LanguageSpec = LanguageSpec {
+        reserved_words: make_reserved(RESERVED_WORDS_NIX),
+        hash_comment: true,
+        nix_tweaks: true,
+        markdown_slug: "nix",
         .. LanguageSpec::default()
     };
 
@@ -800,6 +840,8 @@ pub fn select_formatting(filename: &str) -> FormatAs {
         "java" => FormatAs::FormatCLike(&JAVA_SPEC),
         "kt" => FormatAs::FormatCLike(&KOTLIN_SPEC),
         "php" | "phpt" | "phtml" => FormatAs::FormatCLike(&PHP_SPEC),
+        "sh" | "bash" | "zsh" | "ksh" => FormatAs::FormatCLike(&SHELL_SPEC),
+        "nix" => FormatAs::FormatCLike(&NIX_SPEC),
         "toml" => FormatAs::FormatCLike(&TOML_SPEC),
 
         "html" | "htm" | "xhtml" | "xht" | "xml" | "xul" => FormatAs::FormatTagLike(&HTML_SPEC),
@@ -818,5 +860,29 @@ pub fn select_formatting(filename: &str) -> FormatAs {
         }
 
         _ => FormatAs::Plain,
+    }
+}
+
+/// `select_formatting`, but for a file whose name doesn't say, by its `#!`
+/// line, if it has one: ex: config repos' hook scripts (`setup`, `build`,
+/// `#!/usr/bin/env bash`), and Python and Node scripts.
+pub fn select_formatting_with_text(filename: &str, text: &str) -> FormatAs {
+    let format = select_formatting(filename);
+    if !matches!(format, FormatAs::Plain) {
+        return format;
+    }
+    let Some(line) = text.lines().next().and_then(|line| line.strip_prefix("#!")) else {
+        return format;
+    };
+    let mut words = line.split_whitespace();
+    let mut interpreter = words.next().unwrap_or("").rsplit('/').next().unwrap_or("");
+    if interpreter == "env" {
+        interpreter = words.find(|word| !word.starts_with('-')).unwrap_or("");
+    }
+    match interpreter.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.') {
+        "sh" | "bash" | "zsh" | "ksh" | "dash" => FormatAs::FormatCLike(&SHELL_SPEC),
+        "python" => FormatAs::FormatCLike(&PYTHON_SPEC),
+        "node" => FormatAs::FormatCLike(&JS_SPEC),
+        _ => format,
     }
 }
