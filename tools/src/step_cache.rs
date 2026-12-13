@@ -23,6 +23,10 @@
 //! - Concurrency: a step's result is computed once at a time (others asking
 //!   for it then wait for it), and at most `MAX_COMPUTING` cached steps are
 //!   computed at once (ex: slicings peak at a few hundred MB).
+//! - Writes: in the background, after the result is returned, as compressing
+//!   a big one takes seconds its request needn't wait for (ex: bug 1416384's
+//!   review's 50 MB page, 2.5 s of its 29 s on config8's 2026-12-12 server);
+//!   others asking for it meanwhile wait for it, as for its computation.
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -48,8 +52,8 @@ const JANITOR_PERIOD: Duration = Duration::from_secs(5 * 60);
 
 pub struct StepCache {
     root: PathBuf,
-    /// The keys being computed, which others wait for.
-    computing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The keys being computed (or written), which others wait for.
+    computing: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
     permits: tokio::sync::Semaphore,
 }
 
@@ -71,7 +75,7 @@ pub fn init(root: &Path, cap: u64) {
     }
     let cache = StepCache {
         root: root.to_path_buf(),
-        computing: Mutex::new(HashMap::new()),
+        computing: Arc::new(Mutex::new(HashMap::new())),
         permits: tokio::sync::Semaphore::new(MAX_COMPUTING),
     };
     if CACHE.set(cache).is_ok() {
@@ -133,10 +137,7 @@ impl StepCache {
     }
 
     fn path(&self, key: &str) -> PathBuf {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        key.hash(&mut hasher);
-        let hash = format!("{:016x}", hasher.finish());
-        self.root.join(&hash[..2]).join(format!("{}.json.gz", hash))
+        path_at(&self.root, key)
     }
 
     /// The cached result, if it's there (and of this key).
@@ -155,26 +156,6 @@ impl StepCache {
             let _ = file.set_modified(SystemTime::now());
         }
         serde_json::from_str(value).ok()
-    }
-
-    fn write(&self, key: &str, value: &Value) -> std::io::Result<()> {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let path = self.path(key);
-        let dir = path.parent().unwrap_or(&self.root);
-        fs::create_dir_all(dir)?;
-        let temp = dir.join(format!(
-            ".{}.{}.tmp",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        {
-            let mut writer = GzEncoder::new(File::create(&temp)?, Compression::default());
-            writer.write_all(key.as_bytes())?;
-            writer.write_all(b"\n\n")?;
-            serde_json::to_writer(&mut writer, value)?;
-            writer.finish()?;
-        }
-        fs::rename(&temp, &path)
     }
 
     async fn get_or_compute<E, F, Fut>(
@@ -201,7 +182,7 @@ impl StepCache {
             .entry(key.clone())
             .or_default()
             .clone();
-        let _computing = lock.lock().await;
+        let computing = lock.lock_owned().await;
         if let Some(value) = self.read(&key) {
             return Ok(value);
         }
@@ -209,14 +190,55 @@ impl StepCache {
             let _permit = self.permits.acquire().await;
             compute().await
         };
-        if let Ok(value) = &result
-            && let Err(e) = self.write(&key, value)
-        {
-            log::warn!("Couldn't cache {}'s result: {}", step, e);
-        }
-        self.computing.lock().unwrap().remove(&key);
+        let json = match &result {
+            Ok(value) => serde_json::to_vec(value).ok(),
+            Err(_) => None,
+        };
+        let Some(json) = json else {
+            self.computing.lock().unwrap().remove(&key);
+            return result;
+        };
+        // (Written in the background, holding its key's lock until then; see
+        // the module's comment.)
+        let (root, map, step) = (self.root.clone(), self.computing.clone(), step.to_string());
+        tokio::task::spawn_blocking(move || {
+            if let Err(e) = write_at(&root, &key, &json) {
+                log::warn!("Couldn't cache {}'s result: {}", step, e);
+            }
+            map.lock().unwrap().remove(&key);
+            drop(computing);
+        });
         result
     }
+}
+
+/// The file of `key`'s result in the cache at `root`.
+fn path_at(root: &Path, key: &str) -> PathBuf {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    let hash = format!("{:016x}", hasher.finish());
+    root.join(&hash[..2]).join(format!("{}.json.gz", hash))
+}
+
+/// Cache `key`'s result, `json`, in the cache at `root`.
+fn write_at(root: &Path, key: &str, json: &[u8]) -> std::io::Result<()> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let path = path_at(root, key);
+    let dir = path.parent().unwrap_or(root);
+    fs::create_dir_all(dir)?;
+    let temp = dir.join(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    {
+        let mut writer = GzEncoder::new(File::create(&temp)?, Compression::default());
+        writer.write_all(key.as_bytes())?;
+        writer.write_all(b"\n\n")?;
+        writer.write_all(json)?;
+        writer.finish()?;
+    }
+    fs::rename(&temp, &path)
 }
 
 /// Remove cached results under `root`, least recently used first, while they
@@ -265,7 +287,7 @@ mod tests {
     fn cache(root: &Path) -> StepCache {
         StepCache {
             root: root.to_path_buf(),
-            computing: Mutex::new(HashMap::new()),
+            computing: Arc::new(Mutex::new(HashMap::new())),
             permits: tokio::sync::Semaphore::new(MAX_COMPUTING),
         }
     }
@@ -299,6 +321,15 @@ mod tests {
             .get_or_compute("tree 1", "slice", "a..c", compute)
             .await
             .unwrap();
+        assert_eq!(computed.load(Ordering::Relaxed), 3);
+        // (Written in the background: asked for again, they're waited for,
+        // not computed again.)
+        for (identity, args) in [("tree 1", "a..b"), ("tree 2", "a..b"), ("tree 1", "a..c")] {
+            cache
+                .get_or_compute(identity, "slice", args, compute)
+                .await
+                .unwrap();
+        }
         assert_eq!(computed.load(Ordering::Relaxed), 3);
         // (Failures aren't cached.)
         let failed = cache

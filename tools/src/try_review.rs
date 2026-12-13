@@ -854,10 +854,43 @@ fn with_context(hunk: &Hunk, context: usize) -> Vec<Hunk> {
         .collect()
 }
 
+/// How many of a review's server calls (its commits' diffs, its files' outline
+/// diffs and blames, its renames' leftovers) run at once (as the explore
+/// page's outline diffs do; see `format::EXPLORE_OUTLINE_CONCURRENCY`).
+const REVIEW_CONCURRENCY: usize = 8;
+
+/// `call` of the server over `items`, each on a task of its own (a local
+/// server's calls do their work synchronously, so that, on one task, they run
+/// one after the other: bug 1416384's review took 29 s of one core, on
+/// config8's 2026-12-12 server, while its other cores were idle), at most
+/// `REVIEW_CONCURRENCY` at once, and their results, in `items`' order (`None`
+/// for a call which panicked).
+async fn concurrently<T, R, F, Fut>(
+    server: &(dyn AbstractServer + Send + Sync),
+    items: Vec<T>,
+    call: F,
+) -> Vec<Option<R>>
+where
+    T: Send + 'static,
+    R: Send + 'static,
+    F: Fn(Box<dyn AbstractServer + Send + Sync>, T) -> Fut,
+    Fut: std::future::Future<Output = R> + Send + 'static,
+{
+    use futures_util::stream::{self, StreamExt};
+    let calls = items.into_iter().map(|item| {
+        let task = tokio::spawn(call(server.clonify(), item));
+        async move { task.await.ok() }
+    });
+    stream::iter(calls)
+        .buffered(REVIEW_CONCURRENCY)
+        .collect()
+        .await
+}
+
 /// Where a stack's earlier patches' renamed names are left after its last
 /// patch (`TokenEvolution::after_stack`), by the server (see
 /// `AbstractServer::rename_leftovers`), by their commits (their rebased
-/// ones', if they have them, as their diffs are).
+/// ones', if they have them, as their diffs are), concurrently.
 async fn add_stack_leftovers(
     server: &(dyn AbstractServer + Send + Sync),
     patches: &mut [ReviewPatch],
@@ -866,14 +899,23 @@ async fn add_stack_leftovers(
         return;
     };
     let at = last.shown.clone().unwrap_or_else(|| last.rev.clone());
-    for patch in earlier {
-        if !patch.evolutions.iter().any(|evolution| !evolution.file) {
-            continue;
-        }
-        let renamed_in = patch.shown.clone().unwrap_or_else(|| patch.rev.clone());
-        let Ok(leftovers) = server.rename_leftovers(&renamed_in, &at).await else {
+    let renamed: Vec<(usize, String)> = earlier
+        .iter()
+        .enumerate()
+        .filter(|(_, patch)| patch.evolutions.iter().any(|evolution| !evolution.file))
+        .map(|(i, patch)| (i, patch.shown.clone().unwrap_or_else(|| patch.rev.clone())))
+        .collect();
+    let indices: Vec<usize> = renamed.iter().map(|(i, _)| *i).collect();
+    let found = concurrently(server, renamed, |server, (_, renamed_in)| {
+        let at = at.clone();
+        async move { server.rename_leftovers(&renamed_in, &at).await.ok() }
+    })
+    .await;
+    for (i, leftovers) in indices.into_iter().zip(found) {
+        let Some(Some(leftovers)) = leftovers else {
             continue;
         };
+        let patch = &mut earlier[i];
         for evolution in patch.evolutions.iter_mut().filter(|e| !e.file) {
             evolution.after_stack = leftovers
                 .iter()
@@ -2450,15 +2492,64 @@ pub async fn review_view(
         Some(_) => BTreeMap::new(),
         None => rebased_commits(server, push, &revs).await,
     };
-    for commit in &try_push.stack {
-        // (Its code is its rebased commit's, if it has one, whose parent's
-        // analysis, for its stack's first commit changing a file, is the
-        // indexed revision's; its parts are its own's, which stay the same
-        // when it's rebased again.)
+    // (Its commits' diffs, and their files' outline diffs, concurrently; see
+    // `concurrently`.  A commit's code is its rebased commit's, if it has one,
+    // whose parent's analysis, for its stack's first commit changing a file,
+    // is the indexed revision's; its parts are its own's, which stay the same
+    // when it's rebased again.)
+    let shown_revs: Vec<String> = try_push
+        .stack
+        .iter()
+        .map(|commit| rebased.get(&commit.rev).unwrap_or(&commit.rev).clone())
+        .collect();
+    let mut diffs = vec![];
+    for diff in concurrently(server, shown_revs, |server, rev| async move {
+        server.commit_diff(&rev).await
+    })
+    .await
+    {
+        diffs.push(diff.unwrap_or_else(|| {
+            Err(ServerError::StickyProblem(ErrorDetails {
+                layer: ErrorLayer::ServerLayer,
+                message: "A commit's diff failed (panicked).".to_string(),
+            }))
+        })?);
+    }
+    let outline_requests: Vec<(String, String, String)> = diffs
+        .iter()
+        .flat_map(|diff| {
+            diff.files.iter().take(MAX_FILES).filter_map(|file| {
+                match (&diff.parent, file.status.as_str()) {
+                    (_, "binary") | (None, _) => None,
+                    (Some(parent), _) => {
+                        Some((parent.clone(), diff.rev.clone(), file.path.clone()))
+                    }
+                }
+            })
+        })
+        .collect();
+    let mut outlines: HashMap<(String, String), Option<OutlineDiff>> = HashMap::new();
+    let keys: Vec<(String, String)> = outline_requests
+        .iter()
+        .map(|(_, rev, path)| (rev.clone(), path.clone()))
+        .collect();
+    let fetched = concurrently(
+        server,
+        outline_requests,
+        |server, (parent, rev, path)| async move {
+            server
+                .outline_diff(&parent, &rev, &path, true)
+                .await
+                .ok()
+                .and_then(|value| serde_json::from_value::<OutlineDiff>(value).ok())
+        },
+    )
+    .await;
+    for (key, outline) in keys.into_iter().zip(fetched) {
+        outlines.insert(key, outline.flatten());
+    }
+    for (commit, diff) in try_push.stack.iter().zip(diffs) {
         let shown = rebased.get(&commit.rev).cloned();
-        let diff = server
-            .commit_diff(shown.as_deref().unwrap_or(&commit.rev))
-            .await?;
         let summary = diff.message.lines().next().unwrap_or("").to_string();
         let (bugs, phab) = message_refs(&summary, &diff.message);
         indices.push(json!(["rev", commit.rev]));
@@ -2471,14 +2562,9 @@ pub async fn review_view(
         let files_left_out = diff.files.len().saturating_sub(MAX_FILES);
         let mut files = vec![];
         for file in diff.files.into_iter().take(MAX_FILES) {
-            let outline = match (&diff.parent, file.status.as_str()) {
-                (_, "binary") | (None, _) => None,
-                (Some(parent), _) => server
-                    .outline_diff(parent, &diff.rev, &file.path, true)
-                    .await
-                    .ok()
-                    .and_then(|value| serde_json::from_value::<OutlineDiff>(value).ok()),
-            };
+            let outline = outlines
+                .remove(&(diff.rev.clone(), file.path.clone()))
+                .flatten();
             // (By the tree's path kinds' rules, for the files the indexed
             // revision doesn't have, ex: those the push adds.)
             let (path_kind, subsystem) = match server.path_facet_info(&file.path) {
@@ -2740,6 +2826,67 @@ pub async fn add_line_html(server: &(dyn AbstractServer + Send + Sync), view: &m
     // (The files earlier patches copied, by the path they copied, for the
     // summaries of the files later ones remove; see `RemovedSummary`.)
     let mut copied: HashMap<String, Vec<(usize, String)>> = HashMap::new();
+    // (Its files' texts and blames, concurrently (see `concurrently`), in the
+    // order the loop below asks for them, which is their blames' contexts'.)
+    let mut wanted: Vec<(String, String)> = vec![];
+    for patch in &view.patches {
+        let shown = patch.shown.clone().unwrap_or_else(|| patch.rev.clone());
+        for file in patch.files.iter().filter(|file| file.status != "binary") {
+            if file.status != "removed" {
+                wanted.push((shown.clone(), file.path.clone()));
+            }
+            if let (true, Some(parent)) = (file.status != "added", &patch.parent) {
+                let old_path = file.old_path.clone().unwrap_or_else(|| file.path.clone());
+                wanted.push((parent.clone(), old_path));
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    wanted.retain(|key| seen.insert(key.clone()));
+    let fetched = concurrently(server, wanted.clone(), |server, (rev, path)| async move {
+        server.rev_text(&rev, &path).await.ok().flatten()
+    })
+    .await;
+    for (key, text) in wanted.iter().cloned().zip(fetched) {
+        texts.insert(key, text.flatten());
+    }
+    // (And their lines, highlighted (see `formatted`), on blocking threads of
+    // their own, at most `REVIEW_CONCURRENCY` at once.)
+    let formats: HashMap<(String, String), Option<Vec<String>>> = {
+        use futures_util::stream::{self, StreamExt};
+        let jobs: Vec<((String, String), String)> = wanted
+            .iter()
+            .filter_map(|key| Some((key.clone(), texts.get(key)?.clone()?)))
+            .collect();
+        stream::iter(jobs.into_iter().map(|(key, text)| async move {
+            let path = key.1.clone();
+            let lines = tokio::task::spawn_blocking(move || formatted(&path, &text))
+                .await
+                .ok()
+                .flatten();
+            (key, lines)
+        }))
+        .buffer_unordered(REVIEW_CONCURRENCY)
+        .collect()
+        .await
+    };
+    let format_of = |rev: &str, path: &str, text: &Option<String>| -> Option<Vec<String>> {
+        match formats.get(&(rev.to_string(), path.to_string())) {
+            Some(lines) => lines.clone(),
+            None => text.as_deref().and_then(|text| formatted(path, text)),
+        }
+    };
+    let pages = concurrently(server, wanted.clone(), |server, (rev, path)| async move {
+        server.token_blame(&rev, &path).await.ok().flatten()
+    })
+    .await;
+    for (key, page) in wanted.into_iter().zip(pages) {
+        let page = page.flatten().map(|page| {
+            blame_infos.push(serde_json::to_value(&page.info).unwrap_or(Value::Null));
+            (blame_infos.len() - 1, page)
+        });
+        blames.insert(key, page);
+    }
     for (index, patch) in view.patches.iter_mut().enumerate() {
         let shown = patch.shown.clone().unwrap_or_else(|| patch.rev.clone());
         let parent = patch.parent.clone();
@@ -2847,8 +2994,11 @@ pub async fn add_line_html(server: &(dyn AbstractServer + Send + Sync), view: &m
                     .values()
                     .flat_map(|html| crate::abstract_server::sym_info::html_symbols(html)),
             );
-            let now_fmt = now_text.as_deref().and_then(|t| formatted(&file.path, t));
-            let then_fmt = then_text.as_deref().and_then(|t| formatted(&old_path, t));
+            let now_fmt = format_of(&shown, &file.path, &now_text);
+            let then_fmt = match &parent {
+                Some(parent) => format_of(parent, &old_path, &then_text),
+                None => then_text.as_deref().and_then(|t| formatted(&old_path, t)),
+            };
             // (Their blames.)
             let mut blame_of = async |rev: Option<&str>, path: &str| -> Option<usize> {
                 let rev = rev?;
