@@ -302,6 +302,18 @@ pub struct TreeConfigPaths {
     /// alone.
     #[serde(default)]
     pub try_import_workers: Option<usize>,
+    /// Where the tree's try pushes' imports go in the web server's queue of
+    /// them, which they share with the other trees' (but each history's run
+    /// beside the others'; see `try_import::next_job`): before those of trees
+    /// of lower priorities, among people's requests and among the imports
+    /// carried over from the previous index's web server (which go after
+    /// people's requests; see `try_import::TryImports::restore`), the same
+    /// priority's in the order they were asked for: 0 if it isn't set.  (Ex:
+    /// config8's phabricator, whose reviews' collaborators come first; asuth,
+    /// 2026-12-13: "the imports/rollovers should potentially be done as a
+    /// higher priority than firefox-try".)
+    #[serde(default)]
+    pub try_import_priority: Option<i32>,
     /// How many of the tree's try pushes' semantic analyses can run at a
     /// time, for a hook which imports them in phases (its history, then its
     /// semantic analysis; see `try_import::Phase`): 1 if it isn't set, each

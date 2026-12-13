@@ -938,6 +938,18 @@ struct State {
     /// Whether the pushes' semantic analyses which an earlier server left
     /// waiting are queued again (see `TryImports::resume_semantic`).
     resumed: bool,
+    /// The trees' import priorities (see `try_import_priority`), from the
+    /// config, once the imports run (see `TryImports::run`).
+    priorities: HashMap<String, i32>,
+}
+
+/// The tree `tree_name`'s try pushes' imports' priority in the queue (see
+/// `TreeConfigPaths::try_import_priority`): 0 if it isn't set.
+pub fn try_import_priority(cfg: &Config, tree_name: &str) -> i32 {
+    cfg.trees
+        .get(tree_name)
+        .and_then(|tree| tree.paths.try_import_priority)
+        .unwrap_or(0)
 }
 
 /// How many of the tree `tree_name`'s try pushes' semantic analyses can run
@@ -1385,22 +1397,29 @@ impl TryImports {
                     _ => {}
                 }
             }
-            // People's requests go before the restored imports, which go last.
-            let mut at = match limited {
-                true => state
+            // People's requests go before the restored imports, which go last;
+            // among each, a tree's before those of trees of lower priorities
+            // (see `try_import_priority`), the same priority's in order.
+            for job in &jobs {
+                state.failed.remove(job);
+                let priority = |tree: &str| state.priorities.get(tree).copied().unwrap_or(0);
+                let mine = priority(&job.tree);
+                let restored_start = state
                     .queue
                     .iter()
                     .position(|queued| state.restored.contains(queued))
-                    .unwrap_or(state.queue.len()),
-                false => state.queue.len(),
-            };
-            for job in &jobs {
-                state.failed.remove(job);
+                    .unwrap_or(state.queue.len());
+                let (start, end) = match limited {
+                    true => (0, restored_start),
+                    false => (restored_start, state.queue.len()),
+                };
+                let at = (start..end)
+                    .find(|&i| priority(&state.queue[i].tree) < mine)
+                    .unwrap_or(end);
                 if !limited {
                     state.restored.insert(job.clone());
                 }
                 state.queue.insert(at, job.clone());
-                at += 1;
             }
             jobs.len() - promoted.iter().filter(|job| jobs.contains(job)).count()
         };
@@ -1499,6 +1518,13 @@ impl TryImports {
         // (Once, those an earlier server left waiting.)
         let resume = {
             let mut state = self.state.lock().unwrap();
+            if state.priorities.is_empty() {
+                state.priorities = cfg
+                    .trees
+                    .keys()
+                    .map(|tree| (tree.clone(), try_import_priority(cfg, tree)))
+                    .collect();
+            }
             !std::mem::replace(&mut state.resumed, true)
         };
         if resume {
@@ -2492,6 +2518,56 @@ mod tests {
 
     /// People's requests go before the restored imports (and move theirs
     /// before them), which don't count toward the queue's limits.
+    #[test]
+    fn test_queue_priorities() {
+        // (A tree of a higher priority's imports go before a lower one's,
+        // among people's requests and among restored imports, which still go
+        // after people's requests; the same priority's in order.)
+        let imports = TryImports::default();
+        imports.state.lock().unwrap().priorities =
+            [("phabricator".to_string(), 10)].into_iter().collect();
+        let order = || {
+            let state = imports.state.lock().unwrap();
+            state
+                .queue
+                .iter()
+                .map(|job| format!("{}:{}", job.tree, job.rev))
+                .collect::<Vec<_>>()
+        };
+        let revs = |revs: &[&str]| revs.iter().map(|rev| rev.to_string()).collect::<Vec<_>>();
+        imports
+            .enqueue_jobs(
+                "firefox-try",
+                &revs(&["aaaaaaaaaaaa", "bbbbbbbbbbbb"]),
+                false,
+            )
+            .unwrap();
+        imports
+            .enqueue_jobs("phabricator", &revs(&["github/1", "github/2"]), false)
+            .unwrap();
+        imports
+            .enqueue("firefox-try", &revs(&["cccccccccccc"]))
+            .unwrap();
+        imports
+            .enqueue("phabricator", &revs(&["github/3"]))
+            .unwrap();
+        imports
+            .enqueue("firefox-try", &revs(&["dddddddddddd"]))
+            .unwrap();
+        assert_eq!(
+            order(),
+            vec![
+                "phabricator:github/3",
+                "firefox-try:cccccccccccc",
+                "firefox-try:dddddddddddd",
+                "phabricator:github/1",
+                "phabricator:github/2",
+                "firefox-try:aaaaaaaaaaaa",
+                "firefox-try:bbbbbbbbbbbb",
+            ]
+        );
+    }
+
     #[test]
     fn test_queue_order() {
         let imports = TryImports::default();
