@@ -8407,9 +8407,14 @@ textarea.monospace {
   color: var(--page-subtle-foreground);
 }
 
-/* A patch's commit message after its summary, which its heading has. */
-.tr-patch-message {
+/* A patch's commit message after its summary, which its heading has, under
+   its label (as its renames are; see try_review.rs's `patch_html`), quoted,
+   as it's the commit's. */
+.tr-patch-message-box {
   margin: 0.5em 0.5em 0;
+}
+.tr-patch-message {
+  margin: 0.2em 0 0;
   padding: 0.3em 0.75em;
   border-inline-start: 3px solid var(--page-border-color);
   white-space: pre-wrap;
@@ -8418,11 +8423,9 @@ textarea.monospace {
   overflow-y: auto;
 }
 /* A patch's renames, below its message (see try_review.rs's
-   `evolutions_html`). */
+   `evolutions_html`): the review's own, so not quoted as its message is. */
 .tr-patch-evolutions {
   margin: 0.5em 0.5em 0;
-  padding: 0.3em 0.75em;
-  border-inline-start: 3px solid var(--page-border-color);
 }
 .tr-evolutions-head {
   font-weight: 600;
@@ -8498,6 +8501,7 @@ textarea.monospace {
 }
 
 .tr-file-status,
+.tr-file-rivals,
 .tr-def-status,
 .tr-def-decl,
 .tr-def-replaces,
@@ -8908,12 +8912,27 @@ mark.tr-word-added {
 
 /* A changed line's indentation which the line it replaces doesn't have (see
    try_review.rs's `mark_change`): only its words' marks' tint, without their
-   underline (beneath nothing), as quiet as whitespace is. */
+   underline (beneath nothing), as quiet as whitespace is; as tall as its row
+   (an inline-block, of the row's line height, at its top), square, so that
+   consecutive lines' marks make one band, without strips of the rows' tint
+   between them (an inline mark's background is only as tall as its font). */
 mark.tr-indent-removed,
 mark.tr-indent-added {
+  display: inline-block;
+  vertical-align: top;
+  line-height: inherit;
   padding: 0;
   color: inherit;
-  border-radius: 2px;
+  border-radius: 0;
+}
+/* A blank line's phantom mark, between lines whose indentation is marked
+   (see try_review.rs's `INDENT_PHANTOM_CLASS`), which hovering over it, or
+   over a real mark of its side of its hunk, hides, to show that it isn't
+   there, as hovering over the coverage strip shows the code beneath it. */
+mark.tr-indent-phantom:hover,
+.then-code:has(mark.tr-indent-removed:not(.tr-indent-phantom):hover) mark.tr-indent-phantom,
+.now-code:has(mark.tr-indent-added:not(.tr-indent-phantom):hover) mark.tr-indent-phantom {
+  opacity: 0;
 }
 mark.tr-indent-removed {
   background: rgba(248, 81, 73, 0.16);
@@ -8962,28 +8981,16 @@ mark.tr-indent-added {
 }
 }
 
-/* A hovered changed line's block of changed lines, on both sides of its
-   hunk, and a hovered moved line's move's other lines (see try-review.js's
-   `addLineHover`), fainter than the line's own rows. */
-.tr-line.tr-hover-block {
-  background-image: linear-gradient(rgba(9, 105, 218, 0.07), rgba(9, 105, 218, 0.07));
-}
-@supports (color-scheme: dark) {
-@media (prefers-color-scheme: dark) {
-  .tr-line.tr-hover-block {
-    background-image: linear-gradient(rgba(88, 166, 255, 0.12), rgba(88, 166, 255, 0.12));
-  }
-}
-}
 /* The "Moved from", "Changed in" and "Removed in" groups of a hovered line. */
 .tr-group-lit {
   outline: 2px solid rgba(9, 105, 218, 0.55);
   outline-offset: 2px;
   border-radius: 3px;
 }
-/* The band joining a hovered changed line's block of changed lines across
-   the gap between its hunk's sides, when they're beside each other (see
-   try-review.js's `drawRibbon`). */
+/* The band joining a hovered changed line to its rows on the other side of
+   its hunk, across the gap between the sides, when they're beside each other
+   (see try-review.js's `drawRibbon`): the rows' hover tint (see
+   `.tr-line.tr-hover`), without an outline. */
 .try-review .then-now {
   position: relative;
 }
@@ -8996,9 +9003,8 @@ mark.tr-indent-added {
   pointer-events: none;
 }
 .tr-ribbon polygon {
-  fill: rgba(9, 105, 218, 0.12);
-  stroke: rgba(9, 105, 218, 0.45);
-  stroke-width: 1;
+  fill: rgba(0, 0, 0, 0.06);
+  stroke: none;
 }
 @supports (color-scheme: dark) {
 @media (prefers-color-scheme: dark) {
@@ -9006,8 +9012,7 @@ mark.tr-indent-added {
     outline-color: rgba(88, 166, 255, 0.6);
   }
   .tr-ribbon polygon {
-    fill: rgba(88, 166, 255, 0.16);
-    stroke: rgba(88, 166, 255, 0.5);
+    fill: rgba(255, 255, 255, 0.08);
   }
 }
 }
@@ -9252,9 +9257,24 @@ mark.tr-indent-added {
   text-decoration: none;
 }
 
+/* (A patch's and a group's, which start at the page's margin, at their
+   line's right end; see try_review.rs's `end_anchor_html`.) */
+.tr-hash.tr-hash-end {
+  right: 0.5em;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 0 0.3em;
+  background: var(--page-background);
+}
+.tr-group-head {
+  position: relative;
+}
+
 .tr-hunk-head:hover > .tr-hash,
 .tr-def-head:hover > .tr-hash,
 .tr-file-head:hover > .tr-hash,
+.tr-patch-head:hover > .tr-hash,
+.tr-group-head:hover > .tr-hash,
 .tr-hash:focus-visible {
   opacity: 1;
 }
@@ -9347,6 +9367,13 @@ mark.tr-indent-added {
 .tr-slicing figcaption,
 .tr-block figcaption {
   margin-bottom: 0.4em;
+}
+
+/* A patch group whose changes share nothing: only a line saying so, rather
+   than a diagram of a row of unconnected boxes (try_review.rs's
+   `slicing_html`). */
+.tr-slicing-none {
+  margin: 0.5em 0 1em;
 }
 
 /* A patch group's block diagram (try_review.rs's `block_html`): the classes
@@ -9526,6 +9553,17 @@ mark.tr-indent-added {
 
 .then-now-view[data-then-now="both"] .tr-other-side {
   display: none;
+}
+
+/* A "Moved from" group's row of the removed lines between its sources'
+   clusters which it doesn't show (see try_review.rs's
+   `moved_source_clusters`), and a whitespace-only move's line between its
+   excerpts (see `whitespace_move`), hatched as where a side has no lines. */
+.tr-moved-gap,
+.tr-moved-elided {
+  color: var(--page-subtle-foreground);
+  font-style: italic;
+  background-image: repeating-linear-gradient(135deg, transparent 0 4px, rgba(127, 127, 127, 0.14) 4px 8px);
 }
 
 /* A try review's rows asking for the lines before or after a hunk, and of

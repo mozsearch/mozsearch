@@ -45,6 +45,11 @@ const REMOVED_FILE_SUMMARY_LINES: u32 = 30;
 /// summary links (see `removed_summary_html`).
 const SUMMARY_PLACES: usize = 4;
 
+/// The most ranges of a removed file's lines which didn't go elsewhere past
+/// the first `SUMMARY_PLACES` whose link has them all (see
+/// `RemovedSummary::rest_beyond`).
+const MAX_REST_LINKED: usize = 200;
+
 /// A removed file's copy with all but at most this many of its lines (and
 /// at most 1% of them) has "all but N" of them (see `removed_summary_html`).
 const ALL_BUT_LINES: u32 = 10;
@@ -243,6 +248,20 @@ pub struct HunkLine {
     /// the line's tint says as much (see mozsearch.css's `tr-all-marked`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub all_marked: bool,
+    /// A changed line's lines on the other side of its change which have
+    /// words of its, by `mark_word_changes`'s diff of the change's words (for
+    /// a removed line, the added lines its words went to, by their new
+    /// numbers; for an added line, the removed lines its words came from, by
+    /// their old numbers), which are shown with it when it's hovered over (see
+    /// `side_html`; not kept).
+    #[serde(skip)]
+    pub pair_lines: Vec<u32>,
+    /// In a "Moved from" group's lines as they were, how many removed lines
+    /// before it, among those between the move's sources, aren't shown, as
+    /// they weren't moved there (see `moved_source_clusters`), which a row
+    /// says (see `side_html`; not kept).
+    #[serde(skip)]
+    pub gap_before: u32,
     /// Its tokens on each side, by who they are in the history (see
     /// `TokenRun`), and its HTML on each side before `mark_word_changes`'s
     /// marks, for `add_moved_lines` (see `add_line_html`; not kept).
@@ -1217,7 +1236,7 @@ pub struct ReviewView {
     pub block_sym_info: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ReviewPatch {
     /// Its part's id: `p:<rev>`.
     pub id: String,
@@ -1272,7 +1291,52 @@ pub struct ReviewFile {
     /// `RemovedSummary`; made by `add_line_html`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed: Option<RemovedSummary>,
+    /// If it's renamed, and its patch removes other files of its name, how
+    /// alike they are (see `add_rename_rivals`; not kept).
+    #[serde(skip)]
+    pub rivals: Option<RenameRivals>,
+    /// Its definitions in the file as it was (its outline diff's, with their
+    /// lines there; not declarations), as (first line, last line, pretty
+    /// name), for naming where lines moved from in it, if their hunk isn't in
+    /// one (ex: a removed file's one hunk; see `add_moved_lines`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub old_defs: Vec<(u32, u32, String)>,
+    /// If it's removed, and its patch renames another file to a file of its
+    /// name instead: that file's path, and how alike it is (see
+    /// `add_rename_rivals`; not kept).
+    #[serde(skip)]
+    pub rival_of: Option<(String, Rival)>,
 }
+
+/// A file of a rename (see `RenameRivals`): its path, its lines, and how alike
+/// the renamed file is (the share of their lines a line diff matches, of
+/// both's; see `similar::TextDiff::ratio`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rival {
+    pub path: String,
+    pub lines: usize,
+    pub alike: f32,
+}
+
+/// A rename whose patch removes other files of its name (ex: mozsearch's pull
+/// request 1161's Cargo.lock, renamed from
+/// scripts/web-analyze/wasm-css-analyzer/Cargo.lock, while it removes
+/// tools/Cargo.lock), whose choice of which file it renamed the diff made by
+/// their likeness (git's rename detection), for its heading to say how alike
+/// they are (asuth, 2026-12-12: "how similar those files were before the
+/// patch and also whether it's actually the case that the files were
+/// identical and so the choice of which is a rename and which is a deletion
+/// is arbitrary"): its lines, and the file it's renamed from's and the
+/// others' (at most `MAX_RENAME_RIVALS`, of at most `MAX_RIVAL_BYTES`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RenameRivals {
+    pub lines: usize,
+    pub from: Rival,
+    pub removed: Vec<Rival>,
+}
+
+const MAX_RENAME_RIVALS: usize = 4;
+const MAX_RIVAL_BYTES: usize = 4_000_000;
 
 impl ReviewFile {
     /// Whether it's summed up rather than shown (see `RemovedSummary`): it's
@@ -1324,6 +1388,25 @@ pub struct RemovedSummary {
     /// file).
     pub rest: Vec<(u32, u32)>,
     pub rest_more: usize,
+    /// Those more ranges (at most `MAX_REST_LINKED`), for one link to all of
+    /// them, and one to all of its known lines which didn't go elsewhere,
+    /// with the others (the file's page marks them all; asuth, 2026-12-12:
+    /// "it could be nice for "other 62 lines" to be a single link that marks
+    /// all of the regions at once").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rest_beyond: Vec<(u32, u32)>,
+    /// Its lines without tokens the history follows, so whose whereabouts
+    /// it doesn't know, which the summary counts too, so that it accounts
+    /// for all of its lines (asuth, 2026-12-13, of bug 1417837's
+    /// aboutReader.css, whose 62 such lines it didn't mention): its blank
+    /// lines, and its others (ex: a lone "}", whose punctuation the history
+    /// doesn't follow), with the first of those.
+    #[serde(default)]
+    pub blank_lines: u32,
+    #[serde(default)]
+    pub untracked_lines: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub untracked_example: Option<String>,
     /// Its known lines which are boilerplate (license headers and modelines,
     /// by the history's tokens' classes; see `boilerplate_lines`) and didn't
     /// go elsewhere, which the history only follows from file to file into
@@ -1488,6 +1571,10 @@ fn removed_summary(
         moves: vec![],
         rest: vec![],
         rest_more: 0,
+        rest_beyond: vec![],
+        blank_lines: 0,
+        untracked_lines: 0,
+        untracked_example: None,
         boilerplate: vec![],
         boilerplate_lines: 0,
     };
@@ -1505,6 +1592,15 @@ fn removed_summary(
         }
         summary.lines += 1;
         if line.then_tokens.is_empty() {
+            match line.text.trim() {
+                "" => summary.blank_lines += 1,
+                text => {
+                    summary.untracked_lines += 1;
+                    summary
+                        .untracked_example
+                        .get_or_insert_with(|| text.chars().take(40).collect());
+                }
+            }
             continue;
         }
         let mut elsewhere = false;
@@ -1558,6 +1654,12 @@ fn removed_summary(
     boilerplate_ranges.truncate(SUMMARY_PLACES);
     summary.boilerplate = boilerplate_ranges;
     summary.rest_more = rest.len().saturating_sub(SUMMARY_PLACES);
+    summary.rest_beyond = rest
+        .iter()
+        .skip(SUMMARY_PLACES)
+        .take(MAX_REST_LINKED)
+        .copied()
+        .collect();
     rest.truncate(SUMMARY_PLACES);
     summary.rest = rest;
     moves.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -2295,7 +2397,25 @@ fn review_file(
         hunks,
         truncated,
         removed: None,
+        rivals: None,
+        rival_of: None,
+        old_defs: outline.map(old_defs).unwrap_or_default(),
     }
+}
+
+/// An outline diff's definitions in its "from" file (not declarations), with
+/// their lines there, as `ReviewFile::old_defs` has them (of an outline diff
+/// of a file from a revision to itself, its lines).
+fn old_defs(outline: &OutlineDiff) -> Vec<(u32, u32, String)> {
+    outline
+        .entries
+        .iter()
+        .filter(|entry| !entry.decl)
+        .filter_map(|entry| {
+            let (first, last) = entry.from_lines.or(entry.lines)?;
+            Some((first, last, entry.pretty.clone()))
+        })
+        .collect()
 }
 
 /// The bugs and Phabricator revision a commit's message names.
@@ -2548,6 +2668,44 @@ pub async fn review_view(
     for (key, outline) in keys.into_iter().zip(fetched) {
         outlines.insert(key, outline.flatten());
     }
+    // (And the removed files' definitions as they were, whose outline diffs
+    // the history can't make, as it doesn't have them at the commit, from
+    // their outlines at its parent, for naming where lines moved from in
+    // them; see `ReviewFile::old_defs`.)
+    let removed_requests: Vec<(String, String, String)> = diffs
+        .iter()
+        .flat_map(|diff| {
+            diff.files
+                .iter()
+                .take(MAX_FILES)
+                .filter(|file| file.status == "removed")
+                .filter_map(|file| {
+                    Some((diff.rev.clone(), diff.parent.clone()?, file.path.clone()))
+                })
+        })
+        .collect();
+    let removed_keys: Vec<(String, String)> = removed_requests
+        .iter()
+        .map(|(rev, _, path)| (rev.clone(), path.clone()))
+        .collect();
+    let fetched = concurrently(
+        server,
+        removed_requests,
+        |server, (_, parent, path)| async move {
+            server
+                .outline_diff(&parent, &parent, &path, true)
+                .await
+                .ok()
+                .and_then(|value| serde_json::from_value::<OutlineDiff>(value).ok())
+                .map(|outline| old_defs(&outline))
+        },
+    )
+    .await;
+    let mut removed_defs: HashMap<(String, String), Vec<(u32, u32, String)>> = removed_keys
+        .into_iter()
+        .zip(fetched)
+        .filter_map(|(key, defs)| Some((key, defs.flatten()?)))
+        .collect();
     for (commit, diff) in try_push.stack.iter().zip(diffs) {
         let shown = rebased.get(&commit.rev).cloned();
         let summary = diff.message.lines().next().unwrap_or("").to_string();
@@ -2574,13 +2732,12 @@ pub async fn review_view(
                 _ if looks_like_test(&file.path) => ("test".to_string(), None),
                 _ => ("normal".to_string(), None),
             };
-            files.push(review_file(
-                &commit.rev,
-                file,
-                outline.as_ref(),
-                path_kind,
-                subsystem,
-            ));
+            let removed = removed_defs.remove(&(diff.rev.clone(), file.path.clone()));
+            let mut file = review_file(&commit.rev, file, outline.as_ref(), path_kind, subsystem);
+            if let (true, Some(defs)) = (file.old_defs.is_empty(), removed) {
+                file.old_defs = defs;
+            }
+            files.push(file);
         }
         patches.push(ReviewPatch {
             id: format!("p:{}", commit.rev),
@@ -2744,6 +2901,91 @@ fn row_code(row: &str) -> Option<String> {
 ///   patch's commit's, and its parent's), whose infos the view has
 ///   (`blame_infos`, for the page's `BLAME_INFOS`; see hyperblame.js).
 /// Remote servers have no files' texts or blame, so their lines are plain.
+/// Each renamed file's `RenameRivals`, if its patch removes other files of its
+/// name, and theirs `ReviewFile::rival_of`, by their texts (`texts`, by
+/// revision and path, as `add_line_html` has them).
+fn add_rename_rivals(
+    patches: &mut [ReviewPatch],
+    texts: &BTreeMap<(String, String), Option<String>>,
+) {
+    let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+    for patch in patches.iter_mut() {
+        let (Some(parent), shown) = (
+            patch.parent.clone(),
+            patch.shown.clone().unwrap_or_else(|| patch.rev.clone()),
+        ) else {
+            continue;
+        };
+        let text = |rev: &str, path: &str| -> Option<&str> {
+            texts
+                .get(&(rev.to_string(), path.to_string()))?
+                .as_deref()
+                .filter(|text| text.len() <= MAX_RIVAL_BYTES)
+        };
+        let alike = |old: &str, new: &str| -> f32 {
+            similar::TextDiff::configure()
+                .timeout(std::time::Duration::from_millis(500))
+                .diff_lines(old, new)
+                .ratio()
+        };
+        let mut found: Vec<(usize, RenameRivals)> = vec![];
+        for (f, file) in patch.files.iter().enumerate() {
+            let Some(old_path) = file.old_path.as_deref() else {
+                continue;
+            };
+            if file.status != "renamed" {
+                continue;
+            }
+            let removed: Vec<&ReviewFile> = patch
+                .files
+                .iter()
+                .filter(|other| {
+                    other.status == "removed"
+                        && other.path != old_path
+                        && name(&other.path) == name(&file.path)
+                })
+                .take(MAX_RENAME_RIVALS)
+                .collect();
+            if removed.is_empty() {
+                continue;
+            }
+            let (Some(new), Some(from)) = (text(&shown, &file.path), text(&parent, old_path))
+            else {
+                continue;
+            };
+            let rival = |path: &str, old: &str| Rival {
+                path: path.to_string(),
+                lines: old.lines().count(),
+                alike: alike(old, new),
+            };
+            found.push((
+                f,
+                RenameRivals {
+                    lines: new.lines().count(),
+                    from: rival(old_path, from),
+                    removed: removed
+                        .iter()
+                        .filter_map(|other| Some(rival(&other.path, text(&parent, &other.path)?)))
+                        .collect(),
+                },
+            ));
+        }
+        for (f, rivals) in found {
+            let renamed = patch.files[f].path.clone();
+            for rival in &rivals.removed {
+                if let Some(other) = patch
+                    .files
+                    .iter_mut()
+                    .find(|other| other.status == "removed" && other.path == rival.path)
+                {
+                    other.rival_of = Some((renamed.clone(), rival.clone()));
+                }
+            }
+            patch.files[f].rivals = Some(rivals);
+        }
+    }
+}
+
 pub async fn add_line_html(server: &(dyn AbstractServer + Send + Sync), view: &mut ReviewView) {
     async fn text(
         server: &(dyn AbstractServer + Send + Sync),
@@ -2870,6 +3112,7 @@ pub async fn add_line_html(server: &(dyn AbstractServer + Send + Sync), view: &m
         .collect()
         .await
     };
+    add_rename_rivals(&mut view.patches, &texts);
     let format_of = |rev: &str, path: &str, text: &Option<String>| -> Option<Vec<String>> {
         match formats.get(&(rev.to_string(), path.to_string())) {
             Some(lines) => lines.clone(),
@@ -3220,6 +3463,52 @@ const MOVED_MIN_TOKENS: u32 = 4;
 /// The most of a move's removed lines its popup shows.
 const MOVED_LINES: usize = 6;
 
+/// How many removed lines which aren't a move's sources (but blank ones) can
+/// be between two that are for them to be shown together, in one of its
+/// sources' clusters (see `moved_source_clusters`).
+const MOVED_SOURCE_GAP: usize = 8;
+
+/// The least share of a move's tokens that a cluster of its sources must have
+/// to be shown (see `moved_source_clusters`), but its biggest.
+const MOVED_SOURCE_SHARE: f64 = 0.1;
+
+/// The lines a move's lines got their tokens from (`tokens`, the counts by
+/// line, indices into a hunk's `lines`) which its "Moved from" group shows as
+/// they were: its sources, in clusters of lines with at most
+/// `MOVED_SOURCE_GAP` other removed lines (but blank ones) between them, of
+/// those with at least `MOVED_SOURCE_SHARE` of its tokens (and the biggest),
+/// each cluster's first and last.  So that a few tokens from far away (ex: a
+/// name from a line another move took, mozsearch's pull request 1161's
+/// scip-indexer.rs's `searchfox_path`) don't make it show all the removed
+/// lines between there and its other sources (114 there, before them).
+fn moved_source_clusters(lines: &[HunkLine], tokens: &BTreeMap<usize, u32>) -> Vec<(usize, usize)> {
+    let mut clusters: Vec<(usize, usize, u32)> = vec![];
+    for (&l, &n) in tokens {
+        if lines[l].kind != "-" {
+            continue;
+        }
+        match clusters.last_mut() {
+            Some((_, last, total))
+                if (*last + 1..l)
+                    .filter(|&i| lines[i].kind == "-" && !lines[i].text.trim().is_empty())
+                    .count()
+                    <= MOVED_SOURCE_GAP =>
+            {
+                *last = l;
+                *total += n;
+            }
+            _ => clusters.push((l, l, n)),
+        }
+    }
+    let all: u32 = clusters.iter().map(|(_, _, n)| n).sum();
+    let biggest = clusters.iter().map(|(_, _, n)| *n).max().unwrap_or(0);
+    clusters
+        .into_iter()
+        .filter(|&(_, _, n)| n == biggest || f64::from(n) >= MOVED_SOURCE_SHARE * f64::from(all))
+        .map(|(first, last, _)| (first, last))
+        .collect()
+}
+
 /// Marks the lines `patch` moved (see `HunkLine::moved`), into `moved`: its
 /// added lines most of whose tokens (`MOVED_SHARE`) were lines it removes in
 /// another hunk or file, by who the tokens are in the history (their commit,
@@ -3367,7 +3656,8 @@ fn add_moved_lines(
         from: (usize, usize),
         first: usize,
         last: usize,
-        sources: BTreeSet<usize>,
+        /// Its source lines, and how many of its tokens each gave.
+        sources: BTreeMap<usize, u32>,
         tokens: u32,
     }
     impl Group {
@@ -3375,7 +3665,7 @@ fn add_moved_lines(
             self.last = l;
             for (at, tokens) in lines {
                 if (at.0, at.1) == self.from {
-                    self.sources.insert(at.2);
+                    *self.sources.entry(at.2).or_default() += tokens;
                     self.tokens += tokens;
                 }
             }
@@ -3423,7 +3713,7 @@ fn add_moved_lines(
                             from: hunk_at,
                             first: l,
                             last: l,
-                            sources: BTreeSet::new(),
+                            sources: BTreeMap::new(),
                             tokens: 0,
                         };
                         group.add(l, lines);
@@ -3445,19 +3735,46 @@ fn add_moved_lines(
     for group in groups {
         let from_file = &patch.files[group.from.0];
         let from_hunk = &from_file.hunks[group.from.1];
-        let (Some(&first), Some(&last)) = (group.sources.first(), group.sources.last()) else {
+        // (Its sources' clusters, and the removed lines between them which
+        // aren't shown, which a row says; see `moved_source_clusters`.)
+        let clusters = moved_source_clusters(&from_hunk.lines, &group.sources);
+        if clusters.is_empty() {
             continue;
-        };
-        let was: Vec<HunkLine> = from_hunk.lines[first..=last]
-            .iter()
-            .filter(|line| line.kind == "-")
-            .map(|line| HunkLine {
-                kind: "-".to_string(),
-                old: line.old,
-                text: line.text.clone(),
-                then_html: line.then_plain.clone(),
-                then_blame: line.then_blame.clone(),
-                ..Default::default()
+        }
+        let mut was: Vec<HunkLine> = vec![];
+        for (c, &(first, last)) in clusters.iter().enumerate() {
+            let gap = match c {
+                0 => 0,
+                _ => from_hunk.lines[clusters[c - 1].1 + 1..first]
+                    .iter()
+                    .filter(|line| line.kind == "-")
+                    .count() as u32,
+            };
+            let mut cluster: Vec<HunkLine> = from_hunk.lines[first..=last]
+                .iter()
+                .filter(|line| line.kind == "-")
+                .map(|line| HunkLine {
+                    kind: "-".to_string(),
+                    old: line.old,
+                    text: line.text.clone(),
+                    then_html: line.then_plain.clone(),
+                    then_blame: line.then_blame.clone(),
+                    ..Default::default()
+                })
+                .collect();
+            if let Some(line) = cluster.first_mut() {
+                line.gap_before = gap;
+            }
+            was.extend(cluster);
+        }
+        let shown_sources: BTreeSet<usize> = group
+            .sources
+            .keys()
+            .copied()
+            .filter(|&l| {
+                clusters
+                    .iter()
+                    .any(|&(first, last)| first <= l && l <= last)
             })
             .collect();
         // (Its moved lines say so here too, and the blank lines between
@@ -3489,13 +3806,33 @@ fn add_moved_lines(
             .old_path
             .clone()
             .unwrap_or_else(|| from_file.path.clone());
-        let def = from_hunk.def.as_deref().and_then(|id| {
-            from_file
-                .defs
-                .iter()
-                .find(|def| def.id == id)
-                .map(|def| def.pretty.clone())
-        });
+        // (Its hunk's definition, else the innermost of the file's as it was
+        // which has its lines, ex: a removed file's, whose one hunk is in
+        // none; asuth, 2026-12-13: "providing the name of the enclosing
+        // function/method that it was moved from ... could be quite useful",
+        // as to whether it's really a move.)
+        let (was_first, was_last) = (
+            was.iter().filter_map(|line| line.old).min().unwrap_or(0),
+            was.iter().filter_map(|line| line.old).max().unwrap_or(0),
+        );
+        let def = from_hunk
+            .def
+            .as_deref()
+            .and_then(|id| {
+                from_file
+                    .defs
+                    .iter()
+                    .find(|def| def.id == id)
+                    .map(|def| def.pretty.clone())
+            })
+            .or_else(|| {
+                from_file
+                    .old_defs
+                    .iter()
+                    .filter(|(first, last, _)| *first <= was_first && was_last <= *last)
+                    .min_by_key(|(first, last, _)| last - first)
+                    .map(|(_, _, pretty)| pretty.clone())
+            });
         // (A file summed up rather than shown has its summary's element, in
         // its first hunk's section; see `RemovedSummary`.)
         let summarized = from_file.summarized();
@@ -3544,8 +3881,7 @@ fn add_moved_lines(
         let moved_lines: Vec<usize> = (group.first..=group.last)
             .filter(|l| is_moved(*l))
             .collect();
-        let from_lines: BTreeSet<usize> = group
-            .sources
+        let from_lines: BTreeSet<usize> = shown_sources
             .iter()
             .copied()
             .filter(|&l| from_hunk.lines[l].kind == "-")
@@ -5004,6 +5340,17 @@ fn element_id(part: &str, section: Section) -> String {
 /// a hunk's, to share it),
 /// or to go to it, a history entry, after which the page's URL is the
 /// link's (for Back and Forward, or to copy it from the URL bar).
+/// `anchor_html`'s link, for a heading without room on its left (a patch's
+/// or a group's, which start at the page's margin): at its line's right end
+/// (see mozsearch.css's `.tr-hash-end`).
+fn end_anchor_html(element: &str, what: &str) -> String {
+    format!(
+        r##"<a class="tr-hash tr-hash-end" href="#{element}" title="A link to this {what}" aria-label="Link to this {what}">#</a>"##,
+        element = escape(element),
+        what = what,
+    )
+}
+
 fn anchor_html(element: &str, what: &str) -> String {
     format!(
         r##"<a class="tr-hash" href="#{element}" title="A link to this {what}" aria-label="Link to this {what}">#</a>"##,
@@ -5022,6 +5369,13 @@ pub const WORD_ADDED_CLASS: &str = "tr-word-added";
 /// line's.
 pub const INDENT_REMOVED_CLASS: &str = "tr-indent-removed";
 pub const INDENT_ADDED_CLASS: &str = "tr-indent-added";
+
+/// The class of a blank line's mark of indentation (with one of those), which
+/// it doesn't have, among lines whose indentation is marked: as wide as the
+/// narrower of theirs before and after it, so that their marks don't have a
+/// gap (a distracting artifact; asuth, 2026-12-12), which hovering over it
+/// (or them) hides, and whose title says so (see mozsearch.css).
+pub const INDENT_PHANTOM_CLASS: &str = "tr-indent-phantom";
 
 /// The least share of a change's words (but whitespace) which both of its
 /// sides have, of those of the side with fewer, for its words to be marked
@@ -5071,6 +5425,10 @@ pub fn mark_word_changes(lines: &mut [HunkLine]) {
 fn mark_change(lines: &mut [HunkLine], removed: usize) {
     use crate::cmd_pipeline::highlight::{html_text, mark_html};
     use crate::file_format::chunked_gzip::LONG_LINE_NOTE;
+
+    for line in lines.iter_mut() {
+        line.pair_lines.clear();
+    }
 
     // Each side's lines' HTML (or their text, escaped) and text, and their
     // words, each with its line and its byte range in it (each line's end
@@ -5129,6 +5487,30 @@ fn mark_change(lines: &mut [HunkLine], removed: usize) {
         .collect();
     let ops = similar::capture_diff_slices(similar::Algorithm::Patience, &old, &new);
     let is_changed = absorbed_changes(&ops, &old, &new);
+
+    // (Each line's lines on the other side which have its words, by the words
+    // the diff matched, but whitespace and lines' ends, whether or not they
+    // share enough to be marked; see `HunkLine::pair_lines`.)
+    let mut pairs: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for op in ops.iter().filter(|op| op.tag() == similar::DiffTag::Equal) {
+        for (o, n) in op.old_range().zip(op.new_range()) {
+            if !old[o].trim().is_empty() && old[o] != "\n" {
+                pairs.insert((old_words[o].0, new_words[n].0));
+            }
+        }
+    }
+    for (o, n) in pairs {
+        if let Some(number) = lines[removed + n].new {
+            lines[o].pair_lines.push(number);
+        }
+        if let Some(number) = lines[o].old {
+            lines[removed + n].pair_lines.push(number);
+        }
+    }
+    for line in lines.iter_mut() {
+        line.pair_lines.sort_unstable();
+        line.pair_lines.dedup();
+    }
 
     // (Whether they share enough to be marked.)
     let count_words = |words: &[&str]| words.iter().filter(|word| !word.trim().is_empty()).count();
@@ -5216,7 +5598,51 @@ fn mark_change(lines: &mut [HunkLine], removed: usize) {
             }
         }
     }
+    // (A blank line's phantom mark, between lines with marks of their
+    // indentation from its start; see `INDENT_PHANTOM_CLASS`.)
+    let phantoms = |texts: &[(String, String)], indents: &[Option<std::ops::Range<usize>>]| {
+        let width = |j: usize| {
+            indents[j]
+                .as_ref()
+                .filter(|range| range.start == 0)
+                .map(|range| texts[j].1[range.clone()].chars().count())
+        };
+        (0..texts.len())
+            .map(|i| {
+                if !texts[i].1.is_empty() || indents[i].is_some() {
+                    return 0;
+                }
+                let before = (0..i).rev().find(|&j| !texts[j].1.trim().is_empty());
+                let after = (i + 1..texts.len()).find(|&j| !texts[j].1.trim().is_empty());
+                match (before.and_then(width), after.and_then(width)) {
+                    (Some(a), Some(b)) => a.min(b),
+                    _ => 0,
+                }
+            })
+            .collect::<Vec<usize>>()
+    };
+    let old_phantoms = phantoms(&old_texts, &old_indents);
+    let new_phantoms = phantoms(&new_texts, &new_indents);
     for (index, line) in lines.iter_mut().enumerate() {
+        let phantom = match index < removed {
+            true => old_phantoms[index],
+            false => new_phantoms[index - removed],
+        };
+        if phantom > 0 {
+            let (class, what, html) = match index < removed {
+                true => (INDENT_REMOVED_CLASS, "removal", &mut line.then_html),
+                false => (INDENT_ADDED_CLASS, "addition", &mut line.now_html),
+            };
+            *html = Some(format!(
+                r#"<mark class="{} {}" title="This is a blank line and has no whitespace, so this {} marker is conceptual and displayed to avoid creating a distracting visual artifact.">{}</mark>{}"#,
+                class,
+                INDENT_PHANTOM_CLASS,
+                what,
+                " ".repeat(phantom),
+                html.as_deref().unwrap_or("")
+            ));
+            continue;
+        }
         let (texts, marks, indent_mark, class, indent_class, html) = match index < removed {
             true => (
                 &old_texts,
@@ -5366,9 +5792,10 @@ fn absorbed_changes(ops: &[similar::DiffOp], old: &[&str], new: &[&str]) -> Vec<
 /// `addLineHover`).  And each row's counterpart on the other side (`other`,
 /// the other side's key): a kept line's (`data-pair`, its key), or for a
 /// changed line (and the marker of the other side's changed lines), its
-/// block of changed lines (`data-pair-block`, the same on both sides), which
-/// the page shows with it, and joins across the sides when they're beside
-/// each other.
+/// block of changed lines (`data-pair-block`, the same on both sides), and
+/// the lines there which have its words (`data-pair-lines`, their keys; see
+/// `HunkLine::pair_lines`), which the page shows with it, joined across the
+/// sides when they're beside each other (or, without those, to the block).
 fn side_html(lines: &[HunkLine], then: bool, key: &str, other_key: &str) -> String {
     let mut html = String::new();
     // (Where the other side has lines this one doesn't, a marker saying how
@@ -5406,6 +5833,16 @@ fn side_html(lines: &[HunkLine], then: bool, key: &str, other_key: &str) -> Stri
         if other > 0 {
             html.push_str(&marker(other, other_block));
             other = 0;
+        }
+        // (In a "Moved from" group, the removed lines between its sources'
+        // clusters which it doesn't show; see `moved_source_clusters`.)
+        if then && line.gap_before > 0 {
+            html.push_str(&format!(
+                r#"<div role="row" class="source-line-with-number tr-line tr-moved-gap" data-pair-block="{}"><div role="cell" class="tr-blame"></div><span class="tr-lno"></span><code role="cell" class="tr-text">&#x22EF; {} removed line{} not moved here &#x22EF;</code></div>"#,
+                block,
+                line.gap_before,
+                if line.gap_before == 1 { "" } else { "s" }
+            ));
         }
         let (number, class) = match (then, line.kind.as_str(), line.all_marked) {
             (true, "-", false) => (line.old, " tr-removed"),
@@ -5482,7 +5919,17 @@ fn side_html(lines: &[HunkLine], then: bool, key: &str, other_key: &str) -> Stri
             false => line.old,
         };
         match (changed, other_number) {
-            (true, _) => data_line.push_str(&format!(r#" data-pair-block="{}""#, block)),
+            (true, _) => {
+                data_line.push_str(&format!(r#" data-pair-block="{}""#, block));
+                if !line.pair_lines.is_empty() {
+                    let keys: Vec<String> = line
+                        .pair_lines
+                        .iter()
+                        .map(|n| escape(&line_key(other_key, *n)).to_string())
+                        .collect();
+                    data_line.push_str(&format!(r#" data-pair-lines="{}""#, keys.join(" ")));
+                }
+            }
             (false, Some(n)) => data_line.push_str(&format!(
                 r#" data-pair="{}""#,
                 escape(&line_key(other_key, n))
@@ -5896,23 +6343,294 @@ fn moved_html(
             ));
             continue;
         }
-        let how = match squeezed(&was) == squeezed(&is) {
-            true => ", with only whitespace changes",
-            false => "",
+        let pair_html = |lines: &[HunkLine]| {
+            format!(
+                r#"<div class="then-now"><div {then_attrs}>{then}</div><div class="file now-code" role="table" data-sym-info="patched">{now}</div></div>"#,
+                then_attrs = then_attrs,
+                then = side_html(lines, true, &then_key, &now_key),
+                now = side_html(lines, false, &now_key, &then_key),
+            )
         };
+        // (Only whitespace changes: summed up, with the lines whose change
+        // isn't the one most of them have, if any, and their context; see
+        // `whitespace_move`.)
+        if squeezed(&was) == squeezed(&is) {
+            let summary = whitespace_move(&group.lines);
+            let head = |how: &str| {
+                format!(
+                    r#"<div class="tr-moved-head">Moved from {place}{def}, {how}</div>"#,
+                    place = place,
+                    def = def,
+                    how = how
+                )
+            };
+            match (summary.change, summary.excerpts.is_empty()) {
+                (Some(change), true) => html.push_str(&format!(
+                    r#"<div class="tr-moved-group tr-moved-unchanged" data-moved-group="{index}">{head}</div>"#,
+                    index = group.from_index,
+                    head = head(&format!(
+                        "with only a uniform whitespace change, {}{}.",
+                        change,
+                        summary.blank
+                    )),
+                )),
+                // (No change of their indentation, nor elsewhere in them:
+                // only blank lines', or whitespace's at their ends.)
+                (None, true) => html.push_str(&format!(
+                    r#"<div class="tr-moved-group tr-moved-unchanged" data-moved-group="{index}">{head}</div>"#,
+                    index = group.from_index,
+                    head = head(&match summary.blank.strip_prefix(", and ") {
+                        Some(blank) => format!("with only {}.", blank),
+                        None => "with only whitespace changes at its lines' ends.".to_string(),
+                    }),
+                )),
+                (change, _) => {
+                    let mut excerpts = String::new();
+                    for (e, (lines, skipped)) in summary.excerpts.iter().enumerate() {
+                        if *skipped > 0 {
+                            excerpts.push_str(&format!(
+                                r#"<div class="tr-moved-elided">&#x22EF; {} line{} {} &#x22EF;</div>"#,
+                                skipped,
+                                if *skipped == 1 { "" } else { "s" },
+                                match (&change, e) {
+                                    (Some(_), _) => "changed as most of them are",
+                                    (None, _) => "with no change but blank lines",
+                                }
+                            ));
+                        }
+                        excerpts.push_str(&pair_html(lines));
+                    }
+                    if summary.after > 0 {
+                        excerpts.push_str(&format!(
+                            r#"<div class="tr-moved-elided">&#x22EF; {} more line{} &#x22EF;</div>"#,
+                            summary.after,
+                            if summary.after == 1 { "" } else { "s" }
+                        ));
+                    }
+                    let how = match &change {
+                        Some(change) => format!(
+                            "with only whitespace changes, most of them {}{}, but these excerpts diverge from that, as it was there and as it is here:",
+                            change, summary.blank
+                        ),
+                        None => format!(
+                            "with only whitespace changes{}, as it was there and as it is here (where they're in its lines):",
+                            summary.blank
+                        ),
+                    };
+                    html.push_str(&format!(
+                        r#"<div class="tr-moved-group" data-moved-group="{index}">{head}{excerpts}</div>"#,
+                        index = group.from_index,
+                        head = head(&how),
+                        excerpts = excerpts,
+                    ));
+                }
+            }
+            continue;
+        }
         html.push_str(&format!(
-            r##"<div class="tr-moved-group" data-moved-group="{index}"><div class="tr-moved-head">Moved from {place}{def}{how}, as it was there and as it is here:</div><div class="then-now"><div {then_attrs}>{then}</div><div class="file now-code" role="table" data-sym-info="patched">{now}</div></div></div>"##,
+            r##"<div class="tr-moved-group" data-moved-group="{index}"><div class="tr-moved-head">Moved from {place}{def}, as it was there and as it is here:</div>{pair}</div>"##,
             index = group.from_index,
-            how = how,
             place = place,
             def = def,
-            then_attrs = then_attrs,
-            then = side_html(&group.lines, true, &then_key, &now_key),
-            now = side_html(&group.lines, false, &now_key, &then_key),
+            pair = pair_html(&group.lines),
         ));
     }
     html.push_str("</div>");
     html
+}
+
+/// How a moved line's indentation changed on the way (see `whitespace_move`):
+/// not at all, by whitespace added (at its end) or removed, its tabs replaced
+/// by so many spaces each (or so many spaces by a tab), or otherwise (or
+/// whitespace changed past its indentation).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum IndentChange {
+    Same,
+    Added(String),
+    Removed(String),
+    TabsToSpaces(usize),
+    SpacesToTabs(usize),
+    Other,
+}
+
+impl IndentChange {
+    fn of(old: &str, new: &str) -> IndentChange {
+        let (old_rest, new_rest) = (old.trim_start(), new.trim_start());
+        if old_rest.trim_end() != new_rest.trim_end() {
+            return IndentChange::Other;
+        }
+        let old_indent = &old[..old.len() - old_rest.len()];
+        let new_indent = &new[..new.len() - new_rest.len()];
+        let all = |text: &str, c: char| !text.is_empty() && text.chars().all(|each| each == c);
+        if old_indent == new_indent {
+            IndentChange::Same
+        } else if let Some(added) = new_indent.strip_prefix(old_indent) {
+            IndentChange::Added(added.to_string())
+        } else if let Some(removed) = old_indent.strip_prefix(new_indent) {
+            IndentChange::Removed(removed.to_string())
+        } else if all(old_indent, '\t')
+            && all(new_indent, ' ')
+            && new_indent.len() % old_indent.len() == 0
+        {
+            IndentChange::TabsToSpaces(new_indent.len() / old_indent.len())
+        } else if all(old_indent, ' ')
+            && all(new_indent, '\t')
+            && old_indent.len() % new_indent.len() == 0
+        {
+            IndentChange::SpacesToTabs(old_indent.len() / new_indent.len())
+        } else {
+            IndentChange::Other
+        }
+    }
+
+    /// Whether a line's change is this one, as a line without indentation
+    /// keeps none when its tabs become spaces.
+    fn fits(&self, line: &IndentChange, old: &str) -> bool {
+        self == line
+            || (matches!(
+                self,
+                IndentChange::TabsToSpaces(_) | IndentChange::SpacesToTabs(_)
+            ) && *line == IndentChange::Same
+                && !old.starts_with(char::is_whitespace))
+    }
+
+    /// Its description, ex: "indenting its non-blank lines by 4 more spaces".
+    fn describe(&self) -> Option<String> {
+        let whitespace = |text: &str, more: &str| {
+            let n = text.chars().count();
+            let what = match (
+                text.chars().all(|c| c == ' '),
+                text.chars().all(|c| c == '\t'),
+            ) {
+                (true, _) => "space",
+                (_, true) => "tab",
+                _ => "whitespace character",
+            };
+            format!("{} {}{}{}", n, more, what, if n == 1 { "" } else { "s" })
+        };
+        match self {
+            IndentChange::Added(added) => Some(format!(
+                "indenting its non-blank lines by {}",
+                whitespace(added, "more ")
+            )),
+            IndentChange::Removed(removed) => Some(format!(
+                "unindenting its non-blank lines by {}",
+                whitespace(removed, "")
+            )),
+            IndentChange::TabsToSpaces(n) => Some(format!(
+                "replacing its indentation's tabs by {} space{} each",
+                n,
+                if *n == 1 { "" } else { "s" }
+            )),
+            IndentChange::SpacesToTabs(n) => Some(format!(
+                "replacing each {} space{} of its indentation by a tab",
+                n,
+                if *n == 1 { "" } else { "s" }
+            )),
+            IndentChange::Same | IndentChange::Other => None,
+        }
+    }
+}
+
+/// The lines of context around a whitespace-only move's lines whose change
+/// isn't the one most of them have (see `whitespace_move`).
+const WHITESPACE_EXCERPT_CONTEXT: usize = 8;
+
+/// A "Moved from" group's sum of its whitespace-only changes (see
+/// `whitespace_move`).
+struct WhitespaceMove {
+    /// The change most of its non-blank lines have, described, if it's a
+    /// change of their indentation.
+    change: Option<String>,
+    /// How many blank lines it adds or removes, described (ex: ", and 2
+    /// blank lines removed"), if any.
+    blank: String,
+    /// Its excerpts: the lines (as the group's are, removed then added)
+    /// around those whose change isn't that one, with `WHITESPACE_EXCERPT_CONTEXT`
+    /// lines of context, and how many of its non-blank lines are between it
+    /// and the excerpt before.
+    excerpts: Vec<(Vec<HunkLine>, usize)>,
+    /// How many of its non-blank lines are after the last excerpt.
+    after: usize,
+}
+
+/// A whitespace-only move's `lines` (a "Moved from" group's: its removed
+/// lines then its added ones, whose non-blank lines, in order, have the same
+/// words) summed up (asuth, 2026-12-12, of bug 1982404's 1,300 lines of
+/// mochitest.yml moved and re-indented, shown again in full): the change most
+/// of their indentations have, and excerpts of the lines whose changes
+/// aren't it, with their context (all of them, if there's no such change).
+fn whitespace_move(lines: &[HunkLine]) -> WhitespaceMove {
+    let non_blank = |kind: &str| -> Vec<usize> {
+        (0..lines.len())
+            .filter(|&i| lines[i].kind == kind && !lines[i].text.trim().is_empty())
+            .collect()
+    };
+    let (was, is) = (non_blank("-"), non_blank("+"));
+    let count = |kind: &str| lines.iter().filter(|line| line.kind == kind).count();
+    let blank = |kind: &str, n: usize| count(kind) - n;
+    let blank = match (blank("-", was.len()), blank("+", is.len())) {
+        (old, new) if new > old => format!(
+            ", and {} blank line{} added",
+            new - old,
+            if new - old == 1 { "" } else { "s" }
+        ),
+        (old, new) if old > new => format!(
+            ", and {} blank line{} removed",
+            old - new,
+            if old - new == 1 { "" } else { "s" }
+        ),
+        _ => String::new(),
+    };
+    let changes: Vec<IndentChange> = was
+        .iter()
+        .zip(&is)
+        .map(|(&o, &n)| IndentChange::of(&lines[o].text, &lines[n].text))
+        .collect();
+    let mut counts: HashMap<&IndentChange, usize> = HashMap::new();
+    for change in &changes {
+        *counts.entry(change).or_default() += 1;
+    }
+    let most = counts
+        .into_iter()
+        .filter(|(change, _)| change.describe().is_some())
+        .max_by_key(|&(change, n)| (n, format!("{:?}", change)))
+        .map(|(change, _)| change.clone());
+    let diverging: Vec<usize> = (0..changes.len())
+        .filter(|&k| match &most {
+            Some(most) => !most.fits(&changes[k], &lines[was[k]].text),
+            None => changes[k] != IndentChange::Same,
+        })
+        .collect();
+    // (Their windows of context, merged where they touch.)
+    let mut windows: Vec<(usize, usize)> = vec![];
+    for k in diverging {
+        let (first, last) = (
+            k.saturating_sub(WHITESPACE_EXCERPT_CONTEXT),
+            (k + WHITESPACE_EXCERPT_CONTEXT).min(changes.len() - 1),
+        );
+        match windows.last_mut() {
+            Some((_, end)) if first <= *end + 1 => *end = last,
+            _ => windows.push((first, last)),
+        }
+    }
+    let mut excerpts = vec![];
+    let mut next = 0;
+    for &(first, last) in &windows {
+        let mut excerpt: Vec<HunkLine> = lines[was[first]..=was[last]].to_vec();
+        excerpt.extend_from_slice(&lines[is[first]..=is[last]]);
+        excerpts.push((excerpt, first - next));
+        next = last + 1;
+    }
+    WhitespaceMove {
+        change: most.as_ref().and_then(IndentChange::describe),
+        blank,
+        after: match windows.is_empty() {
+            true => 0,
+            false => changes.len() - next,
+        },
+        excerpts,
+    }
 }
 
 /// Where a hunk's removed lines moved to (see `add_moved_lines`), below it:
@@ -6109,8 +6827,20 @@ fn removed_summary_html(
             and_list(&places)
         ));
     }
-    // (Line ranges, each a link to them in the file as it was.)
-    let range_links = |ranges: &[(u32, u32)], more: usize| -> String {
+    // (Line ranges, as a link's fragment, which the file's page marks.)
+    let fragment = |ranges: &[(u32, u32)]| -> String {
+        ranges
+            .iter()
+            .map(|&(first, last)| match first == last {
+                true => first.to_string(),
+                false => format!("{}-{}", first, last),
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    // (Line ranges, each a link to them in the file as it was, and those
+    // past them, `beyond`, all in one.)
+    let range_links = |ranges: &[(u32, u32)], more: usize, beyond: &[(u32, u32)]| -> String {
         let mut links: Vec<String> = ranges
             .iter()
             .map(|&(first, last)| {
@@ -6129,11 +6859,15 @@ fn removed_summary_html(
             })
             .collect();
         if more > 0 {
-            links.push(format!(
+            let text = format!(
                 "{} more {}",
                 more,
                 if more == 1 { "place" } else { "places" }
-            ));
+            );
+            links.push(match beyond.is_empty() {
+                true => text,
+                false => format!(r#"<a href="{}#{}">{}</a>"#, was, fragment(beyond), text),
+            });
         }
         and_list(&links)
     };
@@ -6143,7 +6877,7 @@ fn removed_summary_html(
     if summary.boilerplate_lines > 0 && summary.elsewhere > 0 {
         html.push_str(&format!(
             "<p>Its license header ({}) stays its own: the history only follows license headers and modelines from file to file into verbatim copies, as so many unrelated files share them.</p>",
-            range_links(&summary.boilerplate, 0)
+            range_links(&summary.boilerplate, 0, &[])
         ));
     }
     if summary.known > 0 {
@@ -6154,16 +6888,64 @@ fn removed_summary_html(
                 false => "<p>Neither its copies nor the patch's other files have its lines.</p>",
             });
         } else if rest > 0 {
-            html.push_str(&format!(
-                "<p>Its other {} {} go elsewhere: {}.</p>",
+            // ("Its other N lines" links to them all, if there's more than
+            // one range of them.)
+            let all: Vec<(u32, u32)> = summary
+                .rest
+                .iter()
+                .chain(&summary.rest_beyond)
+                .copied()
+                .collect();
+            let other = format!(
+                "other {} {}",
                 thousands(rest),
-                if rest == 1 {
-                    "line didn't"
-                } else {
-                    "lines didn't"
+                if rest == 1 { "line" } else { "lines" }
+            );
+            html.push_str(&format!(
+                "<p>Its {} didn't go elsewhere: {}.</p>",
+                match all.len() > 1 {
+                    true => format!(r#"<a href="{}#{}">{}</a>"#, was, fragment(&all), other),
+                    false => other,
                 },
-                range_links(&summary.rest, summary.rest_more)
+                range_links(&summary.rest, summary.rest_more, &summary.rest_beyond)
             ));
+        }
+        // (And its lines whose whereabouts the history doesn't know, so that
+        // all of its lines are accounted for.)
+        let (blank, untracked) = (summary.blank_lines, summary.untracked_lines);
+        let example = summary
+            .untracked_example
+            .as_deref()
+            .map(|text| format!(", ex: <code>{}</code>", escape(text)))
+            .unwrap_or_default();
+        let n = blank + untracked;
+        let other = format!(
+            "Its remaining {} {}",
+            thousands(n),
+            if n == 1 { "line" } else { "lines" }
+        );
+        let are = if n == 1 { "is" } else { "are" };
+        let have = if n == 1 { "has" } else { "have" };
+        match (blank, untracked) {
+            (0, 0) => {}
+            (_, 0) => html.push_str(&format!("<p>{} {} blank.</p>", other, are)),
+            (0, _) => html.push_str(&format!(
+                "<p>{} {} no tokens the history follows{}, so where they went isn't known.</p>",
+                other,
+                have,
+                summary
+                    .untracked_example
+                    .as_deref()
+                    .map(|text| format!(" (ex: <code>{}</code>)", escape(text)))
+                    .unwrap_or_default()
+            )),
+            (blank, untracked) => html.push_str(&format!(
+                "<p>{} are blank ({}) or have no tokens the history follows ({}{}), so where they went isn't known.</p>",
+                other,
+                thousands(blank),
+                thousands(untracked),
+                example
+            )),
         }
     }
     html.push_str("</div>");
@@ -6346,9 +7128,66 @@ fn file_status_html(patch: &ReviewPatch, file: &ReviewFile) -> String {
                 && other.status == "renamed"
                 && other.old_path.as_deref() == Some(file.path.as_str())
         });
+    // (How alike a rename's file is to another, ex: the file it's renamed
+    // from, or one of its name the patch removes; see `RenameRivals`.)
+    let lines = |n: usize| {
+        format!(
+            "{} line{}",
+            thousands(n as u32),
+            if n == 1 { "" } else { "s" }
+        )
+    };
+    let likeness = |rival: &Rival| match rival.alike >= 1.0 {
+        true => "identical".to_string(),
+        false => format!("{}% alike", (rival.alike * 100.0).floor() as u32),
+    };
+    let rivals = match (&file.rivals, &file.rival_of) {
+        (Some(rivals), _) => format!(
+            r#" <span class="tr-file-rivals">({}, {}; the patch also removes {})</span>"#,
+            lines(rivals.lines),
+            match rivals.from.alike >= 1.0 {
+                true => "identical to it".to_string(),
+                false => format!(
+                    "{} its {}",
+                    likeness(&rivals.from),
+                    lines(rivals.from.lines)
+                ),
+            },
+            and_list(
+                &rivals
+                    .removed
+                    .iter()
+                    .map(|rival| format!(
+                        "<code>{}</code>: {}, {}",
+                        escape(&rival.path),
+                        lines(rival.lines),
+                        likeness(rival)
+                    ))
+                    .collect::<Vec<_>>()
+            )
+        ),
+        (None, Some((renamed, rival))) => format!(
+            r#" <span class="tr-file-rivals">({}; the patch renames another file to <code>{}</code> instead, {} this one)</span>"#,
+            lines(rival.lines),
+            escape(renamed),
+            match rival.alike >= 1.0 {
+                true => "identical to".to_string(),
+                false => format!("{} to", likeness(rival)),
+            }
+        ),
+        _ => String::new(),
+    };
     match file.status.as_str() {
         "added" => r#" <span class="tr-file-status tr-file-added">new file</span>"#.to_string(),
-        "removed" => r#" <span class="tr-file-status tr-file-removed">removed</span>"#.to_string(),
+        "removed" => format!(
+            r#" <span class="tr-file-status tr-file-removed">removed</span>{}"#,
+            rivals
+        ),
+        "renamed" if !rivals.is_empty() => format!(
+            r#" <span class="tr-file-status">renamed from {}</span>{}"#,
+            escape(old_path),
+            rivals
+        ),
         "renamed" if swapped => format!(
             r#" <span class="tr-file-status">swapped with {}</span>"#,
             escape(old_path)
@@ -6843,7 +7682,8 @@ fn patch_html(tree: &str, view: &ReviewView, i: usize) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     html.push_str(&format!(
-        r#"<section class="tr-patch{backout}" id="tr-patch-{n}" data-part="{id}"{phab}><h3 class="tr-patch-head">{strip} <span class="tr-patch-n">Patch {n} of {count}</span> <a class="tr-patch-rev" href="/{tree}/commit/{rev}">{short}</a> <span class="tr-patch-summary">{summary}</span><span class="tr-patch-meta">{author}{refs}</span></h3>"#,
+        r#"<section class="tr-patch{backout}" id="tr-patch-{n}" data-part="{id}"{phab}><h3 class="tr-patch-head">{strip} <span class="tr-patch-n">Patch {n} of {count}</span> <a class="tr-patch-rev" href="/{tree}/commit/{rev}">{short}</a> <span class="tr-patch-summary">{summary}</span><span class="tr-patch-meta">{author}{refs}</span>{anchor}</h3>"#,
+        anchor = end_anchor_html(&format!("tr-patch-{}", i + 1), "patch"),
         backout = if patch.backout { " tr-backout" } else { "" },
         phab = patch
             .phab
@@ -6863,9 +7703,11 @@ fn patch_html(tree: &str, view: &ReviewView, i: usize) -> String {
         .into_iter()
         .filter(|section| patch.files.iter().any(|f| f.sections().contains(section)))
         .collect();
+    // (Its commit message, labeled as its renames are, as it's the
+    // commit's, quoted, where they're the review's own.)
     if !patch.message.is_empty() {
         html.push_str(&format!(
-            r#"<div class="tr-patch-message">{}</div>"#,
+            r#"<div class="tr-patch-message-box"><span class="tr-evolutions-head">Commit message</span><div class="tr-patch-message">{}</div></div>"#,
             escape(&patch.message)
         ));
     }
@@ -7034,6 +7876,16 @@ fn slicing_html(tree: &str, view: &ReviewView, g: usize) -> String {
     .flatten()
     .collect::<Vec<_>>()
     .join("; ");
+    // (Without a diagram if they share nothing, which would only be a row of
+    // its nodes, wider than the window (asuth, 2026-12-12: mozsearch's pull
+    // request 1161's first group): a line saying so.)
+    if group.edges.is_empty() {
+        return format!(
+            r#"<p class="tr-slicing-none"><span class="tr-slicing-title">Their dataflow</span> <span class="tr-slicing-about">{about}: they share none (<a href="{url}">the push's slicing</a>)</span></p>"#,
+            about = escape(&plural(group.nodes.len(), "change", "changes")),
+            url = escape(&slicing_url(tree, &view.push, slicing)),
+        );
+    }
     format!(
         r#"<figure class="tr-slicing" data-group="{g}"><figcaption><span class="tr-slicing-title">Their dataflow</span> <span class="tr-slicing-about">{about} (<a href="{url}">the push's slicing</a>)</span> <button type="button" class="tr-slicing-code" aria-pressed="false">Show their code</button></figcaption><div class="tr-slicing-canvas crash-graph-canvas"></div></figure>"#,
         g = g,
@@ -7080,7 +7932,8 @@ fn group_head_html(view: &ReviewView, g: usize) -> String {
         ),
     };
     format!(
-        r#"<div class="tr-group-head"><span class="tr-group-n">Group {n} of {count}</span>: {patches}{shared}{honorary}</div>"#,
+        r#"<div class="tr-group-head"><span class="tr-group-n">Group {n} of {count}</span>: {patches}{shared}{honorary}{anchor}</div>"#,
+        anchor = end_anchor_html(&format!("tr-group-{}", g + 1), "group"),
         n = g + 1,
         count = view.groups.len(),
         patches = numbers(&group.patches),
@@ -7736,6 +8589,168 @@ mod tests {
         assert!(kept[3].all_marked, "{:?}", kept[3].now_html);
     }
 
+    #[test]
+    fn test_pair_lines_and_phantom_indents() {
+        let numbered = |kind: &str, text: &str, n: u32| HunkLine {
+            old: (kind == "-").then_some(n),
+            new: (kind == "+").then_some(n),
+            ..hunk_line(kind, text, None)
+        };
+        // (Each changed line's lines on the other side with its words: two
+        // lines joined into one, each of whose words went to it, and a line
+        // kept as it was below them.)
+        let mut joined = vec![
+            numbered("-", "let a = first(x);", 10),
+            numbered("-", "let b = second(y);", 11),
+            numbered("-", "unrelated();", 12),
+            numbered("+", "let (a, b) = (first(x), second(y));", 20),
+            numbered("+", "  unrelated();", 21),
+        ];
+        mark_word_changes(&mut joined);
+        assert_eq!(joined[3].pair_lines, vec![10, 11]);
+        assert_eq!(joined[0].pair_lines, vec![20]);
+        assert_eq!(joined[1].pair_lines, vec![20]);
+        assert_eq!(joined[2].pair_lines, vec![21]);
+        assert_eq!(joined[4].pair_lines, vec![12]);
+
+        // (A blank line among lines whose indentation is removed has a
+        // phantom mark, as wide as the narrower of theirs; one past their
+        // last doesn't.)
+        let mut dedented = vec![
+            numbered("-", "        foo();", 1),
+            numbered("-", "", 2),
+            numbered("-", "      bar();", 3),
+            numbered("-", "", 4),
+            numbered("+", "    foo();", 1),
+            numbered("+", "", 2),
+            numbered("+", "    bar();", 3),
+            numbered("+", "", 4),
+        ];
+        mark_word_changes(&mut dedented);
+        let then = dedented[1].then_html.as_deref().unwrap_or("");
+        assert!(
+            then.starts_with(r#"<mark class="tr-indent-removed tr-indent-phantom" title="This is a blank line and has no whitespace"#)
+                && then.contains(">  </mark>"),
+            "{}",
+            then
+        );
+        assert_eq!(dedented[3].then_html, None);
+        assert_eq!(
+            dedented[0].then_html.as_deref(),
+            Some(r#"<mark class="tr-indent-removed">    </mark>    foo();"#)
+        );
+    }
+
+    #[test]
+    fn test_moved_source_clusters() {
+        let line = |kind: &str, text: &str| HunkLine {
+            kind: kind.to_string(),
+            text: text.to_string(),
+            ..Default::default()
+        };
+        // (Line 0 gave a token, then 20 removed lines another move took, then
+        // lines 21-24 most of them.)
+        let mut lines = vec![line("-", "let path = doc.path;")];
+        lines.extend((0..20).map(|i| line("-", &format!("other_{}();", i))));
+        lines.extend((0..4).map(|i| line("-", &format!("moved_{}();", i))));
+        let mut tokens: BTreeMap<usize, u32> = BTreeMap::new();
+        tokens.insert(0, 2);
+        for l in 21..25 {
+            tokens.insert(l, 10);
+        }
+        assert_eq!(moved_source_clusters(&lines, &tokens), vec![(21, 24)]);
+        // (Unless it gave enough of them, as a cluster of its own.)
+        tokens.insert(0, 20);
+        assert_eq!(
+            moved_source_clusters(&lines, &tokens),
+            vec![(0, 0), (21, 24)]
+        );
+        // (Sources a few lines apart, and blank lines, stay together.)
+        let mut near = vec![
+            line("-", "a();"),
+            line("-", ""),
+            line("-", "b();"),
+            line("-", "c();"),
+        ];
+        near.push(line("-", "d();"));
+        let near_tokens: BTreeMap<usize, u32> = [(0, 5), (4, 5)].into_iter().collect();
+        assert_eq!(moved_source_clusters(&near, &near_tokens), vec![(0, 4)]);
+    }
+
+    #[test]
+    fn test_rename_rivals() {
+        let file = |path: &str, old: Option<&str>, status: &str| ReviewFile {
+            id: format!("f:r:{}", path),
+            path: path.to_string(),
+            old_path: old.map(str::to_string),
+            status: status.to_string(),
+            path_kind: "normal".to_string(),
+            subsystem: None,
+            defs: vec![],
+            hunks: vec![],
+            truncated: false,
+            removed: None,
+            rivals: None,
+            rival_of: None,
+            old_defs: vec![],
+        };
+        let mut patches = vec![ReviewPatch {
+            id: "p:r".to_string(),
+            parent: Some("base".to_string()),
+            rev: "r".to_string(),
+            files: vec![
+                file("Cargo.lock", Some("wasm/Cargo.lock"), "renamed"),
+                file("tools/Cargo.lock", None, "removed"),
+                file("other.txt", None, "removed"),
+            ],
+            ..Default::default()
+        }];
+        let big: String = (0..10).map(|i| format!("package {}\n", i)).collect();
+        let small = "package 0\npackage 1\n".to_string();
+        let texts: BTreeMap<(String, String), Option<String>> = [
+            (
+                ("r".to_string(), "Cargo.lock".to_string()),
+                Some(big.clone()),
+            ),
+            (
+                ("base".to_string(), "wasm/Cargo.lock".to_string()),
+                Some(small),
+            ),
+            (
+                ("base".to_string(), "tools/Cargo.lock".to_string()),
+                Some(big),
+            ),
+        ]
+        .into_iter()
+        .collect();
+        add_rename_rivals(&mut patches, &texts);
+        let rivals = patches[0].files[0].rivals.clone().expect("rivals");
+        assert_eq!((rivals.lines, rivals.from.lines), (10, 2));
+        assert!(rivals.from.alike < 0.5, "{}", rivals.from.alike);
+        assert_eq!(rivals.removed.len(), 1);
+        assert_eq!(
+            (rivals.removed[0].path.as_str(), rivals.removed[0].lines),
+            ("tools/Cargo.lock", 10)
+        );
+        assert_eq!(rivals.removed[0].alike, 1.0);
+        assert_eq!(
+            patches[0].files[1]
+                .rival_of
+                .as_ref()
+                .map(|(path, _)| path.as_str()),
+            Some("Cargo.lock")
+        );
+        assert!(patches[0].files[2].rival_of.is_none());
+        let html = file_status_html(&patches[0], &patches[0].files[0]);
+        assert!(
+            html.contains("(10 lines, ") && html.contains("% alike its 2 lines; the patch also removes <code>tools/Cargo.lock</code>: 10 lines, identical)"),
+            "{}",
+            html
+        );
+        let removed = file_status_html(&patches[0], &patches[0].files[1]);
+        assert!(removed.contains("(10 lines; the patch renames another file to <code>Cargo.lock</code> instead, identical to this one)"), "{}", removed);
+    }
+
     const DIFF: &str = "diff --git a.cpp a.cpp
 index 1111111..2222222 100644
 --- a.cpp
@@ -7902,6 +8917,9 @@ Binary files img.png and img.png differ
                     }],
                     truncated: false,
                     removed: None,
+                    rivals: None,
+                    rival_of: None,
+                    old_defs: vec![],
                 })
                 .collect(),
             files_left_out: 0,
@@ -7983,8 +9001,13 @@ Binary files img.png and img.png differ
         };
         let html = patch_html("tests", &view, 0);
         assert!(html.contains(
-            r#"<div class="tr-patch-message">No changes to file contents are made &lt;b&gt;</div>"#
+            r#"<span class="tr-evolutions-head">Commit message</span><div class="tr-patch-message">No changes to file contents are made &lt;b&gt;</div>"#
         ));
+        assert!(
+            html.contains(r##"<a class="tr-hash tr-hash-end" href="#tr-patch-1" title="A link to this patch""##),
+            "{}",
+            html
+        );
         assert!(html.contains("Renamed or copied without changes"));
         assert!(html.contains(
             r#"gfx/Child.h</a> <span class="tr-file-status">swapped with gfx/Parent.h</span>"#
@@ -9273,6 +10296,9 @@ Binary files img.png and img.png differ
             ],
             truncated: false,
             removed: None,
+            rivals: None,
+            rival_of: None,
+            old_defs: vec![],
         };
         // (Check's lines its patch moved, which the page has after them.)
         file.hunks[0].moved.push(MovedGroup::default());
@@ -9998,6 +11024,9 @@ Binary files img.png and img.png differ
             }],
             truncated: false,
             removed: None,
+            rivals: None,
+            rival_of: None,
+            old_defs: vec![],
         }
     }
 
@@ -10073,9 +11102,77 @@ Binary files img.png and img.png differ
         }
         let ranges = removed_summary(&ranged, &moved_to[..1], &[], &BTreeSet::new());
         assert_eq!(
-            (ranges.rest, ranges.rest_more),
-            (vec![(1, 3), (5, 9), (11, 11), (13, 13)], 2),
+            (
+                ranges.rest.clone(),
+                ranges.rest_more,
+                ranges.rest_beyond.clone()
+            ),
+            (
+                vec![(1, 3), (5, 9), (11, 11), (13, 13)],
+                2,
+                vec![(15, 15), (17, 40)]
+            ),
             "and 15, 17-40"
+        );
+        // ("Its other N lines" links to them all, and "N more places" to
+        // those past the first.)
+        ranged.removed = Some(ranges);
+        let removing = ReviewPatch {
+            rev: "r2".to_string(),
+            files: vec![ranged.clone()],
+            ..Default::default()
+        };
+        let html = removed_summary_html(
+            "t",
+            "explore/bug/1",
+            &removing,
+            &ranged,
+            ranged.removed.as_ref().unwrap(),
+        );
+        assert!(
+            html.contains(r##"Its <a href="/t/explore/bug/1/source-parent/r2/a.cpp#1-3,5-9,11,13,15,17-40">other "##)
+                && html.contains(r##"<a href="/t/explore/bug/1/source-parent/r2/a.cpp#15,17-40">2 more places</a>"##),
+            "{}",
+            html
+        );
+        // (And its lines without tokens the history follows, counted, so that
+        // all of its lines are accounted for.)
+        let mut untracked = ranged.clone();
+        untracked.removed = None;
+        for (l, line) in untracked.hunks[0].lines.iter_mut().enumerate() {
+            match l + 1 {
+                30 => {
+                    line.text = String::new();
+                    line.then_tokens.clear();
+                }
+                31 | 32 => {
+                    line.text = "}".to_string();
+                    line.then_tokens.clear();
+                }
+                _ => {}
+            }
+        }
+        let untracked_summary = removed_summary(&untracked, &moved_to[..1], &[], &BTreeSet::new());
+        assert_eq!(
+            (
+                untracked_summary.blank_lines,
+                untracked_summary.untracked_lines,
+                untracked_summary.untracked_example.as_deref()
+            ),
+            (1, 4, Some("Line2();")),
+            "lines 2 and 20 have no tokens either"
+        );
+        let html = removed_summary_html(
+            "t",
+            "explore/bug/1",
+            &removing,
+            &untracked,
+            &untracked_summary,
+        );
+        assert!(
+            html.contains("<p>Its remaining 5 lines are blank (1) or have no tokens the history follows (4, ex: <code>Line2();</code>), so where they went isn't known.</p>"),
+            "{}",
+            html
         );
         assert_eq!(
             summary.copies,
@@ -10131,7 +11228,7 @@ Binary files img.png and img.png differ
                 r##"<p><a href="#tr-patch-1">Patch 1</a> copied it to <a href="/t/rev/r2/a2.cpp?stack=explore/bug/1">a2.cpp</a>, which has 30 of its lines (93%).</p>"##,
                 r##"<p><a href="#tr-patch-2">Patch 2</a> copied it to <a href="/t/rev/r2/a3.cpp?stack=explore/bug/1">a3.cpp</a>, which has none of its lines.</p>"##,
                 r##"<p>12 of its lines moved: 10 to b.cpp (<a href="#e1">lines 5&ndash;9</a> and <a href="#e2">lines 50&ndash;54</a>) and 2 to c.cpp (<a href="#e3">lines 1&ndash;5</a>).</p>"##,
-                r##"<p>Its other 2 lines didn't go elsewhere: <a href="/t/explore/bug/1/source-parent/r2/a.cpp#31-32">lines 31&ndash;32</a>.</p>"##,
+                r##"<p>Its other 2 lines didn't go elsewhere: <a href="/t/explore/bug/1/source-parent/r2/a.cpp#31-32">lines 31&ndash;32</a>.</p><p>Its remaining 8 lines have no tokens the history follows (ex: <code>Line33();</code>), so where they went isn't known.</p>"##,
                 "</div>"
             )
         );
@@ -10157,6 +11254,10 @@ Binary files img.png and img.png differ
             moves: vec![],
             rest: vec![],
             rest_more: 0,
+            rest_beyond: vec![],
+            blank_lines: 0,
+            untracked_lines: 0,
+            untracked_example: None,
             boilerplate: vec![],
             boilerplate_lines: 0,
         };
@@ -10756,12 +11857,59 @@ Binary files img.png and img.png differ
         );
         assert!(
             spaced.contains(
-                "b.cpp lines 1&ndash;3</a>, with only whitespace changes, as it was there"
+                "b.cpp lines 1&ndash;3</a>, with only whitespace changes, and 1 blank line added, as it was there"
             ),
             "{}",
             spaced
         );
         assert!(spaced.contains("then-now"), "{}", spaced);
+        // (A uniform change of their indentation is said, without their
+        // lines; see `whitespace_move`.)
+        let body: Vec<String> = (0..30).map(|i| format!("  x{} = {};", i, i)).collect();
+        let was: Vec<&str> = body.iter().map(String::as_str).collect();
+        let indented: Vec<String> = body.iter().map(|line| format!("    {}", line)).collect();
+        let is: Vec<&str> = indented.iter().map(String::as_str).collect();
+        let uniform = group(&was, &is);
+        assert!(
+            uniform.contains(
+                "lines 1&ndash;30</a>, with only a uniform whitespace change, indenting its non-blank lines by 4 more spaces.</div>"
+            ) && !uniform.contains("then-now"),
+            "{}",
+            uniform
+        );
+        let tabs: Vec<String> = body
+            .iter()
+            .map(|line| line.replacen("  ", "\t", 1))
+            .collect();
+        let spaces: Vec<String> = tabs.iter().map(|line| line.replace('\t', "    ")).collect();
+        let tabbed = group(
+            &tabs.iter().map(String::as_str).collect::<Vec<_>>(),
+            &spaces.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        assert!(
+            tabbed.contains("replacing its indentation's tabs by 4 spaces each."),
+            "{}",
+            tabbed
+        );
+        // (And where some lines' changes aren't the others', excerpts of
+        // them, with their context, the rest elided.)
+        let mut uneven = indented.clone();
+        uneven[20] = format!("      {}", body[20]);
+        let diverging = group(&was, &uneven.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(
+            diverging.contains(
+                "with only whitespace changes, most of them indenting its non-blank lines by 4 more spaces, but these excerpts diverge from that"
+            ),
+            "{}",
+            diverging
+        );
+        assert!(
+            diverging.contains("&#x22EF; 12 lines changed as most of them are &#x22EF;")
+                && diverging.contains("&#x22EF; 1 more line &#x22EF;")
+                && diverging.matches(r#"class="then-now""#).count() == 1,
+            "{}",
+            diverging
+        );
         let changed = group(&["int F() {", "}"], &["int G() {", "}"]);
         assert!(
             changed.contains("b.cpp lines 1&ndash;2</a>, as it was there"),

@@ -1016,14 +1016,36 @@ var Panel = new (class Panel {
     }
 
     if (items.length > 0) {
+      this.lensesList().append(...items);
+    }
+  }
+
+  /**
+   * The "Lenses" section's list, made if it isn't there yet (ex: for a page's
+   * own lens; see `addPageLens`).
+   */
+  lensesList() {
+    if (!this.lensesUl) {
       const h4 = document.createElement("h4");
       h4.textContent = "Lenses";
-      this.content.append(h4);
-
-      const ul = document.createElement("ul");
-      ul.append(...items);
-      this.content.append(ul);
+      this.lensesUl = document.createElement("ul");
+      this.content.append(h4, this.lensesUl);
     }
+    return this.lensesUl;
+  }
+
+  /**
+   * A page's own lens (ex: a review's "Align lines", see try-review.js),
+   * `item`, an `li.lens`, in the "Lenses" section with the others, so that
+   * they're all in one place: whether it could be (not if the user hides the
+   * section; see `navPanel.showLenses`).
+   */
+  addPageLens(item) {
+    if (!Settings.navPanel.showLenses || !this.content) {
+      return false;
+    }
+    this.lensesList().append(item);
+    return true;
   }
 
   /**
@@ -1131,9 +1153,15 @@ var Panel = new (class Panel {
       this.closeBlamePopup();
       return;
     }
+    // (On a diff's or review's page, ages are from its newest commit's time;
+    // see `BlameColorizer.referenceTime`.)
+    const reference = BlameColorizer.referenceTime;
     const DESCRIPTIONS = {
       alternating: "Two shades, switching where the commit changes, like classic blame.",
-      age: "The more recent the commit, the darker the color, by the age scale below.",
+      age: "The more recent the commit, the darker the color, by the age scale below" +
+        (reference
+          ? `, by how much older than this page's newest commit (${new Date(reference * 1000).toISOString().slice(0, 10)}) it is, rather than by now.`
+          : "."),
       author: "A color for each author of a commit (the same colors for several, if there are many).",
     };
 

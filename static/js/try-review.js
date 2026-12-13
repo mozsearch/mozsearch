@@ -483,11 +483,27 @@ var TryReview = new (class TryReview {
       if (!data?.nodes.length) {
         continue;
       }
+      // (Only its changes which share something with another: those which
+      // don't would be a row of unconnected boxes, wider than the window, so
+      // they're counted instead.  The tools leave out the figure of a group
+      // none of whose changes do; see try_review.rs's `slicing_html`.)
+      const linked = new Set(data.edges.flatMap(edge => [edge.from, edge.to]));
+      const kept = data.nodes.map((_, i) => i).filter(i => linked.has(i));
+      const renumbered = new Map(kept.map((old, i) => [old, i]));
+      const nodes = kept.map(i => data.nodes[i]);
+      const edges = data.edges.map(edge => ({ ...edge, from: renumbered.get(edge.from), to: renumbered.get(edge.to) }));
+      const alone = data.nodes.length - nodes.length;
+      if (alone) {
+        const note = document.createElement("span");
+        note.className = "tr-slicing-alone";
+        note.textContent = ` (and ${alone} sharing nothing with the others, not drawn)`;
+        figure.querySelector(".tr-slicing-about")?.append(note);
+      }
       const canvas = figure.querySelector(".tr-slicing-canvas");
       const draw = withCode => {
         canvas.replaceChildren();
         this.sliceMarks = this.sliceMarks.filter(({ element }) => element.isConnected);
-        drawRecordGraph(canvas, data.nodes, data.edges, {
+        drawRecordGraph(canvas, nodes, edges, {
           makeNode: node => this.sliceNode(slicing, node, withCode),
           // (Records' cells are too small for their code.)
           scopeOf: node => (withCode ? null : node.scope || null),
@@ -747,19 +763,22 @@ var TryReview = new (class TryReview {
   // line's where it moved from; by their `data-line` keys, see the tools'
   // `side_html`) are highlighted together while one of them is hovered over,
   // for following a line between them; and so is its counterpart on the
-  // other side of its hunk (a kept line's row there, `data-pair`, or a
-  // changed line's block of changed lines there, `data-pair-block`), joined
-  // across the gap by a band when the sides are beside each other (see
-  // `drawRibbon`); and where a moved line came from or went to (its move's
-  // other lines, `data-moved` and `data-moved-to`, which share the move's
-  // index, and its "Moved from" group), and the "Changed in"/"Removed in"
-  // groups of a line a later patch changes (`data-later`), with its rows
-  // there and in the later patch's hunk (its key there, `data-later-line`),
-  // and what they became there (their block of changed lines in the group);
-  // and from those rows, the line they were.
+  // other side of its hunk (a kept line's row there, `data-pair`, or the rows
+  // there which have a changed line's words, `data-pair-lines`: where they
+  // went, or came from), joined to the line across the gap by a band when the
+  // sides are beside each other (see `drawRibbon`; to its block of changed
+  // lines there, `data-pair-block`, if none has its words); and the "Moved
+  // from" group of a moved line (its move's, `data-moved` and
+  // `data-moved-to`, which share the move's index), and the "Changed
+  // in"/"Removed in" groups of a line a later patch changes (`data-later`),
+  // with its rows there and in the later patch's hunk (its key there,
+  // `data-later-line`), and what they became there (the rows with their
+  // words in the group); and from those rows, the line they were.
   addLineHover() {
     let index = null;
     let laterIndex = null;
+    // (The row hovered over, and the rows lit with it.)
+    let hovered = null;
     let shown = [];
     let lit = [];
     let ribbon = null;
@@ -793,6 +812,7 @@ var TryReview = new (class TryReview {
         row.classList.remove("tr-hover");
       }
       shown = [];
+      hovered = null;
       for (const [element, className] of lit) {
         element.classList.remove(className);
       }
@@ -806,10 +826,13 @@ var TryReview = new (class TryReview {
         clear();
         return;
       }
-      if (shown.includes(row)) {
+      // (Its line's other rows light the same, but its counterparts don't:
+      // theirs are the rows with their words.)
+      if (row === hovered || (hovered && row.dataset.line === hovered.dataset.line)) {
         return;
       }
       clear();
+      hovered = row;
       shown = rowsOf(row.dataset.line, row);
       for (const other of shown) {
         other.classList.add("tr-hover");
@@ -824,30 +847,29 @@ var TryReview = new (class TryReview {
           }
         }
       } else if (pair && row.dataset.pairBlock) {
-        const block = `[data-pair-block="${CSS.escape(row.dataset.pairBlock)}"]`;
         const column = row.closest(".then-code, .now-code");
         const other = [...pair.children].find(child =>
           child !== column && child.matches(".then-code, .now-code"));
-        const own = [...column.querySelectorAll(`.tr-line${block}:not(.tr-other-side)`)];
-        const theirs = other ? [...other.querySelectorAll(`.tr-line${block}`)] : [];
-        for (const element of [...own, ...theirs]) {
-          if (!element.classList.contains("tr-other-side")) {
-            light(element, "tr-hover-block");
+        let theirs = other ? this.pairRows(row, other, rowsOf) : [];
+        for (const counterpart of theirs) {
+          if (!shown.includes(counterpart)) {
+            counterpart.classList.add("tr-hover");
+            shown.push(counterpart);
           }
         }
+        if (other && !theirs.length) {
+          const block = `[data-pair-block="${CSS.escape(row.dataset.pairBlock)}"]`;
+          theirs = [...other.querySelectorAll(`.tr-line${block}`)];
+        }
         if (other) {
-          ribbon = this.drawRibbon(pair, column, own, other, theirs);
+          ribbon = this.drawRibbon(pair, column, [row], other, theirs);
         }
       }
-      // (A move's other lines, and its group.)
-      for (const [mine, theirs] of [["moved", "movedTo"], ["movedTo", "moved"]]) {
+      // (A move's group.)
+      for (const mine of ["moved", "movedTo"]) {
         const move = row.dataset[mine];
         if (move === undefined) {
           continue;
-        }
-        const attribute = theirs === "moved" ? "data-moved" : "data-moved-to";
-        for (const other of this.root.querySelectorAll(`.tr-line[${attribute}="${CSS.escape(move)}"]`)) {
-          light(other, "tr-hover-block");
         }
         for (const group of this.root.querySelectorAll(`.tr-moved-group[data-moved-group="${CSS.escape(move)}"]`)) {
           light(group, "tr-group-lit");
@@ -864,12 +886,12 @@ var TryReview = new (class TryReview {
           for (const other of index.get(row.dataset.laterLine) ?? []) {
             light(other, "tr-hover");
             const group = other.closest(".tr-later-group");
-            if (group && hunk?.contains(group) && other.dataset.pairBlock) {
-              const block = `[data-pair-block="${CSS.escape(other.dataset.pairBlock)}"]`;
-              for (const changed of other.closest(".then-now").querySelectorAll(`.tr-line${block}:not(.tr-other-side)`)) {
-                if (changed !== other) {
-                  light(changed, "tr-hover-block");
-                }
+            const column = other.closest(".then-code, .now-code");
+            const across = column && [...column.parentElement.children].find(child =>
+              child !== column && child.matches(".then-code, .now-code"));
+            if (group && hunk?.contains(group) && across) {
+              for (const changed of this.pairRows(other, across, rowsOf)) {
+                light(changed, "tr-hover");
               }
             }
           }
@@ -883,14 +905,16 @@ var TryReview = new (class TryReview {
     this.root.addEventListener("mouseleave", clear);
   }
 
-  // The "Align lines" toggle beside the view's Then / Now / Then & Now
-  // choice, shown in its "both" mode (see mozsearch.css): while it's on (as
-  // it was last left, see `ALIGN_KEY`), each hunk's sides' blocks of changed
-  // lines line up, as splinter's do, the shorter side of each block getting
-  // a spacer row after it (or where its lines would be, if it has none),
-  // as their hunks come near the window (a review can have thousands); and
-  // again once the window's resized.  (Kept lines are as tall on both sides,
-  // and those an expander adds come on both, so they stay lined up.)
+  // The "Align lines" lens, in the navigation panel's "Lenses" section with
+  // the others (see panel.js's `addPageLens`; else, if the user hides that
+  // section, a toggle beside the view's Then / Now / Then & Now choice), for
+  // the view's "both" mode: while it's on (as it was last left, see
+  // `ALIGN_KEY`), each hunk's sides' blocks of changed lines line up, as
+  // splinter's do, the shorter side of each block getting a spacer row after
+  // it (or where its lines would be, if it has none), as their hunks come
+  // near the window (a review can have thousands); and again once the
+  // window's resized.  (Kept lines are as tall on both sides, and those an
+  // expander adds come on both, so they stay lined up.)
   addAlignToggle() {
     const modes = this.root.querySelector(".tr-head .then-now-modes");
     if (!modes || typeof IntersectionObserver != "function") {
@@ -898,12 +922,57 @@ var TryReview = new (class TryReview {
     }
     // (settings.js's `storageKey`, as review-state.js uses it, where it's loaded.)
     const ALIGN_KEY = typeof storageKey == "function" ? storageKey("try-review-align") : "hb_try-review-align";
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "tr-align-toggle";
-    button.textContent = "Align lines";
-    button.title = "Line up each hunk's changed lines on both sides, with space where a side has fewer";
-    modes.after(button);
+    const TITLE = "Line up each hunk's changed lines on both sides, with space where a side has fewer (in the Then & Now view)";
+    const choose = on => {
+      localStorage.setItem(ALIGN_KEY, on ? "1" : "0");
+      apply(on);
+    };
+    // (Its controls: "off" and "on" buttons, or the one toggle; see
+    // `apply`, which presses them.)
+    let controls;
+    const item = document.createElement("li");
+    item.classList.add("lens", "lens-align");
+    const label = document.createElement("span");
+    label.textContent = "Align lines";
+    label.title = TITLE;
+    const group = document.createElement("span");
+    group.className = "lens-modes";
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Align lines");
+    controls = [false, true].map(on => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = on ? "on" : "off";
+      button.dataset.on = String(on);
+      button.addEventListener("click", () => choose(on));
+      return button;
+    });
+    group.append(...controls);
+    item.append(label, group);
+    if (!(typeof Panel != "undefined" && Panel.addPageLens?.(item))) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "tr-align-toggle";
+      button.textContent = "Align lines";
+      button.title = TITLE;
+      button.addEventListener("click", () => choose(button.getAttribute("aria-pressed") != "true"));
+      modes.after(button);
+      controls = [button];
+    }
+    const press = on => {
+      for (const control of controls) {
+        control.setAttribute("aria-pressed", String(control.dataset.on ? control.dataset.on == String(on) : on));
+      }
+    };
+    // (Only in the "both" mode, whose sides are beside each other.)
+    const enable = () => {
+      const both = this.root.dataset.thenNow == "both";
+      for (const control of controls) {
+        control.disabled = !both;
+        control.title = both ? TITLE : "Only in the Then & Now view, whose sides are beside each other";
+      }
+    };
+    let alignOn = false;
     let observer = null;
     const clear = () => {
       observer?.disconnect();
@@ -916,7 +985,9 @@ var TryReview = new (class TryReview {
       }
     };
     const apply = on => {
-      button.setAttribute("aria-pressed", String(on));
+      alignOn = on;
+      press(on);
+      enable();
       clear();
       if (!on) {
         return;
@@ -933,14 +1004,9 @@ var TryReview = new (class TryReview {
         observer.observe(pair);
       }
     };
-    button.addEventListener("click", () => {
-      const on = button.getAttribute("aria-pressed") != "true";
-      localStorage.setItem(ALIGN_KEY, on ? "1" : "0");
-      apply(on);
-    });
     // (Again, once the view's in its "both" mode, whose sides' rows it
     // measures, and as the window's resized, which can change their heights.)
-    const again = () => apply(button.getAttribute("aria-pressed") == "true");
+    const again = () => apply(alignOn);
     new MutationObserver(again).observe(this.root, { attributes: true, attributeFilter: ["data-then-now"] });
     let timer = null;
     window.addEventListener("resize", () => {
@@ -996,12 +1062,28 @@ var TryReview = new (class TryReview {
     pair.dataset.aligned = "";
   }
 
+  // A changed line's rows in `other`, the other side of its hunk, which have
+  // its words (its `data-pair-lines` keys' rows; see the tools'
+  // `HunkLine::pair_lines`), by `rowsOf` (`addLineHover`'s).
+  pairRows(row, other, rowsOf) {
+    const rows = [];
+    for (const key of row.dataset.pairLines?.split(" ") ?? []) {
+      for (const counterpart of rowsOf(key)) {
+        if (other.contains(counterpart) && !rows.includes(counterpart)) {
+          rows.push(counterpart);
+        }
+      }
+    }
+    return rows;
+  }
+
   // A band across the gap between a hunk's sides (`pair`, whose sides are
   // beside each other only in the view's "both" mode), from a changed line's
-  // block of changed lines on its side (`column`'s `own` rows) to that block
-  // on the other side (`other`'s `theirs`: its rows, or only its marker of
-  // the lines this side has, hidden in that mode, where the band narrows to
-  // where its lines would be); or null.
+  // row on its side (`column`'s `own` rows) to its rows on the other side
+  // (`other`'s `theirs`: those with its words, else its block of changed
+  // lines there, or only that block's marker of the lines this side has,
+  // hidden in that mode, where the band narrows to where its lines would
+  // be), light gray as their highlight is; or null.
   drawRibbon(pair, column, own, other, theirs) {
     const box = pair.getBoundingClientRect();
     const mine = column.getBoundingClientRect();

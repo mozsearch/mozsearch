@@ -441,7 +441,7 @@ add_task(async function test_TryReviewLaterChanges() {
   row.querySelector(".tr-text").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
   ok(group.classList.contains("tr-group-lit"), "Hovering over the line lights its group");
   ok(was.classList.contains("tr-hover"), "and its row there");
-  ok(again.classList.contains("tr-hover-block"), "and what it became there");
+  ok(again.classList.contains("tr-hover"), "and what it became there (the row with its words)");
   ok([...doc().querySelectorAll(`#tr-patch-2 .tr-line[data-line="${CSS.escape(was.dataset.line)}"]`)]
        .some(each => each.classList.contains("tr-hover")),
      "and its row in the later patch's hunk");
@@ -463,8 +463,12 @@ add_task(async function test_TryReviewLineHover() {
   ok(/^0:o:widget\.h:\d+$/.test(then?.dataset.line ?? ""), "and a removed line's, of the file as it was");
   row.querySelector(".tr-text").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
   ok(row.classList.contains("tr-hover"), "Hovering over a line highlights it");
+  // (And the rows on its hunk's other side with its words; see
+  // try-review.js's `addLineHover`.)
+  const counterparts = (row.dataset.pairLines ?? "").split(" ").filter(Boolean);
   const others = [...doc().querySelectorAll(".tr-line.tr-hover")];
-  ok(others.every(other => other.dataset.line == row.dataset.line), "and only its rows");
+  ok(others.every(other => other.dataset.line == row.dataset.line || counterparts.includes(other.dataset.line)),
+     "and only its rows, and those with its words");
   doc().querySelector("#try-review").dispatchEvent(new MouseEvent("mouseleave"));
   ok(!doc().querySelector(".tr-line.tr-hover"), "until it's left");
 });
@@ -482,7 +486,7 @@ add_task(async function test_TryReviewStickyDefs() {
 });
 
 // (A line's counterpart on its hunk's other side: a kept line's row there,
-// or a changed line's block of changed lines there, joined across the gap
+// or the rows there with a changed line's words, joined to it across the gap
 // when the sides are beside each other; see try-review.js's
 // `addLineHover`.)
 add_task(async function test_TryReviewPairHover() {
@@ -495,14 +499,18 @@ add_task(async function test_TryReviewPairHover() {
       `.then-code .tr-line.tr-removed[data-pair-block="${row.dataset.pairBlock}"]`));
   ok(added, "An added line's row names its block of changed lines, which removes lines too");
   const pair = added.closest(".then-now");
+  ok(added.dataset.pairLines, `It names the removed rows with its words (${added.dataset.pairLines})`);
   added.querySelector(".tr-text").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-  const theirs = [...pair.querySelectorAll(
-    `.then-code .tr-line[data-pair-block="${added.dataset.pairBlock}"]:not(.tr-other-side)`)];
-  ok(theirs.length && theirs.every(row => row.classList.contains("tr-hover-block")),
-     "Hovering over it highlights its block's other side");
-  ok(pair.querySelector(".tr-ribbon polygon"), "joined across the gap");
+  const theirs = added.dataset.pairLines.split(" ").map(key =>
+    pair.querySelector(`.then-code .tr-line[data-line="${CSS.escape(key)}"]`));
+  ok(theirs.length && theirs.every(row => row?.classList.contains("tr-hover")),
+     "Hovering over it highlights them");
+  ok(![...pair.querySelectorAll(`.tr-line[data-pair-block="${added.dataset.pairBlock}"]`)]
+       .some(row => row.classList.contains("tr-hover") && row != added && !theirs.includes(row)),
+     "but not the rest of its block");
+  ok(pair.querySelector(".tr-ribbon polygon"), "joined to it across the gap");
   doc().querySelector("#try-review").dispatchEvent(new MouseEvent("mouseleave"));
-  ok(!pair.querySelector(".tr-ribbon") && !doc().querySelector(".tr-hover-block"), "until it's left");
+  ok(!pair.querySelector(".tr-ribbon") && !pair.querySelector(".tr-line.tr-hover"), "until it's left");
 
   const kept = file.querySelector(".now-code .tr-line[data-pair]");
   ok(/^0:o:widget\.h:\d+$/.test(kept?.dataset.pair ?? ""), `A kept line's row names its other row (${kept?.dataset.pair})`);
@@ -512,10 +520,15 @@ add_task(async function test_TryReviewPairHover() {
   ok(!pair.querySelector(".tr-ribbon"), "without a band");
   doc().querySelector("#try-review").dispatchEvent(new MouseEvent("mouseleave"));
 
-  // (Aligned, each block's sides end together, the shorter one spaced.)
-  const toggle = doc().querySelector(".tr-head .tr-align-toggle");
-  ok(toggle?.checkVisibility(), "The view has an Align lines toggle in this mode");
-  TestUtils.click(toggle);
+  // (Aligned, each block's sides end together, the shorter one spaced, by the
+  // navigation panel's "Align lines" lens.)
+  const lens = doc().querySelector(".panel .lens-align");
+  ok(lens, "The panel's lenses have Align lines");
+  const alignOn = lens.querySelector('button[data-on="true"]');
+  const alignOff = lens.querySelector('button[data-on="false"]');
+  ok(!alignOn.disabled, "which this mode can use");
+  TestUtils.click(alignOn);
+  is(alignOn.getAttribute("aria-pressed"), "true", "Its on button is pressed");
   pair.scrollIntoView();
   await waitForCondition(() => "aligned" in pair.dataset, "Its hunk is aligned once it's near the window");
   // (A side's block's last row, or the spacer after it.)
@@ -530,10 +543,10 @@ add_task(async function test_TryReviewPairHover() {
   };
   ok(Math.abs(bottom("then-code") - bottom("now-code")) < 2,
      `The block's sides end together (${bottom("then-code")}, ${bottom("now-code")})`);
-  TestUtils.click(toggle);
+  TestUtils.click(alignOff);
   ok(!pair.querySelector(".tr-align-spacer") && !("aligned" in pair.dataset), "until it's turned off");
   TestUtils.click(doc().querySelector('.tr-head .then-now-modes button[data-mode="now"]'));
-  ok(!toggle.checkVisibility(), "and it isn't shown in other modes");
+  await waitForCondition(() => alignOn.disabled && alignOff.disabled, "and other modes can't use it");
 });
 
 // (Moved lines: f00dfeedbeef's patch moves UseWidget's code (user.cpp) and
@@ -616,9 +629,6 @@ add_task(async function test_TryReviewMovedLines() {
   again.querySelector(".tr-text").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
   ok(moved.classList.contains("tr-hover"), "Hovering over one highlights the other");
   ok(group.classList.contains("tr-group-lit"), "and its move's group");
-  ok([...doc().querySelectorAll(`.tr-line[data-moved-to="${again.dataset.moved}"]`)]
-       .every(row => row.classList.contains("tr-hover-block")),
-     "and the lines it moved from, as they were");
   const was = [...group.querySelectorAll(".then-code .tr-line")]
     .find(each => each.textContent.includes("FrobTwice(widget)"));
   ok(/^0:o:user\.cpp:\d+$/.test(was?.dataset.line ?? ""), `and what it was, user.cpp's (${was?.dataset.line})`);

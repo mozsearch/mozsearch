@@ -632,6 +632,15 @@ var BlameColorizer = new (class BlameColorizer {
     this.infos = typeof BLAME_INFOS !== "undefined" ? BLAME_INFOS
       : typeof RENDERED_BLAME_INFOS !== "undefined" ? RENDERED_BLAME_INFOS
       : typeof BLAME_INFO !== "undefined" ? [BLAME_INFO] : [];
+    // What the age mode's ages are from: on a diff's or review's page (with
+    // `BLAME_INFOS`), its newest commit's time (its own commit's, or its
+    // stack's last's), as a landed review's code, years old by now, would be
+    // all the oldest color; elsewhere, now (null).
+    this.referenceTime = null;
+    if (typeof BLAME_INFOS !== "undefined") {
+      const times = this.infos.flatMap(info => info?.commits.map(([_rev, time]) => time) ?? []);
+      this.referenceTime = times.length ? Math.max(...times) : null;
+    }
     if (this.infos.length) {
       this.apply(Settings.blame.colorMode);
     }
@@ -721,7 +730,7 @@ var BlameColorizer = new (class BlameColorizer {
 
   apply(mode) {
     this.sinceTime = null;
-    const now = Date.now() / 1000;
+    const now = this.referenceTime ?? Date.now() / 1000;
     const rules = [];
     this.infos.forEach((info, ctx) => {
       if (!info) {
