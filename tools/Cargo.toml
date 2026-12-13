@@ -63,6 +63,19 @@ liquid = "0.26.0"
 liquid-core = "0.26.0"
 log = "0.4.0"
 lol_html = "3.0.0"
+# PHP's semantic analysis (php-indexer): mago's crates, at 1.59.0, the last
+# release which builds with our Rust (1.99; 1.60 needs 1.100), pinned exactly,
+# since their APIs change from release to release.
+mago-allocator = "=1.59.0"
+mago-analyzer = "=1.59.0"
+mago-codex = "=1.59.0"
+mago-database = "=1.59.0"
+mago-names = "=1.59.0"
+mago-php-version = "=1.59.0"
+mago-prelude = { version = "=1.59.0", features = ["build"] }
+mago-span = "=1.59.0"
+mago-syntax = "=1.59.0"
+mago-word = "=1.59.0"
 memmap = { package = "memmap2", version = "0.9.10" }
 num_cpus = "1"
 petgraph = "0.8.3"
