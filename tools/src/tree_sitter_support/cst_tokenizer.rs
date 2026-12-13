@@ -179,6 +179,9 @@ enum Grammar {
     Groovy,
     /// Dockerfiles, with tree-sitter-dockerfile-updated.
     Dockerfile,
+    /// PHP, with tree-sitter-php's PHP grammar (whose text outside of
+    /// `<?php ... ?>` is `text` nodes, split into words).
+    Php,
 }
 
 /// A language we know how to tokenize for history purposes.
@@ -395,6 +398,11 @@ pub const LANGUAGE_PROFILES: &[LanguageProfile] = &[
         namespace: "dockerfile",
         grammar: Grammar::Dockerfile,
     },
+    LanguageProfile {
+        lang: "php",
+        namespace: "php",
+        grammar: Grammar::Php,
+    },
 ];
 
 /// The version of the tokenizer's output, recorded in "files-struct" headers.
@@ -497,7 +505,9 @@ pub const LANGUAGE_PROFILES: &[LanguageProfile] = &[
 /// - 20: A build's preprocessed `.in` files with a known inner extension (ex:
 ///   `.java.in`, `.h.in`, `.xml.in`) are tokenized as that language rather
 ///   than as plain text (see `default_profile_for_path`).
-pub const TOKENIZER_VERSION: u32 = 20;
+/// - 21: PHP (`.php`, `.phpt`, `.phtml`), with tree-sitter-php,
+///   rather than as plain text.
+pub const TOKENIZER_VERSION: u32 = 21;
 
 /// The node to name a container by, given the node its query captured as its
 /// name.  tree-sitter's error recovery can make that span unrecognized macros
@@ -680,6 +690,7 @@ pub fn default_profile_for_path(path: &Path) -> Option<LanguageProfile> {
         "gn" | "gni" => "gn",
         "gradle" | "groovy" => "groovy",
         "dockerfile" => "dockerfile",
+        "php" | "phpt" | "phtml" => "php",
         // (XUL's `.xul` files were renamed to `.xhtml` in 2019, so they're
         // tokenized alike, which keeps their tokens' history through the
         // renames.)
@@ -912,7 +923,8 @@ pub fn parse_with_profile_for_analysis(
         | Grammar::Kotlin
         | Grammar::Java
         | Grammar::Rust
-        | Grammar::Python => {}
+        | Grammar::Python
+        | Grammar::Php => {}
         grammar => return Err(format!("{:?} isn't a grammar for code", grammar)),
     }
     let setup = tree_sitter_setup(profile.grammar)?;
@@ -1281,6 +1293,36 @@ fn tree_sitter_setup_for(grammar: Grammar, mode: ContextMode) -> Result<TreeSitt
                 vec![],
                 ClassQuirks::default(),
             )
+        }
+        Grammar::Php => {
+            // Single-quoted strings (without interpolations) are single
+            // tokens, like JS's, and double-quoted strings' and heredocs'
+            // text between their interpolations is tokens, like Python's
+            // f-strings'.  A variable's name with its `$` (ex: `$this`,
+            // `$phids`) is one token, as PHP's programmers write and search
+            // for it.
+            let ts_lang: tree_sitter::Language = tree_sitter_php::LANGUAGE_PHP.into();
+            let atoms = ["string", "variable_name"]
+                .iter()
+                .map(|kind| ts_lang.id_for_node_kind(kind, true))
+                .filter(|id| *id != 0)
+                .collect();
+            let quirks = ClassQuirks::new(
+                &ts_lang,
+                // (`<?php`; `<?=` is an operator, as `?>` is.)
+                &[("php_tag", TokenClass::Keyword)],
+                // Builtin types like `int`, `string` and `array` are
+                // anonymous, but they're type names like C++'s named
+                // `primitive_type` nodes.  And `true`, `false` and `null`
+                // are values whatever their case (ex: `TRUE`, `NULL`).
+                &[
+                    ("primitive_type", TokenClass::Identifier),
+                    ("cast_type", TokenClass::Identifier),
+                    ("boolean", TokenClass::Identifier),
+                    ("null", TokenClass::Identifier),
+                ],
+            );
+            (ts_lang, "php", atoms, vec![], quirks)
         }
         Grammar::Css | Grammar::Scss => {
             let (ts_lang, query): (tree_sitter::Language, &str) = match grammar {
@@ -1674,7 +1716,7 @@ fn walk_parsed<'s>(
             // of them do (ex: tree-sitter-webidl), so we also go by the name.
             // (Error recovery can make ERROR nodes extras too, ex: a lone
             // `mozilla::Foo*`, but they aren't comments.)
-            let in_comment = (node.is_extra() && !node.is_error())
+            let in_comment = (node.is_extra() && !node.is_error() && !is_code_extra(&node))
                 || (node.is_named() && node.kind().contains("comment"))
                 || parent_stack.last().is_some_and(|p| p.1);
             // A comment (or attribute) which belongs to a container next to it
@@ -1826,9 +1868,17 @@ fn last_row(node: &tree_sitter::Node) -> usize {
 /// Whether a node is a comment or a Rust attribute (`#[derive(...)]`), which
 /// can belong to a container next to it (see `trivia_container`).
 fn is_trivia(node: &tree_sitter::Node) -> bool {
-    node.is_extra()
+    (node.is_extra() && !is_code_extra(node))
         || (node.is_named() && node.kind().contains("comment"))
         || node.kind() == "attribute_item"
+}
+
+/// Whether an extra node isn't a comment: tree-sitter-php's
+/// `text_interpolation`, a `?> ... <?php` between statements, whose text is
+/// the file's (ex: a template's HTML), as the text before its first `<?php`
+/// is.
+fn is_code_extra(node: &tree_sitter::Node) -> bool {
+    node.kind() == "text_interpolation"
 }
 
 /// The name of the container which a comment (or attribute) belongs to, if
@@ -3121,6 +3171,11 @@ mod tests {
                 "<bindings><binding id=\"b\"><implementation><method name=\"m\"><body>go();</body></method></implementation></binding></bindings>",
                 "xml",
             ),
+            (
+                "a.php",
+                "<?php\nfinal class C extends B {\n  private $x;\n  public function m(array $a) {\n    return \"{$this->x} $a[0]\";\n  }\n}\n",
+                "php",
+            ),
         ] {
             let tokenized = hypertokenize_source_file(filename, source)
                 .unwrap_or_else(|e| panic!("{} failed to tokenize: {}", filename, e));
@@ -3275,6 +3330,8 @@ mod tests {
             ("a/b.bzl", "py"),
             ("a/b.star", "py"),
             ("a/tables.inc", "cpp"),
+            ("src/__phutil_library_map__.php", "php"),
+            ("a/b.phtml", "php"),
             ("a/bundle.js.map", "json"),
             ("third_party/rust/x/Cargo.lock", "toml"),
             ("a/.clang-format", "yaml"),
@@ -3681,6 +3738,80 @@ mod tests {
 
     /// Rust's plain comments' words, items in macros (see
     /// `rust_item_macro_body`), and functions in `extern` blocks.
+    /// PHP's variables are tokens with their `$`, single-quoted strings are
+    /// tokens, double-quoted strings' and heredocs' text between their
+    /// interpolations is, and text outside of `<?php ... ?>` is words.
+    #[test]
+    fn test_php() {
+        assert_eq!(
+            classes(
+                "a.php",
+                "<p>Hi there</p>\n<?php\n# Note\n$s = 'it\\'s' . \"a {$this->b} c\" . <<<EOT\nx $y\nEOT;\n\
+                 if ($s === NULL) { return (int)TRUE; }\n?>\n"
+            ),
+            vec![
+                "t:<p>Hi",
+                "t:there</p>",
+                "k:<?php",
+                "c:#",
+                "c:Note",
+                "i:$s",
+                "o:=",
+                "s:'it\\'s'",
+                "o:.",
+                "o:\"",
+                "s:a",
+                "o:{",
+                "i:$this",
+                "o:->",
+                "i:b",
+                "o:}",
+                "s:c",
+                "o:\"",
+                "o:.",
+                "o:<<<",
+                "i:EOT",
+                "s:x",
+                "i:$y",
+                "i:EOT",
+                "o:;",
+                "k:if",
+                "o:(",
+                "i:$s",
+                "o:===",
+                "i:NULL",
+                "o:)",
+                "o:{",
+                "k:return",
+                "o:(",
+                "i:int",
+                "o:)",
+                "i:TRUE",
+                "o:;",
+                "o:}",
+                "o:?>",
+            ]
+        );
+        let tokenized = hypertokenize_source_file(
+            "a.php",
+            "<?php\ninterface I { function f(); }\nabstract class C implements I {\n  const K = 1;\n  \
+             protected $a, $b;\n  public function f() { return fn($x) => $x; }\n}\n\
+             enum E { case A; }\nfunction g() {}\nnamespace N { class D {} }\n",
+        )
+        .unwrap();
+        let prettys: Vec<&str> = tokenized
+            .structure
+            .iter()
+            .map(|row| row.pretty.as_str())
+            .collect();
+        assert_eq!(
+            prettys,
+            vec![
+                "I", "I::f", "C", "C::K", "C::a", "C::f", "E", "E::A", "g", "N", "N::D"
+            ]
+        );
+    }
+
     #[test]
     fn test_rust_comments_and_macro_items() {
         let source = "mod m {\n\

@@ -119,6 +119,7 @@ tree-sitter-bash = "0.25.1"
 tree-sitter-make = "1.1.1"
 tree-sitter-cmake = "0.7.5"
 tree-sitter-groovy = "0.1.2"
+tree-sitter-php = "0.25.2"
 # (tree-sitter-gn is searchfox's fork, whose Rust bindings work with current
 # tree-sitter; see its log.)
 tree-sitter-gn = { git = "https://github.com/mozsearch/tree-sitter-gn", rev = "8d12ff972ab0ca3616df6d4f29249fa79093828b" }

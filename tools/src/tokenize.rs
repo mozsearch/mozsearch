@@ -445,12 +445,49 @@ pub fn tokenize_fluent(string: &str) -> Vec<Token> {
     tokens
 }
 
+/// If a PHP heredoc or nowdoc (`<<<LABEL`, `<<<"LABEL"`, `<<<'LABEL'`, to a
+/// line starting with `LABEL`, perhaps indented) starts at `start`, the
+/// offset of its closing label's end (or the text's, if it has none).
+fn php_heredoc_end(string: &str, start: usize) -> Option<usize> {
+    let rest = string[start..].strip_prefix("<<<")?;
+    let rest = rest.trim_start_matches([' ', '\t']);
+    let (quote, rest) = match rest.chars().next()? {
+        quote @ ('"' | '\'') => (Some(quote), &rest[1..]),
+        _ => (None, rest),
+    };
+    let label_len = rest
+        .find(|ch: char| !(ch == '_' || ch.is_alphanumeric()))
+        .unwrap_or(rest.len());
+    let label = &rest[..label_len];
+    if label.is_empty() || label.starts_with(|ch: char| ch.is_ascii_digit()) {
+        return None;
+    }
+    let mut rest = &rest[label_len..];
+    if let Some(quote) = quote {
+        rest = rest.strip_prefix(quote)?;
+    }
+    let rest = rest.strip_prefix('\r').unwrap_or(rest);
+    let body = rest.strip_prefix('\n')?;
+    let mut line_start = string.len() - body.len();
+    for line in body.split_inclusive('\n') {
+        let indented = line.trim_start_matches([' ', '\t']);
+        if let Some(after) = indented.strip_prefix(label)
+            && !after.starts_with(|ch: char| ch == '_' || ch.is_alphanumeric())
+        {
+            return Some(line_start + (line.len() - indented.len()) + label.len());
+        }
+        line_start += line.len();
+    }
+    Some(string.len())
+}
+
 pub fn tokenize_c_like(string: &str, spec: &LanguageSpec) -> Vec<Token> {
     let is_ident = |ch: char| -> bool {
         (ch == '_')
             || ch.is_alphabetic()
             || ch.is_ascii_digit()
             || (ch == '#' && spec.hash_identifier)
+            || (ch == '$' && spec.php_tweaks)
     };
     let is_jsx_name = |ch: char| -> bool { is_ident(ch) || ch == '-' || ch == '.' || ch == ':' };
 
@@ -592,7 +629,27 @@ pub fn tokenize_c_like(string: &str, spec: &LanguageSpec) -> Vec<Token> {
             }
         }
 
-        if spec.rust_tweaks && ch == 'r' && (peek_char() == '#' || peek_char() == '"') {
+        if spec.php_tweaks
+            && ch == '<'
+            && let Some(end) = php_heredoc_end(string, start)
+        {
+            // PHP's heredocs and nowdocs are strings to their closing
+            // label's line, a token per line.  (Heredocs' interpolations
+            // are highlighted as strings too.)
+            let mut start = start;
+            while peek_pos() < end {
+                let (_, next) = get_char();
+                if next == '\n' {
+                    start = push_newline(start, &mut tokens, TokenKind::StringLiteral);
+                }
+            }
+            tokens.push(Token {
+                start,
+                end: peek_pos(),
+                kind: TokenKind::StringLiteral,
+            });
+            next_token_maybe_expression = false;
+        } else if spec.rust_tweaks && ch == 'r' && (peek_char() == '#' || peek_char() == '"') {
             // Rust raw string literals.
             // Consume 0 or more #s.
             let mut nhashes = 0;
@@ -2063,6 +2120,54 @@ mod tests {
 
         check_empty(r##"R"foo(unterminated string literal)""##);
         check_empty(r##"R"foo"##); // unterminated sentinel
+    }
+
+    #[test]
+    fn test_php() {
+        let spec = match select_formatting("test.php") {
+            FormatAs::FormatCLike(spec) => spec,
+            _ => panic!("wrong spec"),
+        };
+        let source = "<?php\n$x = <<<EOT\n  it's $name\n  EOT;\n# done\nreturn $this->x;\n";
+        let tokens: Vec<(&str, String)> = tokenize_c_like(source, spec)
+            .iter()
+            .filter(|token| token.kind != TokenKind::Newline)
+            .map(|token| {
+                let kind = match &token.kind {
+                    TokenKind::Identifier(Some(_)) => "reserved".to_string(),
+                    kind => format!("{:?}", kind),
+                };
+                (&source[token.start..token.end], kind)
+            })
+            .collect();
+        let expected: Vec<(&str, &str)> = vec![
+            ("<", "Punctuation"),
+            ("?", "Punctuation"),
+            ("php", "Identifier(None)"),
+            ("$x", "Identifier(None)"),
+            ("=", "Punctuation"),
+            ("<<<EOT", "StringLiteral"),
+            ("  it's $name", "StringLiteral"),
+            ("  EOT", "StringLiteral"),
+            (";", "Punctuation"),
+            ("# done", "Comment"),
+            ("return", "reserved"),
+            ("$this", "reserved"),
+            ("-", "Punctuation"),
+            (">", "Punctuation"),
+            ("x", "Identifier(None)"),
+            (";", "Punctuation"),
+        ];
+        assert_eq!(
+            tokens,
+            expected
+                .into_iter()
+                .map(|(text, kind)| (text, kind.to_string()))
+                .collect::<Vec<_>>()
+        );
+        // (`<<<` without a label isn't a heredoc.)
+        assert!(php_heredoc_end("<<< 1", 0).is_none());
+        assert_eq!(php_heredoc_end("<<<'N'\nraw\nN;", 0), Some(12));
     }
 
     #[test]

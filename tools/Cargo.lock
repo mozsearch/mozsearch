@@ -4473,6 +4473,7 @@ dependencies = [
  "tree-sitter-md",
  "tree-sitter-mozcpp",
  "tree-sitter-objc",
+ "tree-sitter-php",
  "tree-sitter-python",
  "tree-sitter-rst",
  "tree-sitter-rust",
@@ -4796,6 +4797,16 @@ name = "tree-sitter-objc"
 version = "3.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ca8bb556423fc176f0535e79d525f783a6684d3c9da81bf9d905303c129e1d2"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-php"
+version = "0.25.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5be68f5b75fc311f7bef753d164d7bb891e5b63cb036c27899ca86c1d0a57c0a"
 dependencies = [
  "cc",
  "tree-sitter-language",
