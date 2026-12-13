@@ -26,6 +26,7 @@
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
 
 USER_AGENT = "searchfox-indexer (carry-over-imports.py)"
@@ -77,6 +78,13 @@ def fetch_json(servers, tree, route):
             request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(request, timeout=120) as response:
                 return json.loads(response.read())
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                warn(f"{tree}: {url}: {e}")
+            else:
+                # (Ex: a tree new to the config, which the old index didn't
+                # have: nothing to carry over, and nothing wrong.)
+                print(f"{tree}: the web server doesn't have the tree ({url}: {e})", flush=True)
         except Exception as e:
             warn(f"{tree}: {url}: {e}")
     return None

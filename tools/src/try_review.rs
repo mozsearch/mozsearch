@@ -8428,6 +8428,18 @@ pub fn semantic_pending_note(status: &crate::try_import::ImportStatus) -> Option
     ))
 }
 
+/// Puts what the view's page says of its push's semantic analysis while it's
+/// waiting or running (`semantic_pending_note`) in the view, which then says
+/// nothing of a failure: its import's log's last semantic step is the running
+/// analysis's, which hasn't failed (ex: a pull request's PHP step, while its
+/// analysis was at it), or a previous import's, which this one replaces.
+pub fn set_semantic_pending(view: &mut ReviewView, pending: Option<String>) {
+    if pending.is_some() {
+        view.semantic_failure = None;
+    }
+    view.semantic_pending = pending;
+}
+
 /// What the push's page said of its semantic analysis (see
 /// `ReviewView::semantic_head`), as the view's notes.
 fn semantic_notes_html(tree: &str, view: &ReviewView) -> String {
@@ -12393,5 +12405,63 @@ Binary files img.png and img.png differ
             "{}",
             html
         );
+    }
+
+    #[test]
+    fn test_semantic_pending_hides_failure() {
+        // (A pull request whose analysis is at its php step: its log's last
+        // semantic step is the running one, which hasn't failed.)
+        let mut view = ReviewView {
+            push: "github/187".to_string(),
+            key: String::new(),
+            indices: vec![],
+            patches: vec![],
+            groups: vec![],
+            task_selections: 0,
+            truncated: false,
+            semantic_head: None,
+            semantic_failure: Some(crate::try_import::SemanticFailure {
+                step: "php".to_string(),
+                error: None,
+                conflicts: vec![],
+                conflicting_commit: None,
+                all_landed: false,
+            }),
+            semantic_trunk: None,
+            landed: vec![],
+            slicing: None,
+            sym_infos: None,
+            blame_infos: vec![],
+            later: vec![],
+            moved: vec![],
+            moved_to: vec![],
+            block_sym_info: None,
+            landed_of: None,
+            semantic_pending: None,
+        };
+        let failed = semantic_notes_html("phabricator", &view);
+        assert!(
+            failed.contains("failed in its <code>php</code> step."),
+            "{}",
+            failed
+        );
+        let status = crate::try_import::ImportStatus::Analyzing {
+            head: "abc".to_string(),
+            tus: None,
+            ahead: None,
+            seconds: Some(130),
+            step: Some("php".to_string()),
+        };
+        set_semantic_pending(&mut view, semantic_pending_note(&status));
+        let pending = semantic_notes_html("phabricator", &view);
+        assert!(
+            pending.contains("Its semantic analysis is running (2 min so far, at php)")
+                && !pending.contains("tr-semantic-failure"),
+            "{}",
+            pending
+        );
+        // (Once it's done, its view, from its log again, says what it says.)
+        set_semantic_pending(&mut view, None);
+        assert!(view.semantic_pending.is_none() && view.semantic_failure.is_none());
     }
 }

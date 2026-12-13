@@ -274,11 +274,13 @@ impl PipelineCommand for TryReviewCommand {
                 .await?
             }
         };
-        if self.args.format == TryReviewFormat::Json {
-            return Ok(PipelineValues::JsonValue(JsonValue { value }));
-        }
         let mut view: ReviewView = serde_json::from_value(value)?;
-        view.semantic_pending = pending.clone();
+        crate::try_review::set_semantic_pending(&mut view, pending.clone());
+        if self.args.format == TryReviewFormat::Json {
+            return Ok(PipelineValues::JsonValue(JsonValue {
+                value: serde_json::to_value(&view)?,
+            }));
+        }
         let tree = server.tree_info()?.name;
         let facets = view_facets(&view);
         // (Its HTML, with its lines highlighted, cached too, by whether its

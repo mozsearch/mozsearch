@@ -31,6 +31,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 
 USER_AGENT = "searchfox-indexer (cutover-gate.py)"
@@ -71,6 +72,13 @@ def old_inventory(olds, tree):
         url = f"{old}/{tree}/try-imports/inventory"
         try:
             return request_json(url).get("pushes") or []
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                warn(f"{tree}: {url}: {e}")
+            else:
+                # (Ex: a tree new to the config, which the old index didn't
+                # have: no pushes to restore, and nothing wrong.)
+                log(f"{tree}: the old web server doesn't have the tree ({url}: {e})")
         except Exception as e:
             warn(f"{tree}: {url}: {e}")
     return None
