@@ -7560,26 +7560,10 @@ fn later_html(tree: &str, hunk: &ReviewHunk) -> String {
         escape(tree),
         escape(&crate::file_format::config::search_url(tree))
     );
-    let mut html = String::from(r#"<div class="tr-later-groups">"#);
-    for group in &hunk.changed_later {
-        let then_key = side_key(group.patch, true, &group.then_path);
-        let now_key = side_key(group.patch, false, &group.path);
-        // (The later changes of the hunk's lines it shows, which their rows
-        // name, so that a row's group is shown with it; see try-review.js's
-        // `addLineHover`.)
-        let indices = group
-            .indices
-            .iter()
-            .map(usize::to_string)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let lines = match group.first == group.last {
-            true => format!("line {}", group.first),
-            false => format!("lines {}&ndash;{}", group.first, group.last),
-        };
-        // (With its label, its summary in full on hover; see `patch_labels`.
-        // A backout's says so, but if its label does.)
-        let patch_link = format!(
+    // (A later patch's link, with its label, its summary in full on hover;
+    // see `patch_labels`.  A backout's says so, but if its label does.)
+    let link_of = |group: &LaterGroup| {
+        format!(
             r##"<a href="#{element}" title="{summary}">patch {n}</a>{label}{backout}"##,
             element = escape(&group.element),
             summary = escape(&group.summary),
@@ -7597,7 +7581,27 @@ fn later_html(tree: &str, hunk: &ReviewHunk) -> String {
             } else {
                 ""
             },
-        );
+        )
+    };
+    let lines_of = |group: &LaterGroup| match group.first == group.last {
+        true => format!("line {}", group.first),
+        false => format!("lines {}&ndash;{}", group.first, group.last),
+    };
+    let mut html = String::from(r#"<div class="tr-later-groups">"#);
+    for group in &hunk.changed_later {
+        let then_key = side_key(group.patch, true, &group.then_path);
+        let now_key = side_key(group.patch, false, &group.path);
+        // (The later changes of the hunk's lines it shows, which their rows
+        // name, so that a row's group is shown with it; see try-review.js's
+        // `addLineHover`.)
+        let indices = group
+            .indices
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let lines = lines_of(group);
+        let patch_link = link_of(group);
         // (Its patch, for its rows' notes, ex: where that patch moves them;
         // see try-review.js's `addLineNotes`.)
         let patch_attrs = format!(
@@ -7618,11 +7622,52 @@ fn later_html(tree: &str, hunk: &ReviewHunk) -> String {
             ));
             continue;
         }
+        // (A removal shown again, rather than "as shown above", says why:
+        // the earlier patches which changed the hunk's other lines first,
+        // linked to their hunks, so that what it removes isn't the lines as
+        // the hunk shows them (asuth, 2026-12-15: "it would be good to say why
+        // we are showing a hunk ... "shown because context was modified in
+        // patch N""); or that where some of them went before it isn't known.
+        // See `LaterGroup::intact`.)
+        let why = match group.removed {
+            true => {
+                let earlier: Vec<&LaterGroup> = hunk
+                    .changed_later
+                    .iter()
+                    .filter(|other| other.patch < group.patch)
+                    .collect();
+                if earlier.is_empty() {
+                    ", shown because where some of this hunk's lines went before it isn't known"
+                        .to_string()
+                } else {
+                    let mut patches: Vec<String> = vec![];
+                    for other in &earlier {
+                        let link = link_of(other);
+                        if !patches.contains(&link) {
+                            patches.push(link);
+                        }
+                    }
+                    let ranges: Vec<String> = earlier.iter().map(|other| lines_of(other)).collect();
+                    format!(
+                        ", shown because {} {} this hunk's other lines first ({} here)",
+                        and_list(&patches),
+                        if earlier.iter().all(|other| other.removed) {
+                            "removed"
+                        } else {
+                            "changed"
+                        },
+                        and_list(&ranges)
+                    )
+                }
+            }
+            false => String::new(),
+        };
         let head = match group.removed {
             true => format!(
-                "Removed in {}, {} here{}:",
+                "Removed in {}, {} here{}{}:",
                 patch_link,
                 lines,
+                why,
                 match group.lines.iter().any(|line| line.changed_since) {
                     true => ", among lines changed since this patch (tinted)",
                     false => "",
@@ -12418,6 +12463,29 @@ Binary files img.png and img.png differ
             "patch 2 changes `two`; patch 3 removes `one`, after patch 2's change around it"
         );
         assert!(a.lines[2].later_removed && !a.lines[3].later_removed);
+        // (Patch 3's removal is shown again, saying why: patch 2 changed the
+        // hunk's other lines first, linked to its hunk; asuth, 2026-12-15.)
+        let html = later_html("t", a);
+        assert!(
+            html.contains(&format!(
+                r##"line 3 here, shown because <a href="#{}" title="">patch 2</a> changed this hunk's other lines first (line 4 here), among lines changed since this patch (tinted):"##,
+                a.changed_later[0].element
+            )),
+            "{}",
+            html
+        );
+        // (And without an earlier patch's change, that where some lines went
+        // isn't known.)
+        let mut lost = a.clone();
+        lost.changed_later.remove(0);
+        let html = later_html("t", &lost);
+        assert!(
+            html.contains(
+                "shown because where some of this hunk's lines went before it isn't known"
+            ),
+            "{}",
+            html
+        );
         let b = &view.patches[0].files[1].hunks[0];
         assert_eq!(
             b.changed_later.iter().map(summary).collect::<Vec<_>>(),
@@ -12475,7 +12543,7 @@ Binary files img.png and img.png differ
         let html = later_html("t", a);
         assert!(html.contains("Changed in <a"), "{}", html);
         assert!(
-            html.contains("line 3 here, among lines changed since this patch (tinted):"),
+            html.contains("(line 4 here), among lines changed since this patch (tinted):"),
             "{}",
             html
         );
