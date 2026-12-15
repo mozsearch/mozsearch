@@ -136,6 +136,41 @@ impl TreeJumprefs {
         }
     }
 
+    /// Add to the tree's data of a symbol the implementations in its linked
+    /// trees (their metas' `impls`, see crossref's
+    /// `add_spec_implementations`), with their trees, ex: to wubspecs' File
+    /// System Standard's `getFile()`, firefox-disco's
+    /// `mozilla::dom::FileSystemFileHandle::GetFile`.
+    fn add_linked_impls(&self, sym: &str, data: &mut JumprefData) {
+        let Some(meta) = data.meta.as_mut() else {
+            return;
+        };
+        for (prefix, tree, jumpref) in &self.linked {
+            if !sym.starts_with(prefix.as_str()) {
+                continue;
+            }
+            let Ok(Some(linked)) = jumpref.lookup(sym) else {
+                continue;
+            };
+            let Some(serde_json::Value::Array(impls)) = linked
+                .meta
+                .and_then(|mut linked| linked.extra.remove("impls"))
+            else {
+                continue;
+            };
+            let own = meta
+                .extra
+                .entry("impls")
+                .or_insert_with(|| serde_json::Value::Array(vec![]));
+            if let serde_json::Value::Array(own) = own {
+                own.extend(impls.into_iter().map(|mut imp| {
+                    imp["tree"] = serde_json::json!(tree.as_str());
+                    imp
+                }));
+            }
+        }
+    }
+
     /// The data of the linked tree for the symbol's prefix, if it has it.
     pub fn lookup_linked(&self, sym: &str) -> Option<JumprefData> {
         self.linked.iter().find_map(|(prefix, tree, jumpref)| {
@@ -153,12 +188,13 @@ impl TreeJumprefs {
             Some(delta) => delta.lookup(sym)?,
             None => None,
         };
-        let own = match (delta, &self.own) {
+        let mut own = match (delta, &self.own) {
             (Some(delta), _) => Some(delta),
             (None, Some(own)) => own.lookup(sym)?,
             (None, None) => None,
         };
-        if own.as_ref().is_some_and(|data| !data.jumps.is_empty()) {
+        if let Some(data) = own.as_mut().filter(|data| !data.jumps.is_empty()) {
+            self.add_linked_impls(sym, data);
             return Ok(own);
         }
         for (prefix, tree, jumpref) in &self.linked {
@@ -388,6 +424,9 @@ bitflags! {
         const Receive      = 0b00000010;
         /// We want to traverse any overriddenBy values.
         const OverriddenBy = 0b00000100;
+        /// We want to traverse any "spec" binding slots (the web spec
+        /// definitions which a slot owner, ex: a WebIDL method, reflects).
+        const SpecSlots    = 0b00001000;
     }
 }
 
@@ -422,7 +461,10 @@ pub fn determine_desired_extra_syms_from_jumpref(
             BindingSlotKind::Send => JumprefTraversals::Receive,
             _ => JumprefTraversals::empty(),
         };
-        extra_syms.push((owner.sym, next_step));
+        // (And its spec definitions, ex: for a WebIDL method's C++
+        // implementation, the web spec's method; see context-menu.js's
+        // "Go to spec definition of ...".)
+        extra_syms.push((owner.sym, next_step | JumprefTraversals::SpecSlots));
     }
     // (Events can have many senders and receivers, which the context menu
     // only links to if they're few; see `MAX_EVENT_SLOT_LINKS` in
@@ -477,6 +519,15 @@ pub fn extra_syms_next_step_lookups(
     {
         for slot in slots {
             if slot.props.slot_kind == BindingSlotKind::Recv {
+                extra_syms.push((slot.sym, JumprefTraversals::empty()));
+            }
+        }
+    }
+    if next_step.contains(JumprefTraversals::SpecSlots)
+        && let Some(slots) = jumpref.meta.as_ref().map(|meta| &meta.binding_slots)
+    {
+        for slot in slots {
+            if slot.props.slot_lang == BindingSlotLang::Spec {
                 extra_syms.push((slot.sym, JumprefTraversals::empty()));
             }
         }

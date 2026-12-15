@@ -1383,6 +1383,24 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
     return s.replace("_", () => data);
   }
 
+  // The URL of a web spec's definition (a `SPEC_` symbol's jumpref) in its
+  // spec's rendered view, in the tree whose files its jumps are to: by its
+  // anchor (its `rendered` URL's), which the view's `/anchor/` URL redirects
+  // to the page with (see `format::rendered_redirect`), or else by its line.
+  renderedSpecUrl(jumpref, tree) {
+    const [path, line] = jumpref.jumps.def.split("#");
+    const base = `/${jumpref.tree || tree}/rendered/${path}`;
+    const fragment = (jumpref.meta?.rendered || "").split("#")[1];
+    if (fragment) {
+      let anchor = fragment;
+      try {
+        anchor = decodeURIComponent(fragment);
+      } catch (e) {}
+      return `${base}/anchor/${encodeURIComponent(anchor)}`;
+    }
+    return `${base}/line/${line}`;
+  }
+
   fmtLang(lang) {
       // (A binding slot's spec definition, see BindingSlotLang::Spec.)
       if (lang === "spec") {
@@ -2324,6 +2342,26 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
             });
             jumpify(ownerJumpref, ownerJumpref.pretty);
 
+            // The web spec definitions its owner reflects (ex: for Gecko's
+            // `mozilla::dom::FileSystemFileHandle::GetFile`, the C++
+            // implementation of the WebIDL `FileSystemFileHandle.getFile`,
+            // the File System Standard's `getFile()`; see
+            // tools/src/spec_analyze/bcd.rs), in their specs' rendered views.
+            for (const slot of ownerJumpref.meta?.bindingSlots || []) {
+              const specJumpref = slot.slotLang === "spec" && SYM_INFO[slot.sym];
+              if (!specJumpref?.jumps?.def) {
+                continue;
+              }
+              jumpMenuItems.push(new GotoMenuItem({
+                html: this.fmt("Go to spec definition of <strong>_</strong>", specJumpref.pretty),
+                href: this.renderedSpecUrl(specJumpref, tree),
+                icon: "export-alt",
+                section: "jumps",
+                classNames: ["contextmenu-spec-definition"],
+                confidence,
+              }));
+            }
+
             // If our current symbol is an IPC Send method, offer a direct jump to the Recv def
             if (slotOwner?.slotKind === "send" && ownerJumpref) {
               const bindingSlots = this.sortBindingSlots(ownerJumpref?.meta?.bindingSlots);
@@ -2475,6 +2513,32 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
         }
 
         overrideJumpifyHelper(symInfo);
+
+        // A web spec definition's implementations (by the IDL symbols
+        // reflecting it), in the tree, or in the trees citing the spec's
+        // (its `SPEC_` linked trees, ex: from wubspecs' File System
+        // Standard's `getFile()`, firefox-disco's
+        // `mozilla::dom::FileSystemFileHandle::GetFile`); see crossref's
+        // `add_spec_implementations`.
+        const MAX_SPEC_IMPL_LINKS = 10;
+        for (const impl of (symInfo.meta?.impls || []).slice(0, MAX_SPEC_IMPL_LINKS)) {
+          const implTree = impl.tree || tree;
+          if (!impl.jump || (implTree === tree && impl.jump === sourceLineClicked)) {
+            continue;
+          }
+          // (Ex: "Go to firefox-disco C++ implementation ...", from another
+          // tree's page.)
+          const where = implTree === tree ? "" : `${implTree} `;
+          jumpMenuItems.push(new GotoMenuItem({
+            html: this.fmt("Go to _ implementation", `${where}${this.fmtLang(impl.lang)}`) +
+              this.fmt(" <strong>_</strong>", impl.pretty),
+            href: sourceUrl(implTree, impl.jump),
+            icon: "export-alt",
+            section: "jumps",
+            classNames: ["contextmenu-spec-impl"],
+            confidence,
+          }));
+        }
 
         // Possible IDL/Glean definitions.
         if (symInfo.idl_syms) {

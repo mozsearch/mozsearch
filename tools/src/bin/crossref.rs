@@ -30,6 +30,7 @@ use tools::dataflow::summary::{
     parse_hint_flow, untemplated_pretty,
 };
 use tools::file_format::analysis::AnalysisStructured;
+use tools::file_format::analysis::BindingImplKind;
 use tools::file_format::analysis::BindingSlotLang;
 use tools::file_format::analysis::OntologySlotInfo;
 use tools::file_format::analysis::OntologySlotKind;
@@ -697,7 +698,10 @@ fn make_subsystem(
             sym: file_sym,
             js_sym: None,
             type_pretty: None,
-            kind: own_kinds.get(&file_sym).copied().unwrap_or_else(|| ustr("file")),
+            kind: own_kinds
+                .get(&file_sym)
+                .copied()
+                .unwrap_or_else(|| ustr("file")),
             subsystem,
             // For most analytical purposes, we want to think of files as atomic,
             // so I don't think there is any upside to modeling the containing
@@ -1803,7 +1807,8 @@ fn read_analysis_files(
     }
     for (slotted_sym, events) in receives {
         if let Some(meta) = meta_table.get_mut(&slotted_sym) {
-            meta.extra.insert("receives".to_string(), serde_json::json!(events));
+            meta.extra
+                .insert("receives".to_string(), serde_json::json!(events));
         }
     }
 
@@ -3811,6 +3816,78 @@ fn add_field_flows(
     }
 }
 
+/// Give the spec definitions which the tree's IDL symbols reflect (their
+/// `spec` binding slots, ex: from BCD, see `spec_analyze::bcd`) the IDL
+/// symbols' implementations (their `impl` binding slots, ex:
+/// `mozilla::dom::FileSystemFileHandle::GetFile` for the File System
+/// Standard's `getFile()`, by Gecko's `FileSystemFileHandle.getFile`), as
+/// their metas' `impls`: each implementation's symbol, pretty name, language
+/// and definition (`jump`, as a jumpref's), and the IDL symbol's, so that the
+/// definitions' context menus can go to them, in their own tree's pages, and
+/// in their spec tree's (whose `SPEC_` linked tree this tree is, ex: wubspecs'
+/// for firefox-disco; see `TreeJumprefs::lookup`).  A definition which the
+/// tree only cites gets its linked tree's meta for them.
+fn add_spec_implementations(
+    meta_table: &mut MetaTable,
+    search_result_table: &SearchResultTable,
+    linked: &TreeJumprefs,
+) {
+    let jump = |sym: &Ustr| {
+        let (path, results) = search_result_table
+            .get(sym)?
+            .get(&AnalysisKind::Def)?
+            .iter()
+            .next()?;
+        Some(format!("{}#{}", path, results.first()?.lineno))
+    };
+    let mut impls: UstrMap<Vec<Value>> = UstrMap::default();
+    for meta in meta_table.values() {
+        let specs = meta
+            .binding_slots
+            .iter()
+            .filter(|slot| slot.props.slot_lang == BindingSlotLang::Spec);
+        for spec in specs {
+            let implementations = meta
+                .binding_slots
+                .iter()
+                .filter(|slot| slot.props.impl_kind == Some(BindingImplKind::Impl));
+            for slot in implementations {
+                let Some(jump) = jump(&slot.sym) else {
+                    continue;
+                };
+                let pretty = meta_table
+                    .get(&slot.sym)
+                    .map_or(slot.sym, |impl_meta| impl_meta.pretty);
+                impls.entry(spec.sym).or_default().push(serde_json::json!({
+                    "sym": slot.sym,
+                    "pretty": pretty,
+                    "lang": slot.props.slot_lang,
+                    "jump": jump,
+                    "idl": meta.sym,
+                    "idlPretty": meta.pretty,
+                }));
+            }
+        }
+    }
+    for (spec_sym, mut impls) in impls {
+        // (Only for a definition the tree has records of, which it writes.)
+        if !search_result_table.contains_key(&spec_sym) {
+            continue;
+        }
+        if !meta_table.contains_key(&spec_sym) {
+            let Some(meta) = linked.lookup_linked(&spec_sym).and_then(|data| data.meta) else {
+                continue;
+            };
+            meta_table.insert(spec_sym, meta);
+        }
+        impls.sort_by(|a, b| a["sym"].as_str().cmp(&b["sym"].as_str()));
+        impls.dedup();
+        if let Some(meta) = meta_table.get_mut(&spec_sym) {
+            meta.extra.insert("impls".to_string(), Value::Array(impls));
+        }
+    }
+}
+
 /// The summaries of the functions the ontology has dataflow hints for (see
 /// `OntologyRule::dataflow`), by their pretty names without template
 /// arguments (all of their overloads and instantiations), at their
@@ -4481,6 +4558,7 @@ async fn crossref_subset(
         &search_result_table,
         &mut rollups.summaries,
     );
+    add_spec_implementations(&mut meta_table, &search_result_table, &linked);
     write_crossref_and_jumpref(
         tree_name,
         &tree_config.paths.index_path,
@@ -4738,6 +4816,7 @@ async fn main() {
         &search_result_table,
         &mut rollups.summaries,
     );
+    add_spec_implementations(&mut meta_table, &search_result_table, &linked);
 
     println!(
         "Performing crossref::write-crossref step for {} : {}",

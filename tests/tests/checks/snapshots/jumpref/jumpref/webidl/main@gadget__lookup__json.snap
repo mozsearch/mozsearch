@@ -157,7 +157,17 @@ input_file: inputs/jumpref/jumpref/webidl/gadget__lookup__json
             }
           ],
           "algorithm": true,
-          "rendered": "https://example.github.io/bs/#dom-gadget-poke"
+          "rendered": "https://example.github.io/bs/#dom-gadget-poke",
+          "impls": [
+            {
+              "sym": "_ZN7mozilla3dom11BindingTest7Method1Ev",
+              "pretty": "mozilla::dom::BindingTest::Method1",
+              "lang": "cpp",
+              "jump": "webidl/bindings/src/BindingTest.h#9",
+              "idl": "WEBIDL_BindingTest_method1",
+              "idlPretty": "BindingTest::method1"
+            }
+          ]
         },
         "jumps": {
           "def": "specs/example.bs#31"

@@ -66,3 +66,42 @@ add_task(async function test_webidl_implementations() {
   ok(impl?.querySelector(".sp-citation-rows")?.textContent.includes("Method1"),
      "with its code, as its source listing's rows");
 });
+
+// A WebIDL member's C++ implementation goes to the spec definition the WebIDL
+// member reflects, in its spec's rendered view, and the definition goes to
+// the implementation (asuth, 2026-12-15: from the File System Standard's
+// `getFile()` to `mozilla::dom::FileSystemFileHandle::GetFile`, and back; see
+// crossref's `add_spec_implementations`).
+add_task(async function test_impl_spec_definition() {
+  await TestUtils.loadPath("/tests/source/webidl/bindings/src/BindingTest.h");
+  const span = [...frame.contentDocument.querySelectorAll("span[data-symbols]")]
+    .find(span => span.textContent === "Method1");
+  ok(span, "The C++ implementation of BindingTest.method1 is in its header");
+  TestUtils.click(span);
+  const menu = frame.contentDocument.querySelector("#context-menu");
+  await waitForShown(menu, "Context menu is shown");
+  const spec = menu.querySelector("a.contextmenu-spec-definition");
+  ok(spec?.textContent.includes("Go to spec definition of examplebs Gadget/poke"),
+     "Its menu goes to the spec's definition its WebIDL member reflects");
+  is(spec?.getAttribute("href"), "/tests/rendered/specs/example.bs/anchor/dom-gadget-poke",
+     "in the spec's rendered view, by its anchor");
+  await TestUtils.loadPath(spec.getAttribute("href"));
+  is(frame.contentWindow.location.pathname, "/tests/rendered/specs/example.bs",
+     "which goes to the rendered spec");
+  is(frame.contentWindow.location.hash, "#dom-gadget-poke", "at the definition");
+});
+
+add_task(async function test_spec_definition_impl() {
+  await TestUtils.loadPath("/tests/rendered/specs/example.bs");
+  const poke = frame.contentDocument.querySelector('[data-symbols*="SPEC_examplebs_dom@2Dgadget@2Dpoke"]');
+  ok(poke, "The rendered spec has Gadget.poke()'s definition or a link to it");
+  TestUtils.click(poke);
+  const menu = frame.contentDocument.querySelector("#context-menu");
+  await waitForShown(menu, "Context menu is shown");
+  const impls = [...menu.querySelectorAll("a.contextmenu-spec-impl")];
+  is(impls.length, 1, "Its menu goes to its one implementation");
+  ok(impls[0]?.textContent.includes("Go to C++ implementation mozilla::dom::BindingTest::Method1"),
+     "the C++ implementation of the WebIDL member reflecting it (in the same tree, unnamed)");
+  is(impls[0]?.getAttribute("href"), "/tests/source/webidl/bindings/src/BindingTest.h#9",
+     "at its definition");
+});
