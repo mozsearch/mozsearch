@@ -902,7 +902,10 @@ impl FlattenedResultsBundle {
                                     r#"<div class="rd-excerpt-context result-context">// found in {}</div>"#,
                                     context
                                 )),
-                                mark_texts(&html, &span_hit_texts(span))
+                                // (By where its spans' text is in its
+                                // source, or else by the hits' texts.)
+                                mark_hit_positions(&html, span.key_line, &span_hit_columns(span))
+                                    .unwrap_or_else(|| mark_texts(&html, &span_hit_texts(span)))
                             ),
                             false => r#"<div role="cell" class="rd-excerpt-note">In the rendered block above.</div>"#
                                 .to_string(),
@@ -981,6 +984,126 @@ fn span_hit_texts(span: &FlattenedLineSpan) -> Vec<String> {
     texts.sort();
     texts.dedup();
     texts
+}
+
+/// The text of a span's key line (see `ingest_html_lines`'s rows): its row's
+/// code without its tags, before its "found in" context.
+fn key_line_text(span: &FlattenedLineSpan) -> Option<String> {
+    let marker = format!(r#"{}{}"></div>"#, LINE_NUMBER, span.key_line);
+    let row = &span.contents[span.contents.find(&marker)? + marker.len()..];
+    let row = &row[row.find("<code")?..];
+    let row = &row[row.find('>')? + 1..];
+    let end = [
+        row.find(r#"<span class="result-context">"#),
+        row.find("</code>"),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+    .unwrap_or(row.len());
+    Some(crate::cmd_pipeline::highlight::html_text(&row[..end]))
+}
+
+/// A span's hits' columns in its key line (`FlattenedLineSpan::hits`, byte
+/// ranges without its leading whitespace), in UTF-16 code units from its
+/// start, as rendered docs' spans say where their text is in their source
+/// lines (`data-c`; see `rendered_docs::Writer::text`).
+fn span_hit_columns(span: &FlattenedLineSpan) -> Vec<(usize, usize)> {
+    let Some(text) = key_line_text(span) else {
+        return vec![];
+    };
+    let indent = text.len() - text.trim_start().len();
+    let utf16 = |s: &str| s.encode_utf16().count();
+    span.hits
+        .iter()
+        .filter_map(|&(start, end)| {
+            let (start, end) = (indent + start as usize, indent + end as usize);
+            (start < end
+                && end <= text.len()
+                && text.is_char_boundary(start)
+                && text.is_char_boundary(end))
+            .then(|| (utf16(&text[..start]), utf16(&text[..end])))
+        })
+        .collect()
+}
+
+/// `html` (a rendered block) with the text of its spans from its source's
+/// line `line` which the hits' columns (`hits`; see `span_hit_columns`)
+/// cover marked (`rd-excerpt-hit`), by where the spans say their text is
+/// (`data-l`, `data-c`, and `data-n` if its length there isn't its text's):
+/// the part of a span's text a hit covers, or all of it if its text isn't
+/// its source's (ex: Bikeshed's `{{FileSystemFileHandle/getFile()}}`, whose
+/// rendered text, `getFile()`, the hit's text doesn't find; asuth,
+/// 2026-12-15).  None if it marks nothing.
+fn mark_hit_positions(html: &str, line: u32, hits: &[(usize, usize)]) -> Option<String> {
+    static SPAN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r#"<span data-l="(\d+)" data-c="(\d+)"(?: data-n="(\d+)")?>([^<]*)</span>"#,
+        )
+        .unwrap()
+    });
+    if hits.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(html.len() + 64);
+    let mut last = 0;
+    let mut marked = false;
+    for captures in SPAN.captures_iter(html) {
+        let whole = captures.get(0).unwrap();
+        if captures[1].parse::<u32>().ok() != Some(line) {
+            continue;
+        }
+        let Ok(col) = captures[2].parse::<usize>() else {
+            continue;
+        };
+        let text = crate::cmd_pipeline::highlight::html_text(&captures[4]);
+        let verbatim = captures.get(3).is_none();
+        let len = match captures.get(3) {
+            Some(n) => n.as_str().parse::<usize>().unwrap_or(0),
+            None => text.encode_utf16().count(),
+        };
+        let Some(&(start, end)) = hits
+            .iter()
+            .find(|&&(start, end)| start < col + len && col < end)
+        else {
+            continue;
+        };
+        // (The covered part of the text, by its UTF-16 offsets, if the text is
+        // its source's; else all of it.)
+        let (from, to) = match verbatim {
+            true => (start.saturating_sub(col), (end - col).min(len)),
+            false => (0, text.encode_utf16().count()),
+        };
+        let mut offset = 0;
+        let (mut before, mut inside, mut after) = (String::new(), String::new(), String::new());
+        for c in text.chars() {
+            match offset {
+                o if o < from => before.push(c),
+                o if o < to => inside.push(c),
+                _ => after.push(c),
+            }
+            offset += c.len_utf16();
+        }
+        out.push_str(&html[last..whole.start()]);
+        out.push_str(&format!(
+            r#"<span data-l="{}" data-c="{}"{}>{}<mark class="rd-excerpt-hit">{}</mark>{}</span>"#,
+            &captures[1],
+            &captures[2],
+            captures
+                .get(3)
+                .map_or(String::new(), |n| format!(r#" data-n="{}""#, n.as_str())),
+            crate::rendered_docs::escape(&before),
+            crate::rendered_docs::escape(&inside),
+            crate::rendered_docs::escape(&after),
+        ));
+        last = whole.end();
+        marked = true;
+    }
+    if !marked {
+        return None;
+    }
+    out.push_str(&html[last..]);
+    Some(out)
 }
 
 /// `html` with the occurrences of `texts` (ignoring ASCII case) in its text
@@ -2084,6 +2207,72 @@ mod tests {
             mark_texts(html, &["resolve".to_string()]),
             r#"<abbr title="a > resolve"><mark class="rd-excerpt-hit">resolve</mark></abbr>"#
         );
+    }
+
+    /// Rendered excerpts' hits marked by where the rendered spans' text is in
+    /// the key line (asuth, 2026-12-15: a search for getFile() marked none of
+    /// the Bikeshed autolinks to it, whose source text is
+    /// `{{FileSystemFileHandle/getFile()}}`).
+    #[test]
+    fn test_mark_hit_positions() {
+        let span = FlattenedLineSpan {
+            key_line: 776,
+            line_range: (776, 776),
+            contents: concat!(
+                r#"<div role="row" id="line-776" class="source-line-with-number">"#,
+                r#"<div role="cell" class="line-number" data-line-number="776"></div>"#,
+                r#"<code role="cell" class="source-line">  Calling "#,
+                r#"<mark class="query-hit">{{FileSystemFileHandle/getFile()}}</mark>"#,
+                r#" may disclose “its” contents.</code></div>"#
+            )
+            .to_string(),
+            context: ustr(""),
+            contextsym: ustr(""),
+            hits: vec![(8, 42)],
+            repeated: false,
+            recency: None,
+            recency_label: None,
+            pp: None,
+            ctxtra: vec![],
+            locks: vec![],
+            facets: None,
+            more_hits: vec![],
+            captures: vec![],
+            syms: vec![],
+        };
+        assert_eq!(
+            key_line_text(&span).as_deref(),
+            Some("  Calling {{FileSystemFileHandle/getFile()}} may disclose “its” contents.")
+        );
+        // (Past the indent, in UTF-16 code units.)
+        assert_eq!(span_hit_columns(&span), vec![(10, 44)]);
+
+        // The autolink's text, all of it (`data-n`: its source's length isn't
+        // its text's); the text before it, only where the hit covers it; and
+        // another line's span not at all.
+        let html = concat!(
+            r#"<p><span data-l="776" data-c="2">Calling </span><code class="sp-idl"><a href="https://fs.spec.whatwg.org/#dom-filesystemfilehandle-getfile">"#,
+            r#"<span data-l="776" data-c="10" data-n="34">getFile()</span></a></code>"#,
+            r#"<span data-l="776" data-c="44"> may disclose</span> <span data-l="777" data-c="10">getFile()</span></p>"#
+        );
+        assert_eq!(
+            mark_hit_positions(html, 776, &span_hit_columns(&span)).unwrap(),
+            concat!(
+                r#"<p><span data-l="776" data-c="2">Calling </span><code class="sp-idl"><a href="https://fs.spec.whatwg.org/#dom-filesystemfilehandle-getfile">"#,
+                r#"<span data-l="776" data-c="10" data-n="34"><mark class="rd-excerpt-hit">getFile()</mark></span></a></code>"#,
+                r#"<span data-l="776" data-c="44"> may disclose</span> <span data-l="777" data-c="10">getFile()</span></p>"#
+            )
+        );
+        // Verbatim text, the part the hit covers, past a non-BMP character.
+        let html = r#"<span data-l="3" data-c="0">a 😀 b &amp; c</span>"#;
+        assert_eq!(
+            mark_hit_positions(html, 3, &[(5, 10)]).unwrap(),
+            r#"<span data-l="3" data-c="0">a 😀 <mark class="rd-excerpt-hit">b &amp; c</mark></span>"#
+        );
+        // Nothing to mark: none (and the excerpt falls back to the hits' texts).
+        assert_eq!(mark_hit_positions(html, 4, &[(5, 10)]), None);
+        assert_eq!(mark_hit_positions(html, 3, &[(20, 30)]), None);
+        assert_eq!(mark_hit_positions(html, 3, &[]), None);
     }
 
     #[test]
