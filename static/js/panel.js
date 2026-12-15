@@ -27,6 +27,10 @@ var Panel = new (class Panel {
     // create_markdown_panel_section), by name: each one's button, whether it
     // applies, its name and description for the popup, and its text for a URL.
     const filenameOf = url => new URL(url).pathname.match(/\/([^\/]+)$/)[1];
+    // (The file's path in the tree, as searchfox has it, ex: `__GENERATED__/...`:
+    // the page's, or else the URL's, after its tree and route.)
+    const pathOf = url => document.getElementById("data")?.dataset.path ||
+      decodeURIComponent(new URL(url).pathname.replace(/^\/[^\/]+\/(?:source|rev\/[^\/]+)\//, ""));
     // (A symbol link's text: the selected symbol, or the file and its
     // selected lines.)
     const linkText = url => this.selectedSymbol || `${filenameOf(url)}${new URL(url).hash}`;
@@ -57,6 +61,13 @@ var Panel = new (class Panel {
         description: "The selected lines, led by their URL.",
         isEnabled: hasLines,
         getText: url => [url, ...codeBlock()].join("\n"),
+      },
+      path: {
+        node: document.querySelector("#panel-copy-path-link"),
+        name: "Path link",
+        description: "A link to the file, with its path in the tree (as searchfox has it, ex: __GENERATED__/...) as its text.",
+        isEnabled: () => true,
+        getText: url => `[${pathOf(url)}](${url})`,
       },
       filename: {
         node: document.querySelector("#panel-copy-filename-link"),
@@ -306,6 +317,9 @@ var Panel = new (class Panel {
         case "c":
         case "C":
           return this.findAccel('C');
+        case "p":
+        case "P":
+          return this.findAccel('P');
         case "b":
         case "B":
           return this.findAccel('B');

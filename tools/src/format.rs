@@ -7799,8 +7799,9 @@ pub fn page_symbols(path: &str, analysis: &[serde_json::Value]) -> Vec<Ustr> {
 /// file's URL, if any; see panel.js), with buttons beside it for the usual
 /// ones: a link to the selected symbol (or the file and its selected lines),
 /// that link leading a code block of the selected lines, and the code block
-/// with the URL.  (The file link and the raw file are only in the popup, but
-/// keep their keyboard shortcuts.)
+/// with the URL; and a link to the file whose text is its path, as searchfox
+/// has it (ex: `__GENERATED__/...`; asuth, 2026-12-15).  (The file link and
+/// the raw file are only in the popup, but keep their keyboard shortcuts.)
 pub fn create_markdown_panel_section(add_symbol_link: bool, raw_url: Option<&str>) -> PanelSection {
     let escape = |s: &str| {
         s.replace('&', "&amp;")
@@ -7834,6 +7835,12 @@ pub fn create_markdown_panel_section(add_symbol_link: bool, raw_url: Option<&str
         'C',
         "block",
         "Copy a Markdown code block of the selected lines, led by their URL",
+    ));
+    modes.push_str(&button(
+        "panel-copy-path-link",
+        'P',
+        "path",
+        "Copy a Markdown link to the file whose text is its path in the tree (as searchfox has it, ex: __GENERATED__/...)",
     ));
     let raw = raw_url.map_or(String::new(), |url| {
         format!(

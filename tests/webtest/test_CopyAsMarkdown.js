@@ -30,6 +30,20 @@ add_task(async function test_CopyAsMarkdown() {
      "[CopyAsMarkdown.cpp](BASE_URL/tests/rev/REV/webtest/CopyAsMarkdown.cpp)",
      "Filename is copied");
 
+  // (The path link's text is the file's path in the tree.)
+  const pathButton = frame.contentDocument.querySelector("#panel-copy-path-link");
+  ok(pathButton && !pathButton.disabled, "Path Link should always be enabled");
+  clipboard.value = "";
+  TestUtils.click(pathButton);
+  is(sanitizeURL(clipboard.value),
+     "[webtest/CopyAsMarkdown.cpp](BASE_URL/tests/rev/REV/webtest/CopyAsMarkdown.cpp)",
+     "Path is copied");
+  clipboard.value = "";
+  TestUtils.keypress(frame.contentDocument.documentElement, { bubbles: true, key: "P" });
+  is(sanitizeURL(clipboard.value),
+     "[webtest/CopyAsMarkdown.cpp](BASE_URL/tests/rev/REV/webtest/CopyAsMarkdown.cpp)",
+     "Path is copied by its accel too");
+
   clipboard.value = "";
   TestUtils.click(symbolButton);
   is(sanitizeURL(clipboard.value),
@@ -112,8 +126,8 @@ add_task(async function test_CopyAsMarkdown() {
   ok(popup, "Copy as... opens its popup");
   const rows = [...popup.querySelectorAll("li")];
   is(JSON.stringify(rows.map(row => row.querySelector("strong").textContent)),
-     JSON.stringify(["Symbol link", "Symbol link and code block", "Code block", "File link"]),
-     "The popup has the formats");
+     JSON.stringify(["Symbol link", "Symbol link and code block", "Code block", "Path link", "File link"]),
+     "The popup has the formats, the path link above the file link");
   is(sanitizeURL(rows[0].querySelector(".copy-as-preview").textContent),
      "[globalVariable](BASE_URL/tests/rev/REV/webtest/CopyAsMarkdown.cpp#5)",
      "with previews");
@@ -124,7 +138,8 @@ add_task(async function test_CopyAsMarkdown() {
   is(rows[1].querySelector(".copy-as-rendered pre code")?.textContent, "bool globalVariable = true;",
      "and code blocks");
   clipboard.value = "";
-  TestUtils.click(rows[3].querySelector(".copy-as-copy"));
+  const fileRow = rows.find(row => row.querySelector("strong").textContent == "File link");
+  TestUtils.click(fileRow.querySelector(".copy-as-copy"));
   is(sanitizeURL(clipboard.value),
      "[CopyAsMarkdown.cpp](BASE_URL/tests/rev/REV/webtest/CopyAsMarkdown.cpp#5)",
      "whose Copy buttons copy them");
