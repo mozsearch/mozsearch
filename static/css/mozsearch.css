@@ -3949,6 +3949,66 @@ h2.sp-called-heading {
   outline: 2px solid var(--change-nav-mark, #e8a33d);
   outline-offset: 2px;
 }
+/* A rendered spec's note after a definition which other specs extend (their
+   members, patches and hooks), which shows their cards beside the page, and
+   hides them (see spec-extensions.js); the cards (in the column of the pull
+   requests' changes, in the view with them), and the definition while one's
+   hovered. */
+.sp-ext-note {
+  margin-left: 0.4em;
+  padding: 0 0.5em;
+  border: 1px solid color-mix(in srgb, var(--sp-ext-color) 45%, transparent);
+  border-radius: 0.8em;
+  background-color: color-mix(in srgb, var(--sp-ext-color) 6%, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 0.75em;
+  font-style: normal;
+  font-weight: normal;
+  line-height: 1.4;
+  text-indent: 0;
+  vertical-align: 0.1em;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0.8;
+}
+.sp-ext-note,
+.sp-ext-card,
+.sp-ext-hovered {
+  --sp-ext-color: #8250df;
+}
+@media (prefers-color-scheme: dark) {
+  .sp-ext-note,
+  .sp-ext-card,
+  .sp-ext-hovered {
+    --sp-ext-color: #a371f7;
+  }
+}
+.sp-ext-note:hover,
+.sp-ext-note:focus-visible,
+.sp-ext-note[aria-expanded="true"] {
+  opacity: 1;
+}
+.sp-ext-note[aria-expanded="true"] {
+  background-color: color-mix(in srgb, var(--sp-ext-color) 16%, transparent);
+}
+.sp-ext-note[aria-busy="true"] {
+  cursor: progress;
+}
+.sp-pr-card.sp-ext-card {
+  border-left-color: var(--sp-ext-color);
+}
+.sp-ext-what {
+  font-weight: normal;
+}
+.sp-ext-text {
+  margin-top: 0.2em;
+  white-space: pre-wrap;
+}
+.rendered-doc dfn.sp-ext-hovered {
+  outline: 2px solid var(--sp-ext-color);
+  outline-offset: 2px;
+}
 
 /* A spec's pull request's note and button importing its newer commits (see
    explore.liquid), on one line. */

@@ -77,3 +77,146 @@ window.placeSideCards = function ({ doc, columns, blocks, spaceClass, spaceBefor
     aside.style.minHeight = `${bottoms[c] ?? 0}px`;
   });
 };
+
+/**
+ * The column of cards beside a rendered spec's page, which its sources share
+ * (asuth, 2026-12-15): its pull requests' changes (spec-pr-view.js, in the
+ * view with them) and other specs' extensions of its definitions
+ * (spec-extensions.js), so that, in the view with its pull requests, the
+ * extensions' cards go in among theirs.  Each source registers a provider
+ * (`register`), whose `prepare()` returns its shown cards (each's `element`,
+ * in the column, and `block`, of the page's blocks; see `blockOf`), in its
+ * order, and whose optional `after()` runs once they're placed (ex: the
+ * pull requests' highlights).  `place` (and `schedule`, at the next frame)
+ * places all of them, by their blocks' order on the page, each source's
+ * cards beside the same block in its order, the sources' in their
+ * registrations' order.  The column is the view's (`.sp-pr-column`), or,
+ * on a page without one, made beside the page when a source asks for it
+ * (`column()`), with the page in a `.sp-prs-view`.
+ */
+window.SpecSideColumn = (function () {
+  const providers = [];
+  let scheduled = false;
+  let observing = false;
+  const page = () => document.getElementById("rendered-doc");
+
+  // The page's blocks (those of its marks of their lines; see the tools'
+  // `format_rendered`), each's place in their order (its last mark's).
+  // (Once: a big spec's page has tens of thousands, and the cards' spaces
+  // and notes have none.)
+  let places = null;
+  function order() {
+    if (!places) {
+      const doc = page();
+      places = new Map();
+      let i = 0;
+      for (const mark of doc ? doc.querySelectorAll("[data-rd-lines]") : []) {
+        if (Number(mark.dataset.rdLines.split("-")[0])) {
+          places.set(mark.closest("tr") || mark.parentElement, i++);
+        }
+      }
+    }
+    return places;
+  }
+  const blocks = () => [...order()].sort((a, b) => a[1] - b[1]).map(([block]) => block);
+
+  // The innermost of the page's blocks with `element`, if any.
+  function blockOf(element) {
+    let best = null;
+    for (const block of blocks()) {
+      if (block.contains(element) && (!best || best.contains(block))) {
+        best = block;
+      }
+    }
+    return best;
+  }
+
+  function column() {
+    let aside = document.querySelector(".sp-pr-column");
+    const doc = page();
+    if (!aside && doc) {
+      const view = document.createElement("div");
+      view.className = "sp-prs-view sp-side-view";
+      doc.before(view);
+      view.append(doc);
+      aside = document.createElement("aside");
+      aside.className = "sp-pr-column";
+      aside.setAttribute("aria-label", "Cards beside the page");
+      view.append(aside);
+      // (Placed again when the page's width changes, which its height does
+      // as the cards' spaces go in.)
+      if (!observing) {
+        observing = true;
+        let width = doc.clientWidth;
+        new ResizeObserver(() => {
+          if (doc.clientWidth != width) {
+            width = doc.clientWidth;
+            schedule();
+          }
+        }).observe(doc);
+        document.fonts?.ready.then(schedule);
+      }
+    }
+    return aside;
+  }
+
+  // (The space before a block, as a row in tables.)
+  function spaceBefore(block) {
+    const row = block.tagName == "TR";
+    const space = document.createElement(row ? "tr" : "div");
+    space.className = "sp-pr-space";
+    space.setAttribute("aria-hidden", "true");
+    if (row) {
+      space.append(document.createElement("td"));
+    }
+    block.before(space);
+    return space;
+  }
+
+  function place() {
+    const doc = page();
+    const aside = document.querySelector(".sp-pr-column");
+    if (!doc || !aside) {
+      return;
+    }
+    const ranks = order();
+    const cards = providers
+      .flatMap((provider, p) => provider.prepare().map((card, c) => ({ card, p, c })))
+      .filter(({ card }) => ranks.has(card.block))
+      .sort((a, b) => (ranks.get(a.card.block) - ranks.get(b.card.block)) || (a.p - b.p) || (a.c - b.c))
+      .map(({ card }) => card);
+    placeSideCards({
+      doc,
+      columns: [{ aside, cards }],
+      blocks: [...new Set(cards.map(card => card.block))],
+      spaceClass: "sp-pr-space",
+      spaceBefore,
+      gap: () => 6,
+    });
+    for (const provider of providers) {
+      provider.after?.();
+    }
+    // (A column made for the cards goes once they're all gone.)
+    const view = aside.closest(".sp-side-view");
+    if (view && !aside.children.length) {
+      view.before(doc);
+      view.remove();
+    }
+  }
+
+  function schedule() {
+    if (!scheduled) {
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        place();
+      });
+    }
+  }
+
+  function register(provider) {
+    providers.push(provider);
+  }
+
+  return { register, place, schedule, column, blockOf };
+})();

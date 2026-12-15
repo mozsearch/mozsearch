@@ -61,9 +61,12 @@ if [ -f "$SPECS_TOML" ]; then
     # requests' changes without the other specs; see analyze-spec-pr.  And
     # their IDL definitions in spec-idl.json, for the WebIDL symbols of the
     # trees citing them, ex: firefox-disco's; see
-    # tools/src/spec_analyze/webidl_specs.rs.)
+    # tools/src/spec_analyze/webidl_specs.rs.  And how they extend each
+    # other's definitions in spec-extensions.json, for build-spec-excerpts'
+    # cards of them; see tools/src/spec_analyze/extensions.rs.)
     spec-analyze --rendered-specs $INDEX_ROOT/rendered-specs "${STALE_ANCHORS[@]}" "${BCD_ARGS[@]}" \
         --terms-out $INDEX_ROOT/spec-terms.json --idl-out $INDEX_ROOT/spec-idl.json \
+        --extensions-out $INDEX_ROOT/spec-extensions.json \
         $FILES_ROOT $INDEX_ROOT/analysis $SPECS_TOML $INDEX_ROOT/repo-files
     # (The index's copy is for the rendered views of the specs' sources, see
     # tools/src/rendered_specs, which the web server makes from it, and the

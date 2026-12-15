@@ -2,7 +2,7 @@
 // references to them (see `tools::spec_analyze`).
 //
 // Usage:
-//   spec-analyze [--citations-only] [--spec-files SPEC_FILES_ROOT] [--spec-index SPEC_INDEX_ROOT] [--rendered-specs RENDERED_ROOT] [--bcd BCD_JSON] [--stale-anchors SPEC_TREE SPEC_GIT SPEC_HISTORY CITED] [--terms-out TERMS_JSON] [--only-specs NAMES --terms TERMS_JSON] [--analysis-out OUT_ROOT] [--idl-out IDL_JSON] FILES_ROOT ANALYSIS_ROOT SPECS_TOML [CITING_PATHS]
+//   spec-analyze [--citations-only] [--spec-files SPEC_FILES_ROOT] [--spec-index SPEC_INDEX_ROOT] [--rendered-specs RENDERED_ROOT] [--bcd BCD_JSON] [--stale-anchors SPEC_TREE SPEC_GIT SPEC_HISTORY CITED] [--terms-out TERMS_JSON] [--only-specs NAMES --terms TERMS_JSON] [--analysis-out OUT_ROOT] [--idl-out IDL_JSON] [--extensions-out EXTENSIONS_JSON] FILES_ROOT ANALYSIS_ROOT SPECS_TOML [CITING_PATHS]
 //
 // SPECS_TOML lists the specs (`[[spec]]`s, see `spec_analyze::SpecsConfig`),
 // and each spec whose format we analyze gets the analysis of its source
@@ -67,7 +67,7 @@ use tools::spec_analyze::citations::Defined;
 use tools::spec_analyze::webidl_specs::{self, IdlIndex};
 use tools::spec_analyze::{
     SpecEntry, SpecFormat, SpecsConfig, add_section_definitions, bcd, bikeshed, citations,
-    ecmarkup, respec, stale, wattsi, xref,
+    ecmarkup, extensions, respec, stale, wattsi, xref,
 };
 
 fn main() {
@@ -85,6 +85,7 @@ fn main() {
     let mut only: Option<HashSet<String>> = None;
     let mut analysis_out: Option<String> = None;
     let mut idl_out: Option<String> = None;
+    let mut extensions_out: Option<String> = None;
     while args.len() > 1 && args[1].starts_with("--") {
         match args.remove(1).as_str() {
             "--citations-only" => citations_only = true,
@@ -99,6 +100,7 @@ fn main() {
             "--bcd" if args.len() > 1 => bcd_path = Some(args.remove(1)),
             "--analysis-out" if args.len() > 1 => analysis_out = Some(args.remove(1)),
             "--idl-out" if args.len() > 1 => idl_out = Some(args.remove(1)),
+            "--extensions-out" if args.len() > 1 => extensions_out = Some(args.remove(1)),
             "--stale-anchors" if args.len() > 4 => {
                 let mut values = args.drain(1..5);
                 stale_anchors = Some((
@@ -113,7 +115,7 @@ fn main() {
     }
     if args.len() != 4 && args.len() != 5 {
         eprintln!(
-            "Usage: spec-analyze [--citations-only] [--spec-files SPEC_FILES_ROOT] [--spec-index SPEC_INDEX_ROOT] [--rendered-specs RENDERED_ROOT] [--bcd BCD_JSON] [--stale-anchors SPEC_TREE SPEC_GIT SPEC_HISTORY CITED] [--terms-out TERMS_JSON] [--only-specs NAMES --terms TERMS_JSON] [--analysis-out OUT_ROOT] [--idl-out IDL_JSON] FILES_ROOT ANALYSIS_ROOT SPECS_TOML [CITING_PATHS]"
+            "Usage: spec-analyze [--citations-only] [--spec-files SPEC_FILES_ROOT] [--spec-index SPEC_INDEX_ROOT] [--rendered-specs RENDERED_ROOT] [--bcd BCD_JSON] [--stale-anchors SPEC_TREE SPEC_GIT SPEC_HISTORY CITED] [--terms-out TERMS_JSON] [--only-specs NAMES --terms TERMS_JSON] [--analysis-out OUT_ROOT] [--idl-out IDL_JSON] [--extensions-out EXTENSIONS_JSON] FILES_ROOT ANALYSIS_ROOT SPECS_TOML [CITING_PATHS]"
         );
         exit(1);
     }
@@ -166,11 +168,23 @@ fn main() {
     };
     // (And their IDL blocks' `includes`, added to it once they're analyzed.)
     let mut spec_includes: Vec<(String, String)> = vec![];
+    // With --extensions-out, the specs' definitions and their paragraphs
+    // which may patch or hook into other specs' algorithms (see
+    // `spec_analyze::extensions`), resolved once every spec is analyzed.
+    let mut extension_defs = extensions::Definitions::default();
+    let mut extension_candidates: Vec<extensions::Candidate> = vec![];
     // (With the sections' IDL definitions, which BCD's URLs of the sections
     // are of; see `add_section_definitions`.)
     let mut add_defined = |file: &str, shortname: &str, records: &mut [Record]| {
         add_section_definitions(records);
         idl_index.add_records(shortname, records);
+        if extensions_out.is_some() {
+            extension_defs.add(file, records);
+            if let Ok(source) = std::fs::read_to_string(files_root.join(file)) {
+                extension_candidates
+                    .extend(extensions::candidates(shortname, file, &source, records));
+            }
+        }
         if let Some(defined) = defined.as_mut() {
             defined.add(records);
         }
@@ -531,6 +545,28 @@ fn main() {
     for pair in spec_includes {
         if !idl_index.includes.contains(&pair) {
             idl_index.includes.push(pair);
+        }
+    }
+    // How the specs extend others' definitions: the paragraphs patching or
+    // hooking into their algorithms, and their members of their interfaces
+    // and dictionaries (see `spec_analyze::extensions`), for
+    // build-spec-excerpts' cards of them.
+    if let Some(path) = &extensions_out {
+        let mut found = extensions::resolve(&extension_candidates, &extension_defs);
+        let patches = found.len();
+        found.extend(extensions::member_extensions(&idl_index, &extension_defs));
+        match serde_json::to_string(&found) {
+            Ok(text) => match std::fs::write(path, text) {
+                Ok(()) => println!(
+                    "Extensions: {} patches and hooks (of {} candidate paragraphs), {} groups of members, in {}",
+                    patches,
+                    extension_candidates.len(),
+                    found.len() - patches,
+                    path
+                ),
+                Err(e) => eprintln!("spec-analyze: {}: {}", path, e),
+            },
+            Err(e) => eprintln!("spec-analyze: {}", e),
         }
     }
     if let Some(path) = &idl_out {

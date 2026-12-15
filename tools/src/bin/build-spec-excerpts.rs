@@ -1,5 +1,7 @@
 // Write the excerpts of a spec tree's files' rendered views, for search
-// results' lines in them (see `format::spec_excerpt`): for each file with a
+// results' lines in them (see `format::spec_excerpt`), and the cards of how
+// its specs extend each other's definitions (see
+// `format::write_spec_extension_cards`): for each file with a
 // rendered view (its specs' sources, and the files its Bikeshed specs include
 // and its ecmarkup specs import; see `format::rendered_view_files`), its
 // blocks on all of its view's pages, their lines and HTML (see
@@ -17,7 +19,10 @@ use std::time::Instant;
 
 use rayon::prelude::*;
 use tools::file_format::config;
-use tools::format::{excerpt_line, rendered_view_files, spec_excerpt_blocks, spec_excerpts_path};
+use tools::format::{
+    excerpt_line, rendered_view_files, spec_excerpt_blocks, spec_excerpts_path,
+    write_spec_extension_cards,
+};
 
 /// How many files are rendered at a time (a big spec's render holds its
 /// whole source's parse).
@@ -84,4 +89,18 @@ fn main() {
         results.len(),
         start.elapsed().as_secs_f64()
     );
+    // (And the cards of how the specs extend each other's definitions, with
+    // the excerpts' blocks, if spec-analyze found them.)
+    if std::path::Path::new(&tree_config.paths.index_path)
+        .join("spec-extensions.json")
+        .exists()
+    {
+        match write_spec_extension_cards(tree_name, tree_config) {
+            Ok((files, cards)) => println!(
+                "Wrote {} cards of specs' extensions, for {} files",
+                cards, files
+            ),
+            Err(e) => eprintln!("build-spec-excerpts: the extensions' cards: {}", e),
+        }
+    }
 }

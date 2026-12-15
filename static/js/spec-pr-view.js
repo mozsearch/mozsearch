@@ -97,13 +97,14 @@
   // ## Diffs of the cards' renderings and the trunk's blocks
 
   // The text of `roots`' text nodes (but those of their blame strips and
-  // spaces), and where each starts in it.
+  // spaces, and the notes of other specs' extensions; see
+  // spec-extensions.js), and where each starts in it.
   function textOf(roots) {
     const nodes = [];
     let text = "";
     for (const root of roots) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-        acceptNode: node => node.parentElement?.closest(".blame-strip, .sp-pr-space")
+        acceptNode: node => node.parentElement?.closest(".blame-strip, .sp-pr-space, .sp-ext-note")
           ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
       });
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -815,58 +816,31 @@
     }
   }
 
-  // (The space before a block, as a row in tables.)
-  function spaceBefore(block) {
-    const row = block.tagName == "TR";
-    const space = document.createElement(row ? "tr" : "div");
-    space.className = "sp-pr-space";
-    space.setAttribute("aria-hidden", "true");
-    if (row) {
-      space.append(document.createElement("td"));
-    }
-    block.before(space);
-    return space;
-  }
-
-  // The shown cards, in their order.
+  // The shown cards, in their order, beside the page with the other cards
+  // beside it (see side-cards.js's `SpecSideColumn`).
   let shown = [];
-
-  function place() {
-    for (const block of doc.querySelectorAll(".sp-pr-marked")) {
-      block.classList.remove("sp-pr-marked");
-    }
-    shown = cards.filter(card => !card.element.hidden && card.block);
-    const order = new Map(marks.map((mark, i) => [mark.block, i]));
-    // (By their blocks, and lines, with lines added after a line after its
-    // changes.)
-    shown.sort((a, b) => (order.get(a.block) - order.get(b.block)) || (a.anchor - b.anchor) ||
-      (a.insert - b.insert) || (a.pr - b.pr));
-    for (const card of shown) {
-      for (const block of card.marked) {
-        block.classList.add("sp-pr-marked");
+  const order = new Map(marks.map((mark, i) => [mark.block, i]));
+  SpecSideColumn.register({
+    prepare() {
+      for (const block of doc.querySelectorAll(".sp-pr-marked")) {
+        block.classList.remove("sp-pr-marked");
       }
-    }
-    placeSideCards({
-      doc,
-      columns: [{ aside: column, cards: shown }],
-      blocks: [...new Set(shown.map(card => card.block))],
-      spaceClass: "sp-pr-space",
-      spaceBefore,
-      gap: () => 6,
-    });
-    highlight();
-  }
-
-  let scheduled = false;
-  function schedule() {
-    if (!scheduled) {
-      scheduled = true;
-      requestAnimationFrame(() => {
-        scheduled = false;
-        place();
-      });
-    }
-  }
+      shown = cards.filter(card => !card.element.hidden && card.block);
+      // (By their blocks, and lines, with lines added after a line after its
+      // changes.)
+      shown.sort((a, b) => (order.get(a.block) - order.get(b.block)) || (a.anchor - b.anchor) ||
+        (a.insert - b.insert) || (a.pr - b.pr));
+      for (const card of shown) {
+        for (const block of card.marked) {
+          block.classList.add("sp-pr-marked");
+        }
+      }
+      return shown;
+    },
+    after: highlight,
+  });
+  const place = SpecSideColumn.place;
+  const schedule = SpecSideColumn.schedule;
 
   // The list's heading's count of the entries shown, and its collapsing or
   // expanding, remembered when it's the reader's.

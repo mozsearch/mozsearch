@@ -6,7 +6,9 @@
      definitions are its definitions by WebIDL identity (see
      tools/src/spec_analyze/webidl_specs.rs): BindingTest.method1's, whose C++
      implementation the test tree has, and BindingTest's constructor's
-     overloads, which are candidates, for a search. -->
+     overloads, which are candidates, for a search.  It extends the ReSpec
+     fixture's spec (see tools/src/spec_analyze/extensions.rs): a member of
+     its Gizmo, a patch of its poke algorithm, and a hook into it. -->
 <title>Binding Test</title>
 <script class="remove">
 var respecConfig = { shortName: "bindingtest", specStatus: "ED" };
@@ -36,6 +38,25 @@ var respecConfig = { shortName: "bindingtest", specStatus: "ED" };
   <ol>
     <li>Return {{BindingTest/attr1}}.</li>
   </ol>
+</section>
+<section>
+  <h2>Extensions to the <code>Gizmo</code> interface</h2>
+  <pre class="idl">
+  partial interface Gizmo {
+    undefined reset();
+  };
+  </pre>
+  <p>To <dfn>reset the binding test</dfn> for a gizmo:</p>
+  <ol>
+    <li>Return.</li>
+  </ol>
+
+  <p>Add the following step to the <a data-cite="examplerespec#dfn-poke">poke</a> algorithm, after step 1:</p>
+  <ol>
+    <li>Reset the binding test for it.</li>
+  </ol>
+
+  <p>Whenever the <a data-cite="examplerespec#dfn-poke">poke</a> steps run for a gizmo, <a>reset the binding test</a> for it.</p>
 </section>
 <section id="conformance"></section>
 </body>

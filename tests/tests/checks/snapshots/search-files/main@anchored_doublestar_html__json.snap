@@ -182,7 +182,7 @@ input_file: inputs/search-files/anchored_doublestar_html__json
       "concise": {
         "path_kind": "normal",
         "is_dir": false,
-        "file_size": 1327,
+        "file_size": 2054,
         "bugzilla_component": null,
         "subsystem": null,
         "tags": [],

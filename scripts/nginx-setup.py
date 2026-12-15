@@ -586,6 +586,19 @@ for repo in config['trees']:
         'gunzip on;',
     ])
 
+    # A spec tree's cards of how its specs extend each other's definitions,
+    # by the extended files (and their summaries); see
+    # `format::write_spec_extension_cards` and spec-extensions.js.
+    location(f'/{repo}/spec-extensions', [
+        f'root {doc_root};',
+        'try_files /spec-extensions/$uri =404;',
+        'types { }',
+        'default_type application/json;',
+        'add_header Cache-Control "must-revalidate";',
+        'gzip_static always;',
+        'gunzip on;',
+    ])
+
     location(f'/{repo}/file-lists', [
         f'root {doc_root};',
         'try_files /file-lists/$uri =404;',

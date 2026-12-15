@@ -70,6 +70,7 @@ do
     mkdir -p $DOCROOT/raw/$TREE_NAME
     mkdir -p $DOCROOT/hyperblame/$TREE_NAME
     mkdir -p $DOCROOT/inlay-hints/$TREE_NAME
+    mkdir -p $DOCROOT/spec-extensions/$TREE_NAME
     mkdir -p $DOCROOT/ui-screenshots/$TREE_NAME
     mkdir -p $DOCROOT/file-lists/$TREE_NAME/file-lists
 
@@ -79,6 +80,7 @@ do
     ln -s $WORKING/$TREE_NAME/raw $DOCROOT/raw/$TREE_NAME/raw
     ln -s $WORKING/$TREE_NAME/hyperblame $DOCROOT/hyperblame/$TREE_NAME/hyperblame
     ln -s $WORKING/$TREE_NAME/inlay-hints $DOCROOT/inlay-hints/$TREE_NAME/inlay-hints
+    ln -s $WORKING/$TREE_NAME/spec-extensions $DOCROOT/spec-extensions/$TREE_NAME/spec-extensions
     ln -s $WORKING/$TREE_NAME/ui-screenshots $DOCROOT/ui-screenshots/$TREE_NAME/ui-screenshots
 
     for FILE_LIST in repo-files objdir-files; do

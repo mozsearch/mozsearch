@@ -38,6 +38,7 @@ pub mod bcd;
 pub mod bikeshed;
 pub mod citations;
 pub mod ecmarkup;
+pub mod extensions;
 pub mod markup;
 pub mod respec;
 pub mod stale;

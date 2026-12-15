@@ -2085,6 +2085,151 @@ pub fn spec_excerpts(
         .collect()
 }
 
+/// A card of a spec's extension of a definition (see
+/// `write_spec_extension_cards`): how (`members`, `patch` or `hook`), by
+/// which spec, the URL of its paragraph (or of its first member's
+/// definition) in its rendered view, that block's HTML and where it is (see
+/// `spec_excerpts`), its text, where a patch goes, and the members' names and
+/// URLs.
+#[derive(Serialize)]
+struct ExtensionCard {
+    kind: crate::spec_analyze::extensions::ExtensionKind,
+    spec: String,
+    url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    html: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    members: Vec<(String, String)>,
+}
+
+/// Where a spec tree's cards of the extensions of a file's definitions are
+/// (`.json`), and their summary (`.summary.json`; see
+/// `write_spec_extension_cards`).
+pub fn spec_extensions_path(
+    tree_config: &TreeConfig,
+    path: &str,
+    summary: bool,
+) -> std::path::PathBuf {
+    Path::new(&tree_config.paths.index_path).join(format!(
+        "spec-extensions/{}{}",
+        path,
+        if summary { ".summary.json" } else { ".json" }
+    ))
+}
+
+/// Write the cards of how a spec tree's specs extend each other's
+/// definitions (its spec-extensions.json, which spec-analyze wrote; see
+/// `spec_analyze::extensions`), for spec-extensions.js, by the extended
+/// definitions' files: `spec-extensions/PATH.json`, each definition's cards
+/// (patches, hooks, then members, by spec), with their blocks' HTML from the
+/// index's excerpts (see `spec_excerpts`, which build-spec-excerpts wrote
+/// first); and `spec-extensions/PATH.summary.json`, each definition's specs
+/// and counts, for its rendered view's notes (see `format_rendered`).
+/// Returns how many files and cards.
+pub fn write_spec_extension_cards(
+    tree_name: &str,
+    tree_config: &TreeConfig,
+) -> Result<(usize, usize), String> {
+    use crate::spec_analyze::extensions::{Extension, ExtensionKind};
+    let input = Path::new(&tree_config.paths.index_path).join("spec-extensions.json");
+    let text =
+        std::fs::read_to_string(&input).map_err(|e| format!("{}: {}", input.display(), e))?;
+    let mut extensions: Vec<Extension> = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let rank = |kind: &ExtensionKind| match kind {
+        ExtensionKind::Patch => 0,
+        ExtensionKind::Hook => 1,
+        ExtensionKind::Members => 2,
+    };
+    extensions.sort_by(|a, b| {
+        (&a.target_path, &a.target, rank(&a.kind), &a.spec, a.line).cmp(&(
+            &b.target_path,
+            &b.target,
+            rank(&b.kind),
+            &b.spec,
+            b.line,
+        ))
+    });
+    let root = Path::new(&tree_config.paths.index_path).join("spec-extensions");
+    let _ = std::fs::remove_dir_all(&root);
+    let (mut files, mut cards) = (0, 0);
+    for (target_path, group) in &extensions.iter().chunk_by(|e| e.target_path.clone()) {
+        let group: Vec<&Extension> = group.collect();
+        let mut by_target: BTreeMap<String, Vec<ExtensionCard>> = BTreeMap::new();
+        let mut summary: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+        for e in &group {
+            let excerpt = spec_excerpts(tree_name, tree_config, &e.path, &[e.line])
+                .pop()
+                .flatten();
+            let base = rendered_url(tree_name, None, &e.path);
+            let members = e
+                .members
+                .iter()
+                .map(|(sym, name)| {
+                    let url = crate::spec_analyze::spec_anchor(&e.spec, sym).map_or_else(
+                        || format!("{}#{}", base, e.line),
+                        |anchor| rendered_specs::anchor_url(&base, &anchor),
+                    );
+                    (name.clone(), url)
+                })
+                .collect();
+            by_target
+                .entry(e.target.clone())
+                .or_default()
+                .push(ExtensionCard {
+                    kind: e.kind.clone(),
+                    spec: e.spec.clone(),
+                    url: excerpt
+                        .as_ref()
+                        .map_or_else(|| format!("{}/line/{}", base, e.line), |x| x.url.clone()),
+                    html: excerpt.as_ref().map(|x| x.html.clone()),
+                    context: excerpt.and_then(|x| x.context),
+                    text: e.text.clone(),
+                    step: e.step.clone(),
+                    members,
+                });
+            cards += 1;
+        }
+        for (target, target_cards) in &by_target {
+            let mut specs: Vec<&str> = target_cards.iter().map(|c| c.spec.as_str()).collect();
+            specs.dedup();
+            let count =
+                |kind: ExtensionKind| target_cards.iter().filter(|c| c.kind == kind).count();
+            summary.insert(
+                target.clone(),
+                serde_json::json!({
+                    "specs": specs,
+                    "members": target_cards.iter().map(|c| c.members.len()).sum::<usize>(),
+                    "patches": count(ExtensionKind::Patch),
+                    "hooks": count(ExtensionKind::Hook),
+                }),
+            );
+        }
+        let write = |summary_file: bool, value: String| -> Result<(), String> {
+            let out = spec_extensions_path(tree_config, &target_path, summary_file);
+            if let Some(dir) = out.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&out, value).map_err(|e| format!("{}: {}", out.display(), e))
+        };
+        write(
+            false,
+            serde_json::to_string(&by_target).map_err(|e| e.to_string())?,
+        )?;
+        write(
+            true,
+            serde_json::to_string(&summary).map_err(|e| e.to_string())?,
+        )?;
+        files += 1;
+    }
+    Ok((files, cards))
+}
+
 /// The Bikeshed spec which includes the file at `path` (by the index's
 /// rendering of it), with its source's path.
 fn bikeshed_including_spec<'a>(
@@ -5252,7 +5397,8 @@ pub fn format_rendered(
             prs,
             (path, &view_path),
             imported,
-            only.as_ref().map(|(numbers, all)| (numbers.as_slice(), *all)),
+            only.as_ref()
+                .map(|(numbers, all)| (numbers.as_slice(), *all)),
         )?),
         None => None,
     };
@@ -5459,6 +5605,50 @@ pub fn format_rendered(
                 "SYM_INFO",
                 &to_string(&sym_info).unwrap_or_else(|_| "{}".to_string())
             )
+        )
+        .unwrap();
+    }
+    // The page's definitions which other specs extend (their members of its
+    // interfaces, their patches of or hooks into its algorithms; see
+    // `write_spec_extension_cards`), whose notes spec-extensions.js shows
+    // after them, and whose cards beside the page (in the column of its pull
+    // requests' changes, in the view with them).  (Its scripts are on every
+    // spec's page, with the data on those with such definitions.)
+    if spec.is_some() {
+        let summary = std::fs::read_to_string(spec_extensions_path(tree_config, path, true))
+            .ok()
+            .and_then(|text| {
+                serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&text).ok()
+            })
+            .unwrap_or_default();
+        let on_page: BTreeMap<&String, &serde_json::Value> = summary
+            .iter()
+            .filter(|(sym, _)| page_syms.contains(sym))
+            .collect();
+        if !on_page.is_empty() {
+            let data = serde_json::json!({
+                "cards": format!("/{}/spec-extensions/{}.json", tree_name, url_encode_path(path)),
+                "targets": on_page,
+            });
+            writeln!(
+                writer,
+                "{}",
+                crate::html_escape::json_data_block_from_json("SPEC_EXTENSIONS", &data.to_string())
+            )
+            .unwrap();
+        }
+        if pr_view.is_none() {
+            writeln!(
+                writer,
+                r#"<script defer src="/{}/static/js/side-cards.js"></script>"#,
+                tree_name
+            )
+            .unwrap();
+        }
+        writeln!(
+            writer,
+            r#"<script defer src="/{}/static/js/spec-extensions.js"></script>"#,
+            tree_name
         )
         .unwrap();
     }
@@ -11874,9 +12064,9 @@ pub fn format_try(
                 explore_url,
                 // (And if it has none, why, if its import's analysis failed.)
                 semantic_failure: push.semantic_failure,
-                semantic_trunk: push.semantic_trunk.as_ref().map(|trunk| {
-                    json!({"stack_base": trunk.stack_base, "revisions": trunk.revisions})
-                }),
+                semantic_trunk: push.semantic_trunk.as_ref().map(
+                    |trunk| json!({"stack_base": trunk.stack_base, "revisions": trunk.revisions}),
+                ),
                 landed: push
                     .landed
                     .iter()
@@ -12869,7 +13059,9 @@ fn render_spec_prs_page(
 /// offers (see `format_crash_set_form`).
 const CRASH_SET_CHANNELS: &[&str] = &["nightly", "aurora", "beta", "release", "esr"];
 const CRASH_SET_PLATFORMS: &[&str] = &["Windows NT", "Mac OS X", "Linux", "Android"];
-const CRASH_SET_PROCESSES: &[&str] = &["parent", "content", "gpu", "rdd", "socket", "utility", "gmplugin"];
+const CRASH_SET_PROCESSES: &[&str] = &[
+    "parent", "content", "gpu", "rdd", "socket", "utility", "gmplugin",
+];
 
 /// The crash sets' form (`/{tree}/crash-sets/new`; see `crash_sets` and
 /// crash_set_form.liquid), its fields `search`'s, and the problem with what
@@ -12887,7 +13079,10 @@ pub fn format_crash_set_form(
             .map(|value| json!({ "value": value, "checked": chosen.iter().any(|c| c == value) }))
             .collect();
         // (And those chosen which it doesn't offer, ex: from a link.)
-        for value in chosen.iter().filter(|value| !offered.contains(&value.as_str())) {
+        for value in chosen
+            .iter()
+            .filter(|value| !offered.contains(&value.as_str()))
+        {
             choices.push(json!({ "value": value, "checked": true }));
         }
         choices
@@ -12931,7 +13126,10 @@ pub fn format_crash_set_status(
     let mut form_url = url::form_urlencoded::Serializer::new(String::new());
     for (name, value) in [
         ("signature", search.signature.clone().unwrap_or_default()),
-        ("proto_signature", search.proto_signature.clone().unwrap_or_default()),
+        (
+            "proto_signature",
+            search.proto_signature.clone().unwrap_or_default(),
+        ),
     ] {
         if !value.is_empty() {
             form_url.append_pair(name, &value);
