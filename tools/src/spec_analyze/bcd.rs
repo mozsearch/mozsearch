@@ -6,16 +6,16 @@
 //! - The tree's WebIDL symbols (webidl-analyze's `WEBIDL_<interface>` and
 //!   `WEBIDL_<interface>_<member>`, by their interfaces' and members' names,
 //!   with a mixin's members by the interfaces including it, which BCD lists
-//!   them under) the definitions in the specs which they reflect, as `spec`
-//!   binding slots (and doc-uses of them, in the WebIDL symbols), and their
-//!   MDN pages, as `docs`.
+//!   them under) their MDN pages, as `docs`.
 //! - The tree's specs' definitions (a spec tree's) their MDN pages.
 //!
-//! Only as BCD says, never by matching names with the specs' definitions, and
-//! only for spec URLs whose anchors the specs define.  A URL of a section
+//! The WebIDL symbols' spec definitions are by WebIDL identity (see
+//! `webidl_specs`; decision 13, as asuth revised it on 2026-12-15), and BCD's
+//! (only for spec URLs whose anchors the specs define; a URL of a section
 //! defining one IDL definition of the WebIDL member's kind is of that
-//! definition (see `spec_analyze::add_section_definitions`), as a URL of a
-//! Bikeshed link's id is of what it links to (see `url_definition`).
+//! definition, see `spec_analyze::add_section_definitions`, as a URL of a
+//! Bikeshed link's id is of what it links to, see `url_definition`) are a
+//! cross-check of them.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 
 use super::SpecsConfig;
 use super::spec_symbol;
+use super::webidl_specs::{Matcher, SpecMatch, Via, slot_kind};
 use crate::file_format::analysis::{AnalysisKind, Location, read_analysis, read_structured};
 use crate::semantic_analyzer::{Record, target_record};
 
@@ -150,12 +151,29 @@ fn mdn_docs(urls: &[&String]) -> Vec<Value> {
 pub struct WebIdlStats {
     /// The WebIDL symbols.
     pub symbols: usize,
-    /// Of those, those BCD has.
+    /// Of those, those with a spec definition, by WebIDL identity (see
+    /// `webidl_specs`), and of those, those by the rules' includes and
+    /// constructors' interfaces; and those with several (for a search).
+    pub definition: usize,
+    pub via_includes: usize,
+    pub via_constructor: usize,
+    pub candidates: usize,
+    /// Those BCD has, and of those, with MDN pages.
     pub in_bcd: usize,
-    /// Of those, those with a spec definition, and with MDN pages.
-    pub spec: usize,
     pub mdn: usize,
+    /// BCD's spec definitions (as `url_definition` and sections resolve
+    /// them), as a cross-check of the identities': the same (or among the
+    /// candidates), different, and only BCD's; with some examples.
+    pub bcd_spec: usize,
+    pub bcd_agree: usize,
+    pub bcd_differ: usize,
+    pub bcd_only: usize,
+    pub differ_examples: Vec<(String, String, String)>,
+    pub bcd_only_examples: Vec<(String, String)>,
 }
+
+/// How many examples of BCD's disagreements `WebIdlStats` keeps.
+const MAX_CROSS_CHECK_EXAMPLES: usize = 12;
 
 /// The kind of the structured records of the spec definitions which WebIDL
 /// symbols with spec slots of `slot_kind` (see `bcd_paths`) reflect (see
@@ -171,12 +189,17 @@ fn definition_kind(slot_kind: &str) -> &'static str {
 
 /// The supplement records of the tree's WebIDL files' symbols (`webidl`, by
 /// their paths and sources, in the analysis webidl-analyze wrote in
-/// `analysis_root`), by their files: their spec definitions (as `defined`,
-/// see `url_definition`, or the definition of their kind which a section
-/// they're of defines, by `section_definition`, see
-/// `citations::Defined::section_definition`) and MDN pages, as BCD has them.
+/// `analysis_root`), by their files: their spec definitions by WebIDL
+/// identity (`matcher`, see `webidl_specs`), as `spec` binding slots, or the
+/// candidates, for a search, as `specCandidates` (and doc-uses of them, in
+/// the WebIDL symbols); and their MDN pages, from BCD.  BCD's spec
+/// definitions (as `defined`, see `url_definition`, or the definition of
+/// their kind which a section they're of defines, by `section_definition`)
+/// are only a cross-check (decision 13, as asuth revised it on 2026-12-15).
+#[allow(clippy::too_many_arguments)]
 pub fn webidl_supplements(
-    bcd: &Bcd,
+    bcd: Option<&Bcd>,
+    matcher: Option<&Matcher>,
     webidl: &[(String, String)],
     analysis_root: &Path,
     config: &SpecsConfig,
@@ -184,8 +207,10 @@ pub fn webidl_supplements(
     section_definition: &dyn Fn(&str, &str) -> Option<String>,
 ) -> (Vec<(String, Vec<Record>)>, WebIdlStats) {
     let mut stats = WebIdlStats::default();
-    // The interfaces including each mixin.
+    // The interfaces including each mixin, and the mixins each interface
+    // includes.
     let mut including: HashMap<String, Vec<String>> = HashMap::new();
+    let mut includes: HashMap<String, Vec<String>> = HashMap::new();
     for (_, source) in webidl {
         let source = COMMENT.replace_all(source, "");
         for m in INCLUDES.captures_iter(&source) {
@@ -193,6 +218,10 @@ pub fn webidl_supplements(
                 .entry(m[2].to_string())
                 .or_default()
                 .push(m[1].to_string());
+            includes
+                .entry(m[1].to_string())
+                .or_default()
+                .push(m[2].to_string());
         }
     }
     let mut files = vec![];
@@ -208,33 +237,82 @@ pub fn webidl_supplements(
                 {
                     continue;
                 }
-                let Some((slot_kind, paths)) = bcd_paths(&data.kind, &data.pretty, &including)
-                else {
-                    continue;
-                };
                 stats.symbols += 1;
-                let features: Vec<&Feature> =
-                    paths.iter().filter_map(|p| bcd.features.get(p)).collect();
-                if features.is_empty() {
-                    continue;
+                let identity = matcher
+                    .and_then(|matcher| matcher.match_symbol(&data.kind, &data.pretty, &includes));
+                // (BCD's MDN pages, and its spec definition, for the
+                // cross-check.)
+                let (mut mdn, mut bcd_spec): (Vec<&String>, Option<String>) = (vec![], None);
+                if let Some(bcd) = bcd
+                    && let Some((slot_kind, paths)) =
+                        bcd_paths(&data.kind, &data.pretty, &including)
+                {
+                    let features: Vec<&Feature> =
+                        paths.iter().filter_map(|p| bcd.features.get(p)).collect();
+                    if !features.is_empty() {
+                        stats.in_bcd += 1;
+                    }
+                    bcd_spec = features
+                        .iter()
+                        .flat_map(|f| &f.spec_urls)
+                        .find_map(|url| url_definition(url, config, defined))
+                        .map(|sym| {
+                            section_definition(&sym, definition_kind(slot_kind)).unwrap_or(sym)
+                        });
+                    mdn = features.iter().filter_map(|f| f.mdn_url.as_ref()).collect();
                 }
-                stats.in_bcd += 1;
-                let spec = features
-                    .iter()
-                    .flat_map(|f| &f.spec_urls)
-                    .find_map(|url| url_definition(url, config, defined))
-                    .map(|sym| section_definition(&sym, definition_kind(slot_kind)).unwrap_or(sym));
-                let mdn: Vec<&String> =
-                    features.iter().filter_map(|f| f.mdn_url.as_ref()).collect();
-                stats.spec += usize::from(spec.is_some());
                 stats.mdn += usize::from(!mdn.is_empty());
-                if spec.is_none() && mdn.is_empty() {
+                if let Some(bcd_sym) = &bcd_spec {
+                    stats.bcd_spec += 1;
+                    let ours: Vec<&String> = match &identity {
+                        Some((SpecMatch::Definition(sym), _)) => vec![sym],
+                        Some((SpecMatch::Candidates(syms), _)) => syms.iter().collect(),
+                        None => vec![],
+                    };
+                    if ours.contains(&bcd_sym) {
+                        stats.bcd_agree += 1;
+                    } else if ours.is_empty() {
+                        stats.bcd_only += 1;
+                        if stats.bcd_only_examples.len() < MAX_CROSS_CHECK_EXAMPLES {
+                            stats
+                                .bcd_only_examples
+                                .push((data.sym.to_string(), bcd_sym.clone()));
+                        }
+                    } else {
+                        stats.bcd_differ += 1;
+                        if stats.differ_examples.len() < MAX_CROSS_CHECK_EXAMPLES {
+                            stats.differ_examples.push((
+                                data.sym.to_string(),
+                                ours[0].clone(),
+                                bcd_sym.clone(),
+                            ));
+                        }
+                    }
+                }
+                let (spec, candidates): (Option<(&str, String)>, Vec<String>) = match identity {
+                    Some((SpecMatch::Definition(sym), via)) => {
+                        stats.definition += 1;
+                        stats.via_includes += usize::from(via == Via::Includes);
+                        stats.via_constructor += usize::from(via == Via::ConstructorInterface);
+                        let definition_kind =
+                            matcher.and_then(|m| m.kind_of(&sym)).unwrap_or_default();
+                        let kind = slot_kind(&data.kind, &data.pretty, definition_kind);
+                        (Some((kind, sym)), vec![])
+                    }
+                    Some((SpecMatch::Candidates(syms), _)) => {
+                        stats.candidates += 1;
+                        (None, syms)
+                    }
+                    None => (None, vec![]),
+                };
+                if spec.is_none() && candidates.is_empty() && mdn.is_empty() {
                     continue;
                 }
-                // (And it's a doc-use of the spec's definition, in the WebIDL
-                // symbol, ex: for the definition's steps' view's code citing
-                // it, and calls diagrams, where it implements the definition.)
-                if let Some(spec_sym) = &spec {
+                // (And it's a doc-use of the spec's definition, or of each
+                // candidate, in the WebIDL symbol, ex: for the definition's
+                // steps' view's code citing it, and calls diagrams, where it
+                // implements the definition.)
+                for spec_sym in spec.iter().map(|(_, sym)| sym).chain(&candidates) {
                     let pretty = config.symbol_spec(spec_sym).map_or_else(
                         || spec_sym.clone(),
                         |(spec, anchor)| format!("{} #{}", spec.shortname(), anchor),
@@ -248,12 +326,13 @@ pub fn webidl_supplements(
                         data.sym.to_string(),
                     ));
                 }
-                records.push(supplement(
-                    structured.loc,
-                    &data.sym,
-                    spec.map(|sym| (slot_kind, sym)),
-                    mdn_docs(&mdn),
-                ));
+                let mut record = supplement(structured.loc, &data.sym, spec, mdn_docs(&mdn));
+                if !candidates.is_empty()
+                    && let Record::Structured(_, value) = &mut record
+                {
+                    value["specCandidates"] = json!(candidates);
+                }
+                records.push(record);
             }
         }
         if !records.is_empty() {

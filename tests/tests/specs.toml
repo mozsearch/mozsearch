@@ -51,3 +51,12 @@ rendered = "https://html.spec.whatwg.org/"
 name = "example-2"
 series = "example"
 rendered = "https://example.spec.whatwg.org/2/"
+
+# (A ReSpec spec of the test tree's BindingTest WebIDL, whose symbols' spec
+# definitions are its, by WebIDL identity; see
+# tools/src/spec_analyze/webidl_specs.rs.)
+[[spec]]
+name = "bindingtest"
+path = "specs/bindings"
+format = "respec"
+rendered = "https://example.github.io/bindingtest/"

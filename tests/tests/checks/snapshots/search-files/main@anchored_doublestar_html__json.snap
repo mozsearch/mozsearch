@@ -178,6 +178,20 @@ input_file: inputs/search-files/anchored_doublestar_html__json
       }
     },
     {
+      "path": "specs/bindings/index.html",
+      "concise": {
+        "path_kind": "normal",
+        "is_dir": false,
+        "file_size": 1327,
+        "bugzilla_component": null,
+        "subsystem": null,
+        "tags": [],
+        "description": "Binding Test",
+        "info": {},
+        "coverage": null
+      }
+    },
+    {
       "path": "specs/ecma/imported.html",
       "concise": {
         "path_kind": "normal",

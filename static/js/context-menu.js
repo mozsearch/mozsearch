@@ -2361,6 +2361,15 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
                 confidence,
               }));
             }
+            // (Or, if it's ambiguous which, a search of them; see
+            // tools/src/spec_analyze/webidl_specs.rs.)
+            const ownerCandidates = ownerJumpref.meta?.specCandidates;
+            if (ownerCandidates?.length) {
+              searches.push({
+                label: `spec definitions of ${ownerJumpref.pretty}`,
+                syms: ownerCandidates,
+              });
+            }
 
             // If our current symbol is an IPC Send method, offer a direct jump to the Recv def
             if (slotOwner?.slotKind === "send" && ownerJumpref) {
@@ -2513,6 +2522,17 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
         }
 
         overrideJumpifyHelper(symInfo);
+
+        // An IDL symbol's spec definitions, when it's ambiguous which (ex: a
+        // method's overloads, each defined with its own id, or a member two
+        // specs define), as a search rather than a jump (see
+        // tools/src/spec_analyze/webidl_specs.rs).
+        if (symInfo.meta?.specCandidates?.length) {
+          searches.push({
+            label: `spec definitions of ${symInfo.pretty}`,
+            syms: symInfo.meta.specCandidates,
+          });
+        }
 
         // A web spec definition's implementations (by the IDL symbols
         // reflecting it), in the tree, or in the trees citing the spec's

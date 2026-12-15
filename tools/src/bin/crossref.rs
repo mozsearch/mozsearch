@@ -1518,7 +1518,9 @@ fn read_analysis_files(
     let mut meta_table = MetaTable::new();
     // (Supplements' documentation, for the symbols' metas once they're all in;
     // see `AnalysisStructured::supplement`.)
-    let mut supplement_docs: Vec<(Ustr, Vec<DocLink>)> = vec![];
+    // (And its other fields, ex: spec-analyze's `specCandidates` of a WebIDL
+    // symbol, which its meta gets if it hasn't them.)
+    let mut supplement_docs: Vec<(Ustr, Vec<DocLink>, Map<String, Value>)> = vec![];
     let mut callees_table = CalleesTable::new();
     // A symbol's digest is the sum of its definitions' (in their files), or
     // of its declarations' if it has none.
@@ -1621,7 +1623,7 @@ fn read_analysis_files(
             // meta, but adds its documentation to it (its binding slots were
             // taken, as every record's are).
             if structured.supplement {
-                supplement_docs.push((structured.sym, structured.docs));
+                supplement_docs.push((structured.sym, structured.docs, structured.extra));
                 continue;
             }
             // Producers just put the item without modifying the item, and thus
@@ -1739,11 +1741,16 @@ fn read_analysis_files(
             }
         }
     }
-    for (sym, docs) in supplement_docs {
+    for (sym, docs, extra) in supplement_docs {
         if let Some(meta) = meta_table.get_mut(&sym) {
             for doc in docs {
                 if !meta.docs.contains(&doc) {
                     meta.docs.push(doc);
+                }
+            }
+            for (key, value) in extra {
+                if key != "loc" {
+                    meta.extra.entry(key).or_insert(value);
                 }
             }
         }
@@ -3817,8 +3824,9 @@ fn add_field_flows(
 }
 
 /// Give the spec definitions which the tree's IDL symbols reflect (their
-/// `spec` binding slots, ex: from BCD, see `spec_analyze::bcd`) the IDL
-/// symbols' implementations (their `impl` binding slots, ex:
+/// `spec` binding slots, or the candidates of an IDL symbol whose definition
+/// is ambiguous, `specCandidates`, which each reflects; see
+/// `spec_analyze::webidl_specs`) the IDL symbols' implementations (their `impl` binding slots, ex:
 /// `mozilla::dom::FileSystemFileHandle::GetFile` for the File System
 /// Standard's `getFile()`, by Gecko's `FileSystemFileHandle.getFile`), as
 /// their metas' `impls`: each implementation's symbol, pretty name, language
@@ -3842,10 +3850,18 @@ fn add_spec_implementations(
     };
     let mut impls: UstrMap<Vec<Value>> = UstrMap::default();
     for meta in meta_table.values() {
+        let candidates: Vec<Ustr> = meta
+            .extra
+            .get("specCandidates")
+            .and_then(Value::as_array)
+            .map(|syms| syms.iter().filter_map(|s| s.as_str()).map(ustr).collect())
+            .unwrap_or_default();
         let specs = meta
             .binding_slots
             .iter()
-            .filter(|slot| slot.props.slot_lang == BindingSlotLang::Spec);
+            .filter(|slot| slot.props.slot_lang == BindingSlotLang::Spec)
+            .map(|slot| slot.sym)
+            .chain(candidates);
         for spec in specs {
             let implementations = meta
                 .binding_slots
@@ -3858,7 +3874,7 @@ fn add_spec_implementations(
                 let pretty = meta_table
                     .get(&slot.sym)
                     .map_or(slot.sym, |impl_meta| impl_meta.pretty);
-                impls.entry(spec.sym).or_default().push(serde_json::json!({
+                impls.entry(spec).or_default().push(serde_json::json!({
                     "sym": slot.sym,
                     "pretty": pretty,
                     "lang": slot.props.slot_lang,

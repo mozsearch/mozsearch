@@ -2,7 +2,7 @@
 // references to them (see `tools::spec_analyze`).
 //
 // Usage:
-//   spec-analyze [--citations-only] [--spec-files SPEC_FILES_ROOT] [--spec-index SPEC_INDEX_ROOT] [--rendered-specs RENDERED_ROOT] [--bcd BCD_JSON] [--stale-anchors SPEC_TREE SPEC_GIT SPEC_HISTORY CITED] [--terms-out TERMS_JSON] [--only-specs NAMES --terms TERMS_JSON] [--analysis-out OUT_ROOT] FILES_ROOT ANALYSIS_ROOT SPECS_TOML [CITING_PATHS]
+//   spec-analyze [--citations-only] [--spec-files SPEC_FILES_ROOT] [--spec-index SPEC_INDEX_ROOT] [--rendered-specs RENDERED_ROOT] [--bcd BCD_JSON] [--stale-anchors SPEC_TREE SPEC_GIT SPEC_HISTORY CITED] [--terms-out TERMS_JSON] [--only-specs NAMES --terms TERMS_JSON] [--analysis-out OUT_ROOT] [--idl-out IDL_JSON] FILES_ROOT ANALYSIS_ROOT SPECS_TOML [CITING_PATHS]
 //
 // SPECS_TOML lists the specs (`[[spec]]`s, see `spec_analyze::SpecsConfig`),
 // and each spec whose format we analyze gets the analysis of its source
@@ -64,6 +64,7 @@ use tools::semantic_analyzer::Record;
 use tools::semantic_analyzer::{file_def_record, write_records_to};
 use tools::spec_analyze::algorithm_vars::{CallSite, ExportedSignature, call_records};
 use tools::spec_analyze::citations::Defined;
+use tools::spec_analyze::webidl_specs::{self, IdlIndex};
 use tools::spec_analyze::{
     SpecEntry, SpecFormat, SpecsConfig, add_section_definitions, bcd, bikeshed, citations,
     ecmarkup, respec, stale, wattsi, xref,
@@ -83,6 +84,7 @@ fn main() {
     let mut terms_in: Option<String> = None;
     let mut only: Option<HashSet<String>> = None;
     let mut analysis_out: Option<String> = None;
+    let mut idl_out: Option<String> = None;
     while args.len() > 1 && args[1].starts_with("--") {
         match args.remove(1).as_str() {
             "--citations-only" => citations_only = true,
@@ -96,6 +98,7 @@ fn main() {
             "--rendered-specs" if args.len() > 1 => rendered_root = Some(args.remove(1)),
             "--bcd" if args.len() > 1 => bcd_path = Some(args.remove(1)),
             "--analysis-out" if args.len() > 1 => analysis_out = Some(args.remove(1)),
+            "--idl-out" if args.len() > 1 => idl_out = Some(args.remove(1)),
             "--stale-anchors" if args.len() > 4 => {
                 let mut values = args.drain(1..5);
                 stale_anchors = Some((
@@ -110,7 +113,7 @@ fn main() {
     }
     if args.len() != 4 && args.len() != 5 {
         eprintln!(
-            "Usage: spec-analyze [--citations-only] [--spec-files SPEC_FILES_ROOT] [--spec-index SPEC_INDEX_ROOT] [--rendered-specs RENDERED_ROOT] [--bcd BCD_JSON] [--stale-anchors SPEC_TREE SPEC_GIT SPEC_HISTORY CITED] [--terms-out TERMS_JSON] [--only-specs NAMES --terms TERMS_JSON] [--analysis-out OUT_ROOT] FILES_ROOT ANALYSIS_ROOT SPECS_TOML [CITING_PATHS]"
+            "Usage: spec-analyze [--citations-only] [--spec-files SPEC_FILES_ROOT] [--spec-index SPEC_INDEX_ROOT] [--rendered-specs RENDERED_ROOT] [--bcd BCD_JSON] [--stale-anchors SPEC_TREE SPEC_GIT SPEC_HISTORY CITED] [--terms-out TERMS_JSON] [--only-specs NAMES --terms TERMS_JSON] [--analysis-out OUT_ROOT] [--idl-out IDL_JSON] FILES_ROOT ANALYSIS_ROOT SPECS_TOML [CITING_PATHS]"
         );
         exit(1);
     }
@@ -144,10 +147,30 @@ fn main() {
     };
     // (And where, for the BCD's supplements of their definitions.)
     let mut definitions: HashMap<String, (String, Location)> = HashMap::new();
+    // The specs' IDL definitions and `includes` statements, which the tree's
+    // WebIDL symbols are of (see `webidl_specs`): the specs' analysis', or
+    // with --citations-only, their tree's (its spec-idl.json, which its
+    // spec-analyze wrote, with --idl-out).
+    let mut idl_index = match (citations_only, spec_index_root.as_deref()) {
+        (true, Some(root)) => {
+            let path = Path::new(root).join("spec-idl.json");
+            match path.exists() {
+                true => IdlIndex::load(&path).unwrap_or_else(|e| {
+                    eprintln!("spec-analyze: {}", e);
+                    IdlIndex::default()
+                }),
+                false => IdlIndex::default(),
+            }
+        }
+        _ => IdlIndex::default(),
+    };
+    // (And their IDL blocks' `includes`, added to it once they're analyzed.)
+    let mut spec_includes: Vec<(String, String)> = vec![];
     // (With the sections' IDL definitions, which BCD's URLs of the sections
     // are of; see `add_section_definitions`.)
-    let mut add_defined = |file: &str, records: &mut [Record]| {
+    let mut add_defined = |file: &str, shortname: &str, records: &mut [Record]| {
         add_section_definitions(records);
+        idl_index.add_records(shortname, records);
         if let Some(defined) = defined.as_mut() {
             defined.add(records);
         }
@@ -275,6 +298,7 @@ fn main() {
             eprintln!("spec-analyze: {}: no source at {}", spec.name, path);
             continue;
         };
+        spec_includes.extend(webidl_specs::idl_includes(&source));
         let started = Instant::now();
         match format {
             SpecFormat::Wattsi => {
@@ -288,7 +312,7 @@ fn main() {
                 let exports = wattsi::exports(&source);
                 terms.add(spec, &exports);
                 all_exports.insert(spec.name.clone(), exports);
-                add_defined(&path, &mut records);
+                add_defined(&path, spec.shortname(), &mut records);
                 write_records_to(analysis_root, out_root, &path, records);
                 spec_files.insert(path.clone());
                 println!(
@@ -342,7 +366,7 @@ fn main() {
                     continue;
                 }
                 for (file, mut records) in files {
-                    add_defined(&file, &mut records);
+                    add_defined(&file, spec.shortname(), &mut records);
                     write_records_to(analysis_root, out_root, &file, records);
                     spec_files.insert(file);
                 }
@@ -391,7 +415,7 @@ fn main() {
                 }
                 let file_count = files.len();
                 for (file, mut records) in files {
-                    add_defined(&file, &mut records);
+                    add_defined(&file, spec.shortname(), &mut records);
                     write_records_to(analysis_root, out_root, &file, records);
                     spec_files.insert(file);
                 }
@@ -483,7 +507,7 @@ fn main() {
         };
         let file_count = files.len();
         for (file, mut records) in files {
-            add_defined(&file, &mut records);
+            add_defined(&file, spec.shortname(), &mut records);
             write_records_to(analysis_root, out_root, &file, records);
             spec_files.insert(file);
         }
@@ -500,6 +524,25 @@ fn main() {
             stats.external,
             started.elapsed().as_secs_f64()
         );
+    }
+
+    // The specs' IDL definitions, for the tree's WebIDL symbols (below) and
+    // the trees citing the specs (see `webidl_specs`).
+    for pair in spec_includes {
+        if !idl_index.includes.contains(&pair) {
+            idl_index.includes.push(pair);
+        }
+    }
+    if let Some(path) = &idl_out {
+        match idl_index.save(Path::new(path)) {
+            Ok(()) => println!(
+                "IDL index: {} definitions, {} includes statements, in {}",
+                idl_index.definitions.len(),
+                idl_index.includes.len(),
+                path
+            ),
+            Err(e) => eprintln!("spec-analyze: {}", e),
+        }
     }
 
     // The calls' arguments which are variables or literals, as uses of their
@@ -689,7 +732,8 @@ fn main() {
     for (path, records) in citing {
         write_records_to(analysis_root, out_root, &path, records);
     }
-    if let Some(bcd) = &bcd {
+    let matcher = webidl_specs::Matcher::new(&idl_index, &config);
+    if bcd.is_some() || !matcher.is_empty() {
         let webidl: Vec<(String, String)> = paths
             .lines()
             .map(str::trim)
@@ -706,7 +750,8 @@ fn main() {
                 .and_then(|d| d.section_definition(sym, kind))
         };
         let (files, stats) = bcd::webidl_supplements(
-            bcd,
+            bcd.as_ref(),
+            (!matcher.is_empty()).then_some(&matcher),
             &webidl,
             analysis_root,
             &config,
@@ -717,13 +762,28 @@ fn main() {
             write_records_to(analysis_root, out_root, &path, records);
         }
         println!(
-            "BCD: {} WebIDL symbols in {} files, {} in BCD, {} with their spec definitions, {} with MDN pages",
+            "WebIDL: {} symbols in {} files: {} with their spec definitions ({} by includes, {} constructors by their interfaces), {} with several (searches); {} in BCD, {} with MDN pages",
             stats.symbols,
             webidl.len(),
+            stats.definition,
+            stats.via_includes,
+            stats.via_constructor,
+            stats.candidates,
             stats.in_bcd,
-            stats.spec,
             stats.mdn
         );
+        if stats.bcd_spec > 0 {
+            println!(
+                "BCD's spec definitions, as a cross-check: {} agree, {} differ, {} only BCD's",
+                stats.bcd_agree, stats.bcd_differ, stats.bcd_only
+            );
+            for (sym, ours, theirs) in &stats.differ_examples {
+                println!("  {}: {} (BCD: {})", sym, ours, theirs);
+            }
+            for (sym, theirs) in &stats.bcd_only_examples {
+                println!("  {}: only BCD's {}", sym, theirs);
+            }
+        }
     }
     println!(
         "Citations: {} of the specs ({} of sections by their titles, {} of anchors their specs don't define, of their series' or successors', {} by outdated URLs) and {} of their steps, in {} files, in {:.2}s",

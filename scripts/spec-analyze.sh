@@ -40,9 +40,10 @@ wait_for_stale_lookup() {
 
 # MDN's browser-compat-data, if the tree's setup put it in bcd/data.json (ex:
 # the config repo's shared/fetch-bcd.sh), gives the symbols of the tree's
-# WebIDL files the specs' definitions which they reflect and their MDN pages,
-# and a spec tree's definitions their MDN pages (see
-# tools/src/spec_analyze/bcd.rs).
+# WebIDL files their MDN pages, and a spec tree's definitions theirs (see
+# tools/src/spec_analyze/bcd.rs), and cross-checks the WebIDL symbols' spec
+# definitions, which are by WebIDL identity (see
+# tools/src/spec_analyze/webidl_specs.rs).
 BCD_ARGS=()
 if [ -f "$INDEX_ROOT/bcd/data.json" ]; then
     BCD_ARGS=(--bcd "$INDEX_ROOT/bcd/data.json")
@@ -57,9 +58,12 @@ if [ -f "$SPECS_TOML" ]; then
     # (Bikeshed's renderings of its specs go in rendered-specs/, for their
     # rendered views; see tools/src/rendered_specs/bikeshed.rs.  And the specs'
     # exported definitions in spec-terms.json, for analyzing their pull
-    # requests' changes without the other specs; see analyze-spec-pr.)
+    # requests' changes without the other specs; see analyze-spec-pr.  And
+    # their IDL definitions in spec-idl.json, for the WebIDL symbols of the
+    # trees citing them, ex: firefox-disco's; see
+    # tools/src/spec_analyze/webidl_specs.rs.)
     spec-analyze --rendered-specs $INDEX_ROOT/rendered-specs "${STALE_ANCHORS[@]}" "${BCD_ARGS[@]}" \
-        --terms-out $INDEX_ROOT/spec-terms.json \
+        --terms-out $INDEX_ROOT/spec-terms.json --idl-out $INDEX_ROOT/spec-idl.json \
         $FILES_ROOT $INDEX_ROOT/analysis $SPECS_TOML $INDEX_ROOT/repo-files
     # (The index's copy is for the rendered views of the specs' sources, see
     # tools/src/rendered_specs, which the web server makes from it, and the

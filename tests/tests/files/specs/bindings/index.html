@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+<!-- A small spec in ReSpec's format defining the test tree's BindingTest
+     WebIDL (tests/tests/files/webidl/BindingTest.webidl), whose symbols' spec
+     definitions are its definitions by WebIDL identity (see
+     tools/src/spec_analyze/webidl_specs.rs): BindingTest.method1's, whose C++
+     implementation the test tree has, and BindingTest's constructor's
+     overloads, which are candidates, for a search. -->
+<title>Binding Test</title>
+<script class="remove">
+var respecConfig = { shortName: "bindingtest", specStatus: "ED" };
+</script>
+</head>
+<body>
+<h1 id="title">Binding Test</h1>
+<section id="abstract"><p>A small spec of an interface.</p></section>
+<section id="sotd"><p>Its status.</p></section>
+<section data-dfn-for="BindingTest">
+  <h2>The <code>BindingTest</code> interface</h2>
+  <pre class="idl">
+  [Exposed=Window]
+  interface BindingTest {
+    constructor();
+    constructor(long value);
+    const unsigned long CONST_1 = 10;
+    attribute any attr1;
+    any method1();
+  };
+  dictionary BindingTestDict {
+    unsigned long prop1;
+  };
+  enum BindingTestEnum { "variant1", "variant2" };
+  </pre>
+  <p>The <dfn>method1()</dfn> method steps are:</p>
+  <ol>
+    <li>Return {{BindingTest/attr1}}.</li>
+  </ol>
+</section>
+<section id="conformance"></section>
+</body>
+</html>

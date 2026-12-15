@@ -43,6 +43,7 @@ pub mod respec;
 pub mod stale;
 pub mod wattsi;
 pub mod webidl_defs;
+pub mod webidl_specs;
 pub mod xref;
 
 use std::ops::Range;

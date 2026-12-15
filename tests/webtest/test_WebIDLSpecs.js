@@ -1,7 +1,8 @@
 "use strict";
 
 // The tree's WebIDL symbols link to the specs' definitions which they reflect
-// (their `spec` binding slots), and to their MDN pages, as MDN's
+// (their `spec` binding slots), by WebIDL identity (see
+// tools/src/spec_analyze/webidl_specs.rs), and to their MDN pages, as MDN's
 // browser-compat-data has them (see tools/src/spec_analyze/bcd.rs and the test
 // BCD data in tests/tests/bcd/data.json).
 
@@ -48,13 +49,12 @@ add_task(async function test_webidl_method_steps() {
      "which shows the method's steps");
 });
 
-// The steps' view has the WebIDL members reflecting the spec's definition (as
-// BCD says: the test BCD data says BindingTest.method1 does, for its C++
-// implementation in the test tree, by the URL of the "Gadgets" section, whose
-// only method is Gadget.poke; see `spec_analyze::add_section_definitions`),
+// The steps' view has the WebIDL members reflecting the spec's definition (by
+// WebIDL identity: the ReSpec fixture tests/tests/files/specs/bindings/
+// defines BindingTest.method1, whose C++ implementation the test tree has),
 // each followed by its C++ implementations.
 add_task(async function test_webidl_implementations() {
-  await TestUtils.loadPath("/tests/algorithm/SPEC_examplebs_dom@2Dgadget@2Dpoke");
+  await TestUtils.loadPath("/tests/algorithm/SPEC_bindingtest_dom@2Dbindingtest@2Dmethod1");
   const cards = [...frame.contentDocument.querySelectorAll(".sp-citation")];
   const webidl = cards.find(c => c.querySelector(".sp-citation-fn")?.textContent === "BindingTest::method1");
   is(webidl?.querySelector(".sp-citation-note")?.textContent, "WebIDL",
@@ -81,21 +81,21 @@ add_task(async function test_impl_spec_definition() {
   const menu = frame.contentDocument.querySelector("#context-menu");
   await waitForShown(menu, "Context menu is shown");
   const spec = menu.querySelector("a.contextmenu-spec-definition");
-  ok(spec?.textContent.includes("Go to spec definition of examplebs Gadget/poke"),
+  ok(spec?.textContent.includes("Go to spec definition of bindingtest BindingTest/method1()"),
      "Its menu goes to the spec's definition its WebIDL member reflects");
-  is(spec?.getAttribute("href"), "/tests/rendered/specs/example.bs/anchor/dom-gadget-poke",
+  is(spec?.getAttribute("href"), "/tests/rendered/specs/bindings/index.html/anchor/dom-bindingtest-method1",
      "in the spec's rendered view, by its anchor");
   await TestUtils.loadPath(spec.getAttribute("href"));
-  is(frame.contentWindow.location.pathname, "/tests/rendered/specs/example.bs",
+  is(frame.contentWindow.location.pathname, "/tests/rendered/specs/bindings/index.html",
      "which goes to the rendered spec");
-  is(frame.contentWindow.location.hash, "#dom-gadget-poke", "at the definition");
+  is(frame.contentWindow.location.hash, "#dom-bindingtest-method1", "at the definition");
 });
 
 add_task(async function test_spec_definition_impl() {
-  await TestUtils.loadPath("/tests/rendered/specs/example.bs");
-  const poke = frame.contentDocument.querySelector('[data-symbols*="SPEC_examplebs_dom@2Dgadget@2Dpoke"]');
-  ok(poke, "The rendered spec has Gadget.poke()'s definition or a link to it");
-  TestUtils.click(poke);
+  await TestUtils.loadPath("/tests/rendered/specs/bindings/index.html");
+  const method1 = frame.contentDocument.querySelector('[data-symbols*="SPEC_bindingtest_dom@2Dbindingtest@2Dmethod1"]');
+  ok(method1, "The rendered spec has BindingTest.method1()'s definition or a link to it");
+  TestUtils.click(method1);
   const menu = frame.contentDocument.querySelector("#context-menu");
   await waitForShown(menu, "Context menu is shown");
   const impls = [...menu.querySelectorAll("a.contextmenu-spec-impl")];
@@ -104,4 +104,20 @@ add_task(async function test_spec_definition_impl() {
      "the C++ implementation of the WebIDL member reflecting it (in the same tree, unnamed)");
   is(impls[0]?.getAttribute("href"), "/tests/source/webidl/bindings/src/BindingTest.h#9",
      "at its definition");
+});
+
+// A WebIDL member whose spec definition is ambiguous (ex: a constructor with
+// overloads, each defined with its own id) has a search of the candidates,
+// rather than a jump to one (asuth, 2026-12-15).
+add_task(async function test_spec_candidates_search() {
+  const links = await menuLinks("/tests/source/webidl/BindingTest.webidl",
+                                "WEBIDL_BindingTest_constructor");
+  ok(!links.some(a => a.textContent.includes("IDL spec")),
+     "The constructor with two definitions in the spec has no jump to one");
+  const search = links.find(a => a.textContent.includes("Search for spec definitions of BindingTest::constructor"));
+  ok(search, "but a search of them");
+  const href = decodeURIComponent(search?.getAttribute("href") || "");
+  ok(href.includes("SPEC_bindingtest_dom@2Dbindingtest@2Dconstructor,") &&
+     href.includes("SPEC_bindingtest_dom@2Dbindingtest@2Dconstructor@21overload@2D1"),
+     `for both (${href})`);
 });

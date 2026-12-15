@@ -382,8 +382,8 @@ fn analyze_placed(
     // Definitions' positions, for algorithms' symbols.
     let mut dfn_starts: Vec<(usize, String)> = vec![];
     // Definitions' (symbol, kind, what they're for, id), for their structured
-    // records, and their parents by what they're for.
-    let mut structured_defs: Vec<(String, &'static str, Option<String>, String)> = vec![];
+    // records, and their parents by what they're for (the first).
+    let mut structured_defs: Vec<(String, &'static str, Vec<String>, String)> = vec![];
     let mut resolver = ForResolver::default();
     for dfn in &index.dfns {
         let Some(at) = locate(dfn.file.as_deref(), dfn.line, dfn.col) else {
@@ -412,12 +412,7 @@ fn analyze_placed(
             dfn.lt.clone()
         };
         resolver.add(&sym, kind, &texts, &dfn.dfn_for);
-        structured_defs.push((
-            sym.clone(),
-            kind,
-            dfn.dfn_for.first().cloned(),
-            dfn.id.clone(),
-        ));
+        structured_defs.push((sym.clone(), kind, dfn.dfn_for.clone(), dfn.id.clone()));
         defs.insert(&dfn.id, (what.clone(), pretty.clone()));
         for old in &dfn.oldids {
             anchors.push(Pending::anchor(range.clone(), shortname, old));
@@ -449,7 +444,7 @@ fn analyze_placed(
         });
         let sym = spec_symbol(shortname, &heading.id);
         let pretty = format!("{} {}", shortname, heading.text);
-        structured_defs.push((sym.clone(), "specSection", None, heading.id.clone()));
+        structured_defs.push((sym.clone(), "specSection", vec![], heading.id.clone()));
         heading_syms.insert(line_start(src, at), sym.clone());
         heading_syms.insert(at, sym.clone());
         defs.entry(&heading.id)
@@ -704,8 +699,10 @@ fn analyze_placed(
         .chain(shared_steps.iter().map(String::as_str))
         .filter(|sym| !sym.is_empty())
         .collect();
-    let mut structured: HashMap<String, (&'static str, Option<String>, Option<String>)> =
-        HashMap::new();
+    let mut structured: HashMap<
+        String,
+        (&'static str, Option<String>, Option<String>, &Vec<String>),
+    > = HashMap::new();
     for (sym, kind, dfn_for, id) in &structured_defs {
         let kind = if *kind == "specDfn" && algorithm_syms.contains(sym.as_str()) {
             "specAlgorithm"
@@ -713,13 +710,16 @@ fn analyze_placed(
             kind
         };
         let parent = dfn_for
-            .as_deref()
+            .first()
             .and_then(|f| resolver.parent(f, kind))
             .filter(|parent| parent != sym)
             .map(str::to_string);
-        structured
-            .entry(sym.clone())
-            .or_insert((kind, parent, config.rendered_url(shortname, id)));
+        structured.entry(sym.clone()).or_insert((
+            kind,
+            parent,
+            config.rendered_url(shortname, id),
+            dfn_for,
+        ));
     }
 
     let mut per_file: Vec<Vec<Record>> = (0..files).map(|_| vec![]).collect();
@@ -746,7 +746,7 @@ fn analyze_placed(
         let records = &mut per_file[file];
         spec_records(records, loc, p.def, &p.what, &p.pretty, &p.sym, &context);
         if p.def
-            && let Some((kind, parent, rendered)) = structured.remove(&p.sym)
+            && let Some((kind, parent, rendered, fors)) = structured.remove(&p.sym)
         {
             spec_structured(
                 records,
@@ -757,6 +757,14 @@ fn analyze_placed(
                 parent.as_deref(),
                 rendered.as_deref(),
             );
+            // (All of what a definition for several is for, ex:
+            // `for="DOMMatrixReadOnly, DOMMatrix"`, whose pretty name has the
+            // first, for its IDL identities; see `webidl_specs`.)
+            if fors.len() > 1
+                && let Some(Record::Structured(_, value)) = records.last_mut()
+            {
+                value["for"] = serde_json::json!(fors);
+            }
             // (An IDL member with steps keeps its kind, but they're an
             // algorithm, ex: for showing them beside the code citing it.)
             if kind != "specAlgorithm"
