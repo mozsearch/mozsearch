@@ -1,0 +1,1 @@
+crossref-lookup SPEC_bindingtest_dfn@2Dreset@2Dthe@2Dbinding@2Dtest | traverse --edge=uses | graph --format=raw-dot --hier=pretty

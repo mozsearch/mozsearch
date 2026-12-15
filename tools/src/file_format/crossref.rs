@@ -26,6 +26,13 @@ pub struct Callee {
     /// implements), and it's callable.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub implements: bool,
+    /// Whether the symbol doesn't call this in its own steps, but another web
+    /// spec's hook into it runs this when it runs (ex: web-locks' "Whenever
+    /// the [=unloading document cleanup steps=] run with a [=/document=],
+    /// [=terminate remaining locks and requests=] with its [=/agent=]."; the
+    /// symbol's `hookedBy`, see `spec_analyze::extensions::hook_edges`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hook: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

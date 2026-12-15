@@ -2309,8 +2309,11 @@ impl PipelineCommand for TraverseCommand {
                     // (A citation of a callable symbol, ex: a Gecko function's
                     // citation of the web spec algorithm it implements, is an
                     // implementation of it; see `Callee::implements`.)
+                    // (And a hook into it runs steps; see `Callee::hook`.)
                     let edge_kind = if target.implements {
                         EdgeKind::Implementation
+                    } else if target.hook {
+                        EdgeKind::Hook
                     } else {
                         EdgeKind::Default
                     };
@@ -2631,6 +2634,8 @@ impl PipelineCommand for TraverseCommand {
                         sym_id.clone(),
                         if *implements {
                             EdgeKind::Implementation
+                        } else if source_info.is_hooked_by(&sym) {
+                            EdgeKind::Hook
                         } else if named_callers.contains(caller_sym) {
                             EdgeKind::CrossLanguage
                         } else {
@@ -3179,6 +3184,7 @@ mod tests {
             sym: ustr(sym),
             tree: None,
             implements: false,
+            hook: false,
         };
         let callees = [
             callee("requestDownloadScreenshot", &format!("{}#148", path)),

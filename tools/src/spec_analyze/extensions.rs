@@ -243,6 +243,11 @@ pub struct Extension {
     pub step: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<(String, String)>,
+    /// For a hook, the links to its own spec's steps after its clause, which
+    /// run when its target does (their lines, columns and symbols; see
+    /// `hook_edges`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<(u32, u32, String)>,
 }
 
 /// The longest paragraph text kept.
@@ -473,17 +478,24 @@ pub fn resolve(candidates: &[Candidate], definitions: &Definitions) -> Vec<Exten
         };
         // A hook into an agent's termination hooks into the algorithms of a
         // worker's (but its own spec's).
+        // (A hook's own steps after its clause, which it runs.)
+        let actions = |comma: (u32, u32)| -> Vec<(u32, u32, String)> {
+            c.links
+                .iter()
+                .filter(|link| {
+                    (link.0, link.1) > comma
+                        && link.2.starts_with(&own)
+                        && definitions.is_steps(&link.2)
+                })
+                .cloned()
+                .collect()
+        };
         if c.agent_terminates {
             let Some(comma) = c.comma else {
                 continue;
             };
-            let acts = c.runs_steps
-                || c.links.iter().any(|link| {
-                    (link.0, link.1) > comma
-                        && link.2.starts_with(&own)
-                        && definitions.is_steps(&link.2)
-                });
-            if !acts {
+            let actions = actions(comma);
+            if !c.runs_steps && actions.is_empty() {
                 continue;
             }
             for (target, step) in &worker_termination {
@@ -503,10 +515,12 @@ pub fn resolve(candidates: &[Candidate], definitions: &Definitions) -> Vec<Exten
                     text: c.text.clone(),
                     step: Some(step.to_string()),
                     members: vec![],
+                    actions: actions.clone(),
                 });
             }
             continue;
         }
+        let mut hook_actions = vec![];
         let target = if c.patch {
             let before =
                 |link: &&(u32, u32, String)| c.colon.is_none_or(|colon| (link.0, link.1) < colon);
@@ -517,12 +531,8 @@ pub fn resolve(candidates: &[Candidate], definitions: &Definitions) -> Vec<Exten
             };
             let before = |link: &&(u32, u32, String)| (link.0, link.1) < comma;
             let target = c.links.iter().filter(before).find(other_steps);
-            let acts = c.runs_steps
-                || c.links.iter().any(|link| {
-                    (link.0, link.1) > comma
-                        && link.2.starts_with(&own)
-                        && definitions.is_steps(&link.2)
-                });
+            hook_actions = actions(comma);
+            let acts = c.runs_steps || !hook_actions.is_empty();
             target.filter(|_| acts)
         };
         let Some((_, _, target)) = target else {
@@ -549,9 +559,129 @@ pub fn resolve(candidates: &[Candidate], definitions: &Definitions) -> Vec<Exten
                 .flatten()
                 .map(|m| format!("{} {}", m[1].to_lowercase(), m[2].trim_end_matches('.'))),
             members: vec![],
+            actions: hook_actions,
         });
     }
     out
+}
+
+/// The hooks' edges (asuth, 2026-12-15: "it would also be good to get the
+/// hooks drawn as edges in diagrams"): from each hook's target to the steps
+/// it runs (its `actions`), which are its target's callees, as a call in the
+/// target's steps is (the actions' links get the targets as their other
+/// contexts, `alsocontextsyms`; see `add_hook_contexts`), and the targets'
+/// `hookedBy` (see `hook_supplements`), which makes them control flow (ex:
+/// HTML's "unloading document cleanup steps", a definition rather than an
+/// algorithm) and their edges hooks, in diagrams.  Returns the edges by the
+/// hooks' files (each action link's line, column and symbol, and its
+/// target), and each target's file and actions.
+#[allow(clippy::type_complexity)]
+pub fn hook_edges(
+    extensions: &[Extension],
+) -> (
+    std::collections::BTreeMap<String, Vec<(u32, u32, String, String)>>,
+    std::collections::BTreeMap<String, (String, Vec<String>)>,
+) {
+    let mut by_file: std::collections::BTreeMap<String, Vec<(u32, u32, String, String)>> =
+        Default::default();
+    let mut targets: std::collections::BTreeMap<String, (String, Vec<String>)> = Default::default();
+    for e in extensions.iter().filter(|e| e.kind == ExtensionKind::Hook) {
+        for (line, col, action) in &e.actions {
+            let edge = (*line, *col, action.clone(), e.target.clone());
+            let edges = by_file.entry(e.path.clone()).or_default();
+            if !edges.contains(&edge) {
+                edges.push(edge);
+            }
+            let (_, actions) = targets
+                .entry(e.target.clone())
+                .or_insert_with(|| (e.target_path.clone(), vec![]));
+            if !actions.contains(action) {
+                actions.push(action.clone());
+            }
+        }
+    }
+    (by_file, targets)
+}
+
+/// A hooking spec's file's analysis (its lines, `existing`) with its hooks'
+/// action links' uses (by their lines, columns and symbols) having their
+/// targets as other contexts (`alsocontextsyms`), so that their targets call
+/// them (see crossref's callees).  Returns the lines, and how many uses
+/// changed.
+pub fn add_hook_contexts(existing: &str, edges: &[(u32, u32, String, String)]) -> (String, usize) {
+    let mut changed = 0;
+    let mut out = String::with_capacity(existing.len() + edges.len() * 64);
+    for line in existing.lines() {
+        let amended = (line.contains("\"target\"") && line.contains("\"use\""))
+            .then(|| serde_json::from_str::<serde_json::Value>(line).ok())
+            .flatten()
+            .and_then(|mut value| {
+                let loc = crate::file_format::analysis::parse_location(value["loc"].as_str()?);
+                let sym = value["sym"].as_str()?.to_string();
+                let contextsym = value["contextsym"].as_str().unwrap_or_default().to_string();
+                let mut also: Vec<String> = value["alsocontextsyms"]
+                    .as_array()
+                    .map(|syms| {
+                        syms.iter()
+                            .filter_map(|s| s.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let before = also.len();
+                for (_, _, _, target) in edges.iter().filter(|(l, c, action, _)| {
+                    *l == loc.lineno && *c == loc.col_start && *action == sym
+                }) {
+                    if *target != contextsym && *target != sym && !also.contains(target) {
+                        also.push(target.clone());
+                    }
+                }
+                if also.len() == before {
+                    return None;
+                }
+                value["alsocontextsyms"] = serde_json::json!(also);
+                serde_json::to_string(&value).ok()
+            });
+        match amended {
+            Some(json) => {
+                changed += 1;
+                out.push_str(&json);
+            }
+            None => out.push_str(line),
+        }
+        out.push('\n');
+    }
+    (out, changed)
+}
+
+/// The supplement records of the hooks' targets (see `hook_edges`), by their
+/// files: their `hookedBy`, the steps hooking into them.
+pub fn hook_supplements(
+    targets: &std::collections::BTreeMap<String, (String, Vec<String>)>,
+    definitions: &Definitions,
+) -> Vec<(String, Vec<Record>)> {
+    use crate::file_format::analysis::Location;
+    let mut by_file: std::collections::BTreeMap<String, Vec<Record>> = Default::default();
+    for (target, (path, actions)) in targets {
+        let loc = Location {
+            lineno: definitions.lines.get(target).copied().unwrap_or(1),
+            col_start: 0,
+            col_end: 0,
+        };
+        by_file
+            .entry(path.clone())
+            .or_default()
+            .push(Record::Structured(
+                loc,
+                serde_json::json!({
+                    "loc": loc,
+                    "structured": 1,
+                    "supplement": true,
+                    "sym": target,
+                    "hookedBy": actions,
+                }),
+            ));
+    }
+    by_file.into_iter().collect()
 }
 
 /// The interfaces' and dictionaries' members which other specs define (see
@@ -604,6 +734,7 @@ pub fn member_extensions(index: &IdlIndex, definitions: &Definitions) -> Vec<Ext
             text: String::new(),
             step: None,
             members,
+            actions: vec![],
         });
     }
     out
@@ -764,6 +895,97 @@ When nothing links, nothing happens.
                 ),
             ]
         );
+        // (The hook's action, its own steps' link after its clause.)
+        assert_eq!(
+            extensions[0].actions,
+            vec![(3, 76, "SPEC_web@2Dlocks_terminate".to_string())]
+        );
+        assert!(extensions[1].actions.is_empty());
+    }
+
+    /// The hooks' edges: their action links' uses get their targets as other
+    /// contexts (but not a use elsewhere, nor twice), and the targets their
+    /// `hookedBy`.
+    #[test]
+    fn test_hook_edges() {
+        let hook = |target: &str, line: u32, actions: Vec<(u32, u32, String)>| Extension {
+            target: target.to_string(),
+            target_path: "html/source".to_string(),
+            kind: ExtensionKind::Hook,
+            spec: "web-locks".to_string(),
+            path: "web-locks/index.bs".to_string(),
+            line,
+            text: String::new(),
+            step: None,
+            members: vec![],
+            actions,
+        };
+        let terminate = "SPEC_web@2Dlocks_terminate".to_string();
+        let extensions = vec![
+            hook("SPEC_html_cleanup", 3, vec![(3, 76, terminate.clone())]),
+            hook(
+                "SPEC_html_run@2Da@2Dworker",
+                5,
+                vec![(5, 31, terminate.clone())],
+            ),
+            hook(
+                "SPEC_html_terminate@2Da@2Dworker",
+                5,
+                vec![(5, 31, terminate.clone())],
+            ),
+            // (A hook acting by steps without a link has no edge.)
+            hook("SPEC_html_rendering", 7, vec![]),
+        ];
+        let (by_file, targets) = hook_edges(&extensions);
+        assert_eq!(by_file.len(), 1);
+        let edges = &by_file["web-locks/index.bs"];
+        assert_eq!(edges.len(), 3);
+        assert_eq!(
+            targets.keys().cloned().collect::<Vec<_>>(),
+            vec![
+                "SPEC_html_cleanup".to_string(),
+                "SPEC_html_run@2Da@2Dworker".to_string(),
+                "SPEC_html_terminate@2Da@2Dworker".to_string(),
+            ]
+        );
+
+        let existing = format!(
+            "{}\n{}\n{}\n",
+            r#"{"loc":"00003:76-118","target":1,"kind":"use","pretty":"terminate","sym":"SPEC_web@2Dlocks_terminate","context":"Termination","contextsym":"SPEC_web@2Dlocks_termination"}"#,
+            r#"{"loc":"00005:31-73","target":1,"kind":"use","pretty":"terminate","sym":"SPEC_web@2Dlocks_terminate"}"#,
+            r#"{"loc":"00009:4-46","target":1,"kind":"use","pretty":"terminate","sym":"SPEC_web@2Dlocks_terminate"}"#,
+        );
+        let (amended, changed) = add_hook_contexts(&existing, edges);
+        assert_eq!(changed, 2);
+        let values: Vec<serde_json::Value> = amended
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(values[0]["alsocontextsyms"], json!(["SPEC_html_cleanup"]));
+        assert_eq!(values[0]["contextsym"], "SPEC_web@2Dlocks_termination");
+        assert_eq!(
+            values[1]["alsocontextsyms"],
+            json!([
+                "SPEC_html_run@2Da@2Dworker",
+                "SPEC_html_terminate@2Da@2Dworker"
+            ])
+        );
+        assert!(values[2].get("alsocontextsyms").is_none());
+        let (again, changed) = add_hook_contexts(&amended, edges);
+        assert_eq!((again.as_str(), changed), (amended.as_str(), 0));
+
+        let mut definitions = Definitions::default();
+        definitions.add("html/source", &[def(100, "SPEC_html_cleanup")]);
+        let supplements = hook_supplements(&targets, &definitions);
+        assert_eq!(supplements.len(), 1);
+        let (path, records) = &supplements[0];
+        assert_eq!(path, "html/source");
+        let Record::Structured(loc, value) = &records[0] else {
+            panic!("not a structured record");
+        };
+        assert_eq!(loc.lineno, 100);
+        assert_eq!(value["supplement"], true);
+        assert_eq!(value["hookedBy"], json!([terminate]));
     }
 
     /// Hooks into an agent's termination: web-locks' (acting by its own

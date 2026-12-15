@@ -113,6 +113,23 @@ add_task(async function test_SpecExtensionAgentTermination() {
   await waitForCondition(() => !doc().querySelector(".sp-side-view"), "Clicking the note again hides it");
 });
 
+// A hook is its target's call of the steps it runs (see the tools'
+// `extensions::hook_edges`): the poke algorithm's view has the bindings
+// fixture's "reset the binding test", which its hook into poke runs, after
+// the algorithms poke calls, as a hook's.
+add_task(async function test_SpecExtensionHookInAlgorithmView() {
+  await TestUtils.loadPath("/tests/algorithm/SPEC_examplerespec_dfn@2Dpoke");
+  const headings = [...doc().querySelectorAll(".sp-called-heading")];
+  const reset = headings.find(h => h.textContent.includes("reset the binding test"));
+  ok(reset, "The algorithm's view has the steps the hook into it runs");
+  is(reset?.querySelector(".sp-called-hook")?.textContent, "hook", "labeled as a hook's");
+  ok(headings.indexOf(reset) == headings.length - 1 ||
+     headings.slice(headings.indexOf(reset) + 1).every(h => h.querySelector(".sp-called-hook")),
+     "after the algorithms it calls");
+  const map = doc().querySelector("#sp-algorithm-map svg");
+  ok(map?.querySelector("g.edge path[stroke-dasharray]"), "Its map's edge to them is dashed");
+});
+
 // In the view of a spec's pull requests' changes, the notes' cards go in the
 // same column as the pull requests' cards.  (The specpr tree's specs extend
 // none of each other's definitions, so this gives the Wattsi spec's "twist"

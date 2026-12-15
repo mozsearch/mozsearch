@@ -3158,6 +3158,9 @@ struct AlgorithmSection {
     steps: BTreeMap<String, usize>,
     columns: Vec<Vec<Citation>>,
     token_blame: Option<std::sync::Arc<PageBlame>>,
+    /// Whether it's of steps another spec's hook into the view's algorithm
+    /// runs (see `called_algorithms`).
+    hook: bool,
 }
 
 /// The section of the algorithm `sym` defines in one of the tree's specs, with
@@ -3340,6 +3343,7 @@ fn algorithm_section(
         steps,
         columns,
         token_blame,
+        hook: false,
     })
 }
 
@@ -3348,9 +3352,10 @@ const MAX_CALLED_ALGORITHMS: usize = 8;
 
 /// The algorithms (of the tree's specs) which the algorithm `sym` calls (its
 /// callees in the tree's crossref which are algorithms, abstract operations,
-/// or IDL members with steps), in the order of their first calls, up to
-/// `MAX_CALLED_ALGORITHMS`.
-fn called_algorithms(tree_config: &TreeConfig, sym: &str) -> Vec<String> {
+/// or IDL members with steps), in the order of their first calls, and then
+/// those other specs' hooks into it run (see `Callee::hook`), each with
+/// whether it's a hook's, up to `MAX_CALLED_ALGORITHMS`.
+fn called_algorithms(tree_config: &TreeConfig, sym: &str) -> Vec<(String, bool)> {
     let index_path = &tree_config.paths.index_path;
     let (inline, extra) = (
         format!("{}/crossref", index_path),
@@ -3372,27 +3377,28 @@ fn called_algorithms(tree_config: &TreeConfig, sym: &str) -> Vec<String> {
                     || meta.extra.get("algorithm").and_then(|a| a.as_bool()) == Some(true))
         })
     };
-    let mut called: Vec<(u32, String)> = data
+    let mut called: Vec<(bool, u32, String)> = data
         .callees
         .unwrap_or_default()
         .into_iter()
         .filter(|callee| !callee.implements && callee.tree.is_none() && &*callee.sym != sym)
         .map(|callee| {
-            // (Its first call's line, of "path#lines".)
+            // (Its first call's line, of "path#lines"; a hook's, in its own
+            // spec, after them.)
             let first = callee
                 .jump
                 .rsplit_once('#')
                 .and_then(|(_, lines)| lines.split(',').filter_map(|l| l.parse().ok()).min())
                 .unwrap_or(u32::MAX);
-            (first, callee.sym.to_string())
+            (callee.hook, first, callee.sym.to_string())
         })
         .collect();
     called.sort();
-    called.dedup_by(|a, b| a.1 == b.1);
+    called.dedup_by(|a, b| a.2 == b.2);
     called
         .into_iter()
-        .map(|(_, sym)| sym)
-        .filter(|sym| is_algorithm(sym))
+        .filter(|(_, _, sym)| is_algorithm(sym))
+        .map(|(hook, _, sym)| (sym, hook))
         .take(MAX_CALLED_ALGORITHMS)
         .collect()
 }
@@ -3643,8 +3649,8 @@ fn write_algorithm_view(
     )?;
     let mut sections = vec![main];
     let called = called_algorithms(tree_config, sym);
-    for called in &called {
-        if let Ok(section) = algorithm_section(
+    for (called, hook) in &called {
+        if let Ok(mut section) = algorithm_section(
             cfg,
             tree_name,
             tree_config,
@@ -3654,10 +3660,12 @@ fn write_algorithm_view(
             called,
             &citing,
         ) {
+            section.hook = *hook;
             sections.push(section);
         }
     }
-    // The calls among the sections' algorithms, for the map.
+    // The calls among the sections' algorithms, for the map (and whether
+    // they're hooks').
     let numbers: HashMap<&str, usize> = sections
         .iter()
         .enumerate()
@@ -3669,9 +3677,9 @@ fn write_algorithm_view(
             0 => called.clone(),
             _ => called_algorithms(tree_config, &section.sym),
         };
-        for callee in callees {
+        for (callee, hook) in callees {
             match numbers.get(callee.as_str()) {
-                Some(&m) if m != n => calls.push((n, m)),
+                Some(&m) if m != n => calls.push((n, m, hook)),
                 _ => {}
             }
         }
@@ -3945,7 +3953,8 @@ fn write_algorithm_view(
 /// the "graph" command), but whose nodes are the sections' (`sp-map-{n}`) and
 /// not symbols, so that the page's script can make them its sections' map;
 /// their labels are their names, but the main algorithm's spec's shortname.
-fn algorithm_map(sections: &[AlgorithmSection], calls: &[(usize, usize)]) -> Option<String> {
+/// A hook's edge is dashed, ending in a dot (as the "graph" command's are).
+fn algorithm_map(sections: &[AlgorithmSection], calls: &[(usize, usize, bool)]) -> Option<String> {
     use dot_generator::*;
     use dot_structures::*;
     use graphviz_rust::cmd::{CommandArg, Format, Layout};
@@ -3973,8 +3982,11 @@ fn algorithm_map(sections: &[AlgorithmSection], calls: &[(usize, usize)]) -> Opt
             ]
         )));
     }
-    for &(from, to) in calls {
-        graph.add_stmt(stmt!(edge!(id(from) => id(to))));
+    for &(from, to, hook) in calls {
+        graph.add_stmt(stmt!(match hook {
+            true => edge!(id(from) => id(to); attr!("style", "dashed"), attr!("arrowhead", "dot")),
+            false => edge!(id(from) => id(to)),
+        }));
     }
     let svg = graphviz_rust::exec(
         graph,
@@ -4399,8 +4411,15 @@ fn write_algorithm_section(
     if n > 0 {
         writeln!(
             writer,
-            r#"<h2 class="sp-called-heading">{} <a class="sp-called-view" href="{}" title="Show it beside the code citing it, and the algorithms it calls">⇄</a> <a class="sp-called-rendered" href="{}">{}</a></h2>"#,
+            r#"<h2 class="sp-called-heading">{}{} <a class="sp-called-view" href="{}" title="Show it beside the code citing it, and the algorithms it calls">⇄</a> <a class="sp-called-rendered" href="{}">{}</a></h2>"#,
             rendered_docs::escape(&section.name),
+            // (Steps another spec's hook into the algorithm runs when it
+            // runs; see `Callee::hook`.)
+            if section.hook {
+                r#" <span class="sp-called-hook" title="Another spec's hook into the algorithm runs these steps when it runs">hook</span>"#
+            } else {
+                ""
+            },
             view_url(&section.sym),
             rendered_docs::escape(&section.rendered_link),
             rendered_docs::escape(&section.source_path),

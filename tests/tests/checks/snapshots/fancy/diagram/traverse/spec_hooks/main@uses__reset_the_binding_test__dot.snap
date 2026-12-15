@@ -1,0 +1,32 @@
+---
+source: src/bin/test-index.rs
+expression: "&fb.contents"
+input_file: inputs/fancy/diagram/traverse/spec_hooks/uses__reset_the_binding_test__dot
+---
+digraph g {
+  graph[fontname="Courier New" fontsize=12 compound=true]
+  node[shape=box fontname="Courier New" fontsize=10]
+  "SPEC_bindingtest_dfn@2Dreset@2Dthe@2Dbinding@2Dtest"[id=Gidn0 label=<bindingtest reset the binding test> class="diagram-depth-0"]
+  subgraph "SYN_1" {
+    cluster=true
+    label="examplerespec "
+    "SYN_0"[shape=point style=invis]
+    "SPEC_examplerespec_dfn@2Dpoke"[id=Gidn2 label=<poke> class="diagram-depth-1"]
+    "SPEC_examplerespec_dfn@2Drun@2Da@2Dworker"[id=Gidn3 label=<run a worker> class="diagram-depth-1"]
+    "SPEC_examplerespec_dfn@2Dterminate@2Da@2Dworker"[id=Gidn4 label=<terminate a worker> class="diagram-depth-1"]
+    subgraph  {
+      rank=same
+      cluster=false
+      label=""
+      "SPEC_examplerespec_dfn@2Dpoke"
+      "SPEC_examplerespec_dfn@2Drun@2Da@2Dworker"
+      "SPEC_examplerespec_dfn@2Dterminate@2Da@2Dworker"
+    }
+  }
+  "SPEC_examplerespec_dom@2Dgizmo"[shape=none label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4"><tr><td id="Gidn7" href="SPEC_examplerespec_dom%402Dgizmo" port="SPEC_examplerespec_dom@2Dgizmo" align="left"><b>examplerespec Gizmo/</b></td></tr><tr><td id="Gidn5" href="SPEC_examplerespec_dom%402Dgizmo%402Dpoke" port="SPEC_examplerespec_dom@2Dgizmo@2Dpoke" align="left">&nbsp;poke()</td></tr></table>> class="diagram-depth-2"]
+  "SPEC_examplerespec_dfn@2Dpoke" -> "SPEC_bindingtest_dfn@2Dreset@2Dthe@2Dbinding@2Dtest" [style=dashed arrowhead=dot id=Gide0]
+  "SPEC_examplerespec_dfn@2Drun@2Da@2Dworker" -> "SPEC_bindingtest_dfn@2Dreset@2Dthe@2Dbinding@2Dtest" [style=dashed arrowhead=dot id=Gide1]
+  "SPEC_examplerespec_dfn@2Dterminate@2Da@2Dworker" -> "SPEC_bindingtest_dfn@2Dreset@2Dthe@2Dbinding@2Dtest" [style=dashed arrowhead=dot id=Gide2]
+  "SPEC_examplerespec_dom@2Dgizmo":"SPEC_examplerespec_dom@2Dgizmo@2Dpoke" -> "SPEC_examplerespec_dfn@2Dpoke" [style=solid arrowhead=normal id=Gide3]
+  "SPEC_examplerespec_dfn@2Dpoke" -> "SPEC_examplerespec_dom@2Dgizmo":"SPEC_examplerespec_dom@2Dgizmo@2Dpoke" [style=solid arrowhead=normal id=Gide4]
+}

@@ -3395,6 +3395,15 @@ h2.sp-called-heading {
   font-weight: normal;
   font-size: 0.9em;
 }
+/* (A section of steps another spec's hook into the algorithm runs.) */
+.sp-called-hook {
+  padding: 0 0.45em;
+  border: 1px dashed color-mix(in srgb, currentColor 45%, transparent);
+  border-radius: 0.8em;
+  font-size: 0.7em;
+  font-weight: normal;
+  vertical-align: 0.15em;
+}
 .sp-called-link {
   margin-inline-start: 0.15em;
   text-decoration: none;
@@ -6186,6 +6195,11 @@ g.edge.hovered-in-edge path.interactive-graph-edge-colored {
 }
 .interactive-graph-edge-ipc {
   stroke-dasharray: 2px, 3px;
+}
+/* (From a web spec's steps to those another spec's hook into them runs; see
+   the tools' `Callee::hook`.) */
+.interactive-graph-edge-hook {
+  stroke-dasharray: 4 3;
 }
 
 .interactive-graph-edge-head {

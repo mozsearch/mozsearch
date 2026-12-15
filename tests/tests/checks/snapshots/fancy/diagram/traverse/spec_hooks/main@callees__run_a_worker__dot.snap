@@ -1,0 +1,12 @@
+---
+source: src/bin/test-index.rs
+expression: "&fb.contents"
+input_file: inputs/fancy/diagram/traverse/spec_hooks/callees__run_a_worker__dot
+---
+digraph g {
+  graph[fontname="Courier New" fontsize=12 compound=true]
+  node[shape=box fontname="Courier New" fontsize=10]
+  "SPEC_bindingtest_dfn@2Dreset@2Dthe@2Dbinding@2Dtest"[id=Gidn1 label=<bindingtest reset the binding test> class="diagram-depth-1"]
+  "SPEC_examplerespec_dfn@2Drun@2Da@2Dworker"[id=Gidn0 label=<examplerespec run a worker> class="diagram-depth-0"]
+  "SPEC_examplerespec_dfn@2Drun@2Da@2Dworker" -> "SPEC_bindingtest_dfn@2Dreset@2Dthe@2Dbinding@2Dtest" [style=dashed arrowhead=dot id=Gide0]
+}

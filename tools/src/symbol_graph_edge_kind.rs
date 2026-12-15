@@ -16,4 +16,7 @@ pub enum EdgeKind {
     /// later (crossref's "lambda:async"; see `cmd_traverse::fold_lambdas`):
     /// dashed line, empty arrow ("empty").
     Later,
+    /// From a web spec's steps to steps another spec's hook into them runs
+    /// when they run (see `Callee::hook`): dashed line, dot arrow ("dot").
+    Hook,
 }

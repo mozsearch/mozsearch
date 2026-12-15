@@ -985,51 +985,160 @@ input_file: inputs/analysis/specs/respec__json
     "contextsym": "SPEC_examplerespec_poking"
   },
   {
-    "loc": "00059:0-26",
+    "loc": "00059:0-9",
+    "source": 1,
+    "syntax": "def",
+    "pretty": "section examplerespec Workers",
+    "sym": "SPEC_examplerespec_workers"
+  },
+  {
+    "loc": "00059:0-9",
+    "target": 1,
+    "kind": "def",
+    "pretty": "examplerespec Workers",
+    "sym": "SPEC_examplerespec_workers",
+    "context": "Poking",
+    "contextsym": "SPEC_examplerespec_poking"
+  },
+  {
+    "loc": "00060:6-13",
+    "source": 1,
+    "syntax": "def",
+    "pretty": "section examplerespec Workers",
+    "sym": "SPEC_examplerespec_x4@2Dworkers"
+  },
+  {
+    "loc": "00060:6-13",
+    "target": 1,
+    "kind": "def",
+    "pretty": "examplerespec Workers",
+    "sym": "SPEC_examplerespec_x4@2Dworkers",
+    "context": "Workers",
+    "contextsym": "SPEC_examplerespec_workers"
+  },
+  {
+    "loc": "00061:13-25",
+    "source": 1,
+    "syntax": "def",
+    "pretty": "dfn examplerespec run a worker",
+    "sym": "SPEC_examplerespec_dfn@2Drun@2Da@2Dworker"
+  },
+  {
+    "loc": "00061:13-25",
+    "target": 1,
+    "kind": "def",
+    "pretty": "examplerespec run a worker",
+    "sym": "SPEC_examplerespec_dfn@2Drun@2Da@2Dworker",
+    "context": "run a worker",
+    "contextsym": "SPEC_examplerespec_dfn@2Drun@2Da@2Dworker"
+  },
+  {
+    "loc": "00061:13-25",
+    "structured": 1,
+    "pretty": "examplerespec run a worker",
+    "sym": "SPEC_examplerespec_dfn@2Drun@2Da@2Dworker",
+    "kind": "specAlgorithm",
+    "implKind": "spec",
+    "rendered": "https://example.github.io/respec/#dfn-run-a-worker"
+  },
+  {
+    "loc": "00065:13-31",
+    "source": 1,
+    "syntax": "def",
+    "pretty": "dfn examplerespec terminate a worker",
+    "sym": "SPEC_examplerespec_dfn@2Dterminate@2Da@2Dworker"
+  },
+  {
+    "loc": "00065:13-31",
+    "target": 1,
+    "kind": "def",
+    "pretty": "examplerespec terminate a worker",
+    "sym": "SPEC_examplerespec_dfn@2Dterminate@2Da@2Dworker",
+    "context": "terminate a worker",
+    "contextsym": "SPEC_examplerespec_dfn@2Dterminate@2Da@2Dworker"
+  },
+  {
+    "loc": "00065:13-31",
+    "structured": 1,
+    "pretty": "examplerespec terminate a worker",
+    "sym": "SPEC_examplerespec_dfn@2Dterminate@2Da@2Dworker",
+    "kind": "specAlgorithm",
+    "implKind": "spec",
+    "rendered": "https://example.github.io/respec/#dfn-terminate-a-worker"
+  },
+  {
+    "loc": "00070:0-26",
     "source": 1,
     "syntax": "def",
     "pretty": "section examplerespec Conformance",
     "sym": "SPEC_examplerespec_conformance"
   },
   {
-    "loc": "00059:0-26",
+    "loc": "00070:0-26",
     "target": 1,
     "kind": "def",
     "pretty": "examplerespec Conformance",
     "sym": "SPEC_examplerespec_conformance",
-    "context": "Poking",
-    "contextsym": "SPEC_examplerespec_poking"
+    "context": "Workers",
+    "contextsym": "SPEC_examplerespec_workers"
   },
   {
-    "loc": "00060:0-26",
+    "loc": "00071:0-26",
     "source": 1,
     "syntax": "def",
     "pretty": "section examplerespec Acknowledgements",
     "sym": "SPEC_examplerespec_acknowledgements"
   },
   {
-    "loc": "00060:0-26",
+    "loc": "00071:0-26",
     "target": 1,
     "kind": "def",
     "pretty": "examplerespec Acknowledgements",
     "sym": "SPEC_examplerespec_acknowledgements",
-    "context": "Poking",
-    "contextsym": "SPEC_examplerespec_poking"
+    "context": "Workers",
+    "contextsym": "SPEC_examplerespec_workers"
   },
   {
-    "loc": "00061:6-22",
+    "loc": "00072:6-22",
     "source": 1,
     "syntax": "def",
     "pretty": "section examplerespec Acknowledgements",
     "sym": "SPEC_examplerespec_a@2Dacknowledgements"
   },
   {
-    "loc": "00061:6-22",
+    "loc": "00072:6-22",
     "target": 1,
     "kind": "def",
     "pretty": "examplerespec Acknowledgements",
     "sym": "SPEC_examplerespec_a@2Dacknowledgements",
     "context": "Acknowledgements",
     "contextsym": "SPEC_examplerespec_acknowledgements"
+  },
+  {
+    "loc": "00053:0",
+    "structured": 1,
+    "supplement": true,
+    "sym": "SPEC_examplerespec_dfn@2Dpoke",
+    "hookedBy": [
+      "SPEC_bindingtest_dfn@2Dreset@2Dthe@2Dbinding@2Dtest"
+    ]
+  },
+  {
+    "loc": "00061:0",
+    "structured": 1,
+    "supplement": true,
+    "sym": "SPEC_examplerespec_dfn@2Drun@2Da@2Dworker",
+    "hookedBy": [
+      "SPEC_bindingtest_dfn@2Dreset@2Dthe@2Dbinding@2Dtest"
+    ]
+  },
+  {
+    "loc": "00065:0",
+    "structured": 1,
+    "supplement": true,
+    "sym": "SPEC_examplerespec_dfn@2Dterminate@2Da@2Dworker",
+    "hookedBy": [
+      "SPEC_bindingtest_dfn@2Dreset@2Dthe@2Dbinding@2Dtest"
+    ]
   }
 ]

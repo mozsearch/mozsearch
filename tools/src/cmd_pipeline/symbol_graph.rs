@@ -292,10 +292,28 @@ impl DerivedSymbolInfo {
     }
 
     pub fn is_callable(&self) -> bool {
-        match self.get_structured().map(|meta| meta.kind) {
-            Some(sem_kind) => semantic_kind_is_callable(&sem_kind),
+        match self.get_structured() {
+            // (Or steps other specs hook into, which run theirs, ex: HTML's
+            // "unloading document cleanup steps", a definition, which its
+            // algorithms run; see `Callee::hook`.)
+            Some(meta) => semantic_kind_is_callable(&meta.kind) || self.is_hooked(),
             _ => false,
         }
+    }
+
+    /// Whether other web specs' hooks into it run steps when it runs (its
+    /// `hookedBy`; see `Callee::hook`).
+    pub fn is_hooked(&self) -> bool {
+        self.get_structured()
+            .is_some_and(|meta| meta.extra.contains_key("hookedBy"))
+    }
+
+    /// Whether a hook into it runs `sym`'s steps (see `is_hooked`).
+    pub fn is_hooked_by(&self, sym: &str) -> bool {
+        self.get_structured()
+            .and_then(|meta| meta.extra.get("hookedBy"))
+            .and_then(|syms| syms.as_array())
+            .is_some_and(|syms| syms.iter().any(|hooked| hooked.as_str() == Some(sym)))
     }
 
     /// Whether it's an IPDL union's variant's enumerator (its `Type`'s
@@ -2190,6 +2208,7 @@ impl HierarchicalNode {
                     EdgeKind::IPC => ("dotted", "arrowhead", "vee"),
                     EdgeKind::CrossLanguage => ("solid", "arrowhead", "lnormal"),
                     EdgeKind::Later => ("dashed", "arrowhead", "empty"),
+                    EdgeKind::Hook => ("dashed", "arrowhead", "dot"),
                 };
 
                 let mut maybe_edge =

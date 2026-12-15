@@ -4076,6 +4076,13 @@ fn write_crossref_and_jumpref_thread(
         }
         if let Some(callee_syms) = callees_table.get(id) {
             let mut callees = Vec::new();
+            // (The steps other specs' hooks into it run; see `Callee::hook`.)
+            let hooked_by: Vec<&str> = meta_table
+                .get(id)
+                .and_then(|meta| meta.extra.get("hookedBy"))
+                .and_then(|syms| syms.as_array())
+                .map(|syms| syms.iter().filter_map(|sym| sym.as_str()).collect())
+                .unwrap_or_default();
             for (callee_sym, (call_path, call_lines, only_cites)) in callee_syms {
                 let Some(meta) = meta_table.get(callee_sym) else {
                     continue;
@@ -4096,6 +4103,7 @@ fn write_crossref_and_jumpref_thread(
                     jump: format!("{}#{}", call_path, call_lines.iter().join(",")),
                     tree: None,
                     implements: *only_cites,
+                    hook: !*only_cites && hooked_by.contains(&callee_sym.as_str()),
                 };
                 callees.push(callee);
             }

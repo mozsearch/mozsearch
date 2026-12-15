@@ -2143,6 +2143,15 @@ class Graph {
           headPath += `L ${headPos.x} ${headPos.y + 4 * dy}`;
           headPath += `L ${headPos.x + 3} ${headPos.y + 8 * dy}`;
           break;
+
+        // (To the steps a web spec's hook runs; see the tools'
+        // `Callee::hook`.)
+        case "hook":
+          // dot
+          headPath += `M ${headPos.x - 3.5} ${headPos.y + 3.5 * dy}`;
+          headPath += `a 3.5 3.5 0 1 0 7 0`;
+          headPath += `a 3.5 3.5 0 1 0 -7 0`;
+          break;
       }
 
       headPath += `Z`;

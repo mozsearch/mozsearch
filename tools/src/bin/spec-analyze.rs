@@ -554,6 +554,31 @@ fn main() {
     if let Some(path) = &extensions_out {
         let mut found = extensions::resolve(&extension_candidates, &extension_defs);
         let patches = found.len();
+        // (The hooks are their targets' calls of the steps they run, for
+        // diagrams; see `extensions::hook_edges`.)
+        let (edges, targets) = extensions::hook_edges(&found);
+        let mut amended = 0;
+        for (file, edges) in &edges {
+            let analysis_path = out_root.join(file);
+            let Ok(existing) = std::fs::read_to_string(&analysis_path) else {
+                continue;
+            };
+            let (lines, changed) = extensions::add_hook_contexts(&existing, edges);
+            if changed > 0 {
+                match std::fs::write(&analysis_path, lines) {
+                    Ok(()) => amended += changed,
+                    Err(e) => eprintln!("spec-analyze: {}: {}", analysis_path.display(), e),
+                }
+            }
+        }
+        for (file, records) in extensions::hook_supplements(&targets, &extension_defs) {
+            write_records_to(out_root, out_root, &file, records);
+        }
+        println!(
+            "Hooks' edges: {} uses of the steps hooks run, into {} definitions",
+            amended,
+            targets.len()
+        );
         found.extend(extensions::member_extensions(&idl_index, &extension_defs));
         match serde_json::to_string(&found) {
             Ok(text) => match std::fs::write(path, text) {
