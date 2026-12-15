@@ -73,7 +73,9 @@ window.SpecExtensions = (function () {
     } else if (info.kind == "patch") {
       what.textContent = `patches ${name}${info.step ? `, ${info.step}` : ""}:`;
     } else {
-      what.textContent = `hooks into ${name}:`;
+      // (ex: "hooks into run a worker, when its event loop is destroyed (its
+      // agent terminates):", for a hook into an agent's termination.)
+      what.textContent = `hooks into ${name}${info.step ? `, ${info.step}` : ""}:`;
     }
     header.append(spec, " ", what);
     element.append(header);

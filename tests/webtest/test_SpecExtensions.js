@@ -6,8 +6,9 @@
 // fixture tests/tests/files/specs/bindings/ adds a member to the ReSpec
 // fixture's (tests/tests/files/specs/respec/) Gizmo interface (its `partial
 // interface Gizmo`), patches its poke algorithm ("Add the following step to the
-// poke algorithm, after step 1:"), and hooks into it ("Whenever the poke steps
-// run for a gizmo, ...").  Their notes after the definitions show their cards
+// poke algorithm, after step 1:"), hooks into it ("Whenever the poke steps
+// run for a gizmo, ..."), and into an agent's termination ("When an agent
+// terminates, ...").  Their notes after the definitions show their cards
 // beside the page, in the column of the pull requests' changes in the view
 // with them (see side-cards.js's `SpecSideColumn`).
 
@@ -88,6 +89,28 @@ add_task(async function test_SpecExtensionNotes() {
   poke.click();
   await waitForCondition(() => !doc().querySelector(".sp-side-view"), "The column goes with the last cards");
   ok(!doc().querySelector(".sp-pr-column, .sp-pr-space"), "with the spaces beside it");
+});
+
+// A hook into an agent's termination (the bindings fixture's "When an agent
+// terminates, ...") is a hook into the worker algorithms ("run a worker" and
+// "terminate a worker", the ReSpec fixture's here, HTML's in the forest).
+add_task(async function test_SpecExtensionAgentTermination() {
+  const RUN = "SPEC_examplerespec_dfn@2Drun@2Da@2Dworker";
+  const TERMINATE = "SPEC_examplerespec_dfn@2Dterminate@2Da@2Dworker";
+  await TestUtils.loadPath("/tests/rendered/specs/respec/index.html");
+  await waitForCondition(() => note(RUN) && note(TERMINATE), "The worker algorithms' notes are added");
+  is(note(RUN).textContent, "1 hook, from bindingtest", "Run a worker's note says another spec hooks into it");
+  is(note(TERMINATE).textContent, "1 hook, from bindingtest", "and terminate a worker's");
+  note(RUN).click();
+  await waitForCondition(() => cardsOf(RUN).length, "The note shows its card");
+  const [hook] = cardsOf(RUN);
+  is(hook.querySelector(".sp-ext-what").textContent,
+     "hooks into run a worker, when its event loop is destroyed (its agent terminates):",
+     "Its card says when it runs");
+  ok(hook.querySelector(".sp-pr-card-body").textContent.includes("When an agent terminates"),
+     "with its paragraph");
+  note(RUN).click();
+  await waitForCondition(() => !doc().querySelector(".sp-side-view"), "Clicking the note again hides it");
 });
 
 // In the view of a spec's pull requests' changes, the notes' cards go in the

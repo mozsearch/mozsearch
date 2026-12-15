@@ -12,7 +12,12 @@
 //!   invoked/... , [their own steps]" (ex: web-locks' "Whenever the
 //!   [=unloading document cleanup steps=] run with a [=/document=],
 //!   [=terminate remaining locks and requests=] with its [=/agent=]."), whose
-//!   other spec's steps come before the clause's comma, and their own after.
+//!   other spec's steps come before the clause's comma, and their own after;
+//! - hooks into an agent's termination (web-locks' "When an [=/agent=]
+//!   terminates, ..."), which for a worker is when its event loop is
+//!   destroyed: hooks into HTML's "run a worker" and "terminate a worker"
+//!   (asuth, 2026-12-15: "It's okay for this to be a very specialized thing
+//!   for agents, but it's important for workers in particular").
 //!
 //! spec-analyze finds each file's candidate paragraphs as it analyzes it
 //! (`candidates`, by their text and their links, from its records), and once
@@ -76,13 +81,41 @@ lazy_static! {
         r"(?i)\brun (?:the following|these|this|this new|the following new)\s+(?:new\s+)?(?:steps?|substeps?)\b"
     )
     .unwrap();
+    /// A hook into an agent's termination, which for workers is when their
+    /// event loops are destroyed (asuth, 2026-12-15: "important for workers
+    /// in particular"): ex: web-locks' "When an [=/agent=] terminates, ...",
+    /// webdriver-bidi's "Whenever a [=worker event loop=] |event loop| is
+    /// destroyed, ...".  (Not a user agent's.)
+    static ref AGENT_TERMINATES: Regex = Regex::new(
+        r"(?i)^(?:When|Whenever|Upon|Once|Each time|Every time|After)\s+(?:an?|the|any|each|its)\s+(?:(?:dedicated|shared)\s+)?(?:agent|worker(?:'s)?(?:\s+event loop)?)\b[^,.:;]{0,80}?\b(?:terminates|is terminated|gets terminated|is destroyed|is shut down|shuts down)\b"
+    )
+    .unwrap();
+    /// A line starting a list (of a hook's steps, after its paragraph's
+    /// colon).
+    static ref LIST_START: Regex =
+        Regex::new(r"^\s*(?:[0-9]+\.\s|\*\s|-\s|<ol\b|<ul\b|<li\b)").unwrap();
 }
+
+/// The algorithms of a worker's agent's termination (see `AGENT_TERMINATES`),
+/// by their names, preferably HTML's, which hooks into it hook into, and
+/// where (their cards' and diagrams' `step`): "run a worker", whose event
+/// loop's destruction ends its agent (as the worker closes, or is
+/// terminated), and "terminate a worker".
+const WORKER_TERMINATION: &[(&str, &str)] = &[
+    (
+        "run a worker",
+        "when its event loop is destroyed (its agent terminates)",
+    ),
+    ("terminate a worker", "when the worker's agent terminates"),
+];
 
 /// A paragraph which may extend another spec (see `candidates`): its spec,
 /// file, lines, text, where its text starts, the positions of its first
 /// comma (a hook's clause's end) and colon (a patch instruction's end), but
 /// those in markup (see `first_in_text`), whether its action is steps of its
-/// own without a link (see `RUN_STEPS`), and its links' targets, in order.
+/// own without a link (see `RUN_STEPS`; or a list of steps after its colon),
+/// whether it hooks into an agent's termination (see `AGENT_TERMINATES`),
+/// and its links' targets, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Candidate {
     pub spec: String,
@@ -94,6 +127,7 @@ pub struct Candidate {
     pub comma: Option<(u32, u32)>,
     pub colon: Option<(u32, u32)>,
     pub runs_steps: bool,
+    pub agent_terminates: bool,
     pub links: Vec<(u32, u32, String)>,
 }
 
@@ -278,16 +312,24 @@ pub fn candidates(spec: &str, path: &str, source: &str, records: &[Record]) -> V
         blocks.push((s, lines.len()));
     }
     let mut out = vec![];
-    for (first, end) in blocks {
+    for (k, &(first, end)) in blocks.iter().enumerate() {
         if NOT_PROSE.is_match(lines[first]) {
             continue;
         }
         let raw = lines[first..end].join("\n");
         let text = plain(&raw);
         let patch = PATCH.is_match(&text) || PATCH_AT.is_match(&text);
-        if !patch && !HOOK.is_match(&text) {
+        let agent_terminates = !patch && AGENT_TERMINATES.is_match(&text);
+        if !patch && !agent_terminates && !HOOK.is_match(&text) {
             continue;
         }
+        // (A hook whose paragraph ends with a colon and is followed by a list
+        // acts by those steps: ex: webdriver-bidi's "Whenever a [=worker
+        // event loop=] |event loop| is destroyed, ...:".)
+        let steps_follow = text.ends_with(':')
+            && blocks
+                .get(k + 1)
+                .is_some_and(|&(next, _)| LIST_START.is_match(lines[next]));
         let mut links = vec![];
         let (comma, start) = first_in_text(&lines, first, end, &[',']);
         let (colon, _) = first_in_text(&lines, first, end, &[':']);
@@ -310,9 +352,10 @@ pub fn candidates(spec: &str, path: &str, source: &str, records: &[Record]) -> V
             text.push('…');
         }
         // (Whether its action, after the clause, runs steps of its own.)
-        let runs_steps = text
-            .split_once(", ")
-            .is_some_and(|(_, action)| RUN_STEPS.is_match(action));
+        let runs_steps = steps_follow
+            || text
+                .split_once(", ")
+                .is_some_and(|(_, action)| RUN_STEPS.is_match(action));
         out.push(Candidate {
             spec: spec.to_string(),
             path: path.to_string(),
@@ -323,6 +366,7 @@ pub fn candidates(spec: &str, path: &str, source: &str, records: &[Record]) -> V
             comma,
             colon,
             runs_steps,
+            agent_terminates,
             links,
         });
     }
@@ -381,6 +425,25 @@ impl Definitions {
             || pretty.ends_with(" hook")
             || pretty.ends_with(" hooks")
     }
+
+    /// The steps named `name` (their pretty names', after their specs'),
+    /// HTML's, or else the first of another spec's, by symbol.
+    fn named_steps(&self, name: &str) -> Option<String> {
+        let suffix = format!(" {}", name);
+        let mut found: Vec<&String> = self
+            .meta
+            .iter()
+            .filter(|(sym, (_, pretty, _))| pretty.ends_with(&suffix) && self.is_steps(sym))
+            .filter(|(sym, (_, pretty, _))| {
+                // (Its spec's shortname, then the name.)
+                let spec = &pretty[..pretty.len() - suffix.len()];
+                sym.starts_with(&spec_prefix(spec))
+            })
+            .map(|(sym, _)| sym)
+            .collect();
+        found.sort_by_key(|sym| (!sym.starts_with(&spec_prefix("html")), sym.to_string()));
+        found.first().map(|sym| sym.to_string())
+    }
 }
 
 /// The prefix of a spec's symbols (`SPEC_<shortname>_`).
@@ -397,11 +460,53 @@ fn spec_prefix(spec: &str) -> String {
 /// algorithm to ...", which runs DOM's "add", rather than patching it).
 pub fn resolve(candidates: &[Candidate], definitions: &Definitions) -> Vec<Extension> {
     let mut out = vec![];
+    // (The algorithms of a worker's agent's termination, if the specs have
+    // them.)
+    let worker_termination: Vec<(String, &str)> = WORKER_TERMINATION
+        .iter()
+        .filter_map(|(name, step)| Some((definitions.named_steps(name)?, *step)))
+        .collect();
     for c in candidates {
         let own = spec_prefix(&c.spec);
         let other_steps = |link: &&(u32, u32, String)| {
             !link.2.starts_with(&own) && definitions.is_steps(&link.2) && (link.0, link.1) > c.start
         };
+        // A hook into an agent's termination hooks into the algorithms of a
+        // worker's (but its own spec's).
+        if c.agent_terminates {
+            let Some(comma) = c.comma else {
+                continue;
+            };
+            let acts = c.runs_steps
+                || c.links.iter().any(|link| {
+                    (link.0, link.1) > comma
+                        && link.2.starts_with(&own)
+                        && definitions.is_steps(&link.2)
+                });
+            if !acts {
+                continue;
+            }
+            for (target, step) in &worker_termination {
+                let Some(target_path) = definitions.files.get(target) else {
+                    continue;
+                };
+                if target.starts_with(&own) {
+                    continue;
+                }
+                out.push(Extension {
+                    target: target.clone(),
+                    target_path: target_path.clone(),
+                    kind: ExtensionKind::Hook,
+                    spec: c.spec.clone(),
+                    path: c.path.clone(),
+                    line: c.line,
+                    text: c.text.clone(),
+                    step: Some(step.to_string()),
+                    members: vec![],
+                });
+            }
+            continue;
+        }
         let target = if c.patch {
             let before =
                 |link: &&(u32, u32, String)| c.colon.is_none_or(|colon| (link.0, link.1) < colon);
@@ -659,6 +764,120 @@ When nothing links, nothing happens.
                 ),
             ]
         );
+    }
+
+    /// Hooks into an agent's termination: web-locks' (acting by its own
+    /// algorithm's link) and webdriver-bidi's (by the list of steps after its
+    /// colon) hook into HTML's worker termination algorithms (not another
+    /// spec's of the same names), and a user agent's termination isn't one.
+    #[test]
+    fn test_agent_terminates() {
+        let source = "\
+When an [=/agent=] terminates, [=terminate remaining locks and requests=] with the agent.
+
+Whenever a [=worker event loop=] |event loop| is destroyed, either because the
+worker comes to the end of its lifecycle, or prematurely via the [=terminate a
+worker=] algorithm:
+
+1. Let |realm| be its realm.
+
+When the user agent terminates, [=terminate remaining locks and requests=] with every agent.
+";
+        let records = vec![
+            use_at(1, 8, "SPEC_ecmascript_sec@2Dagents"),
+            use_at(1, 31, "SPEC_spec@2Da_terminate"),
+            use_at(3, 11, "SPEC_html_worker@2Devent@2Dloop"),
+            use_at(4, 63, "SPEC_html_terminate@2Da@2Dworker"),
+            use_at(9, 28, "SPEC_spec@2Da_terminate"),
+        ];
+        let found = candidates("spec-a", "spec-a/index.bs", source, &records);
+        let summary: Vec<(u32, bool, bool)> = found
+            .iter()
+            .map(|c| (c.line, c.agent_terminates, c.runs_steps))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![(1, true, false), (3, true, true), (9, false, false)]
+        );
+
+        let mut definitions = Definitions::default();
+        definitions.add(
+            "html/source",
+            &[
+                structured(
+                    "SPEC_html_run@2Da@2Dworker",
+                    "specAlgorithm",
+                    "html run a worker",
+                    false,
+                ),
+                structured(
+                    "SPEC_html_terminate@2Da@2Dworker",
+                    "specAlgorithm",
+                    "html terminate a worker",
+                    false,
+                ),
+                structured(
+                    "SPEC_html_worker@2Devent@2Dloop",
+                    "specDfn",
+                    "html worker event loop",
+                    false,
+                ),
+                def(10, "SPEC_html_run@2Da@2Dworker"),
+                def(20, "SPEC_html_terminate@2Da@2Dworker"),
+            ],
+        );
+        definitions.add(
+            "other/index.bs",
+            &[
+                structured(
+                    "SPEC_other_run@2Da@2Dworker",
+                    "specAlgorithm",
+                    "other run a worker",
+                    false,
+                ),
+                def(5, "SPEC_other_run@2Da@2Dworker"),
+            ],
+        );
+        definitions.add(
+            "spec-a/index.bs",
+            &[structured(
+                "SPEC_spec@2Da_terminate",
+                "specAlgorithm",
+                "spec-a terminate remaining locks and requests",
+                false,
+            )],
+        );
+        let extensions = resolve(&found, &definitions);
+        let summary: Vec<(u32, &str, Option<&str>)> = extensions
+            .iter()
+            .map(|e| (e.line, e.target.as_str(), e.step.as_deref()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (
+                    1,
+                    "SPEC_html_run@2Da@2Dworker",
+                    Some("when its event loop is destroyed (its agent terminates)")
+                ),
+                (
+                    1,
+                    "SPEC_html_terminate@2Da@2Dworker",
+                    Some("when the worker's agent terminates")
+                ),
+                (
+                    3,
+                    "SPEC_html_run@2Da@2Dworker",
+                    Some("when its event loop is destroyed (its agent terminates)")
+                ),
+                (
+                    3,
+                    "SPEC_html_terminate@2Da@2Dworker",
+                    Some("when the worker's agent terminates")
+                ),
+            ]
+        );
+        assert!(extensions.iter().all(|e| e.kind == ExtensionKind::Hook));
     }
 
     /// Other specs' members, by the definition and spec (not the definition's

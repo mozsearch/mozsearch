@@ -8,7 +8,8 @@
      implementation the test tree has, and BindingTest's constructor's
      overloads, which are candidates, for a search.  It extends the ReSpec
      fixture's spec (see tools/src/spec_analyze/extensions.rs): a member of
-     its Gizmo, a patch of its poke algorithm, and a hook into it. -->
+     its Gizmo, a patch of its poke algorithm, a hook into it, and a hook into
+     an agent's termination, which is into its worker algorithms. -->
 <title>Binding Test</title>
 <script class="remove">
 var respecConfig = { shortName: "bindingtest", specStatus: "ED" };
@@ -57,6 +58,8 @@ var respecConfig = { shortName: "bindingtest", specStatus: "ED" };
   </ol>
 
   <p>Whenever the <a data-cite="examplerespec#dfn-poke">poke</a> steps run for a gizmo, <a>reset the binding test</a> for it.</p>
+
+  <p>When an agent terminates, <a>reset the binding test</a> for its gizmos.</p>
 </section>
 <section id="conformance"></section>
 </body>

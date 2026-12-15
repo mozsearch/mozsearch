@@ -187,7 +187,7 @@ add_task(async function test_RenderedRespec() {
   ok(doc().classList.contains("rendered-spec"), "The page is a rendered spec");
   is(doc().querySelector("h2#x1-introduction .sp-secno")?.textContent, "1.",
      "Headings have ReSpec's numbers and ids");
-  ok(doc().querySelector("#conformance h2#x4-conformance"),
+  ok(doc().querySelector("#conformance h2#x5-conformance"),
      "and so do the headings ReSpec generates");
   ok(doc().querySelector("dfn#dfn-gizmo"), "Definitions have ReSpec's ids");
   ok(doc().querySelector("pre dfn#dom-gizmooptions"), "and so do IDL blocks'");
