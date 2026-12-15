@@ -738,8 +738,12 @@ add_task(async function test_TryReviewRemovedFileSummary() {
   // are a removal's; see the tools' `LaterGroup::intact`.)
   const added = doc().querySelector('#tr-patch-1 .tr-file[data-path="cogs.cpp"]');
   const removal = added?.querySelector(".tr-later-group.tr-later-removed");
-  ok(removal?.textContent.includes("Removed in patch 3 as shown above") && !removal.querySelector(".then-now"),
-     `Patch 1's cogs.cpp says patch 3 removes its lines as it shows them (${removal?.textContent})`);
+  ok(removal?.textContent.includes("Removed in patch 3 Remove gears.cpp and cogs.cpp as shown above") && !removal.querySelector(".then-now"),
+     `Patch 1's cogs.cpp says patch 3 removes its lines as it shows them, by its label (${removal?.textContent})`);
+  // (Its label, its summary in full on hover; see the tools' `patch_labels`.)
+  const label = removal?.querySelector("q.tr-patch-label");
+  ok(label && label.title.length >= label.textContent.length,
+     `with patch 3's label, and its summary on hover (${label?.title})`);
   ok(added?.querySelector(".now-code .tr-line.tr-later.tr-later-removed"), "and its lines' bars say so");
   ok(!added?.querySelector(".tr-later-group:not(.tr-later-removed)"), "rather than that it changes them");
 });

@@ -272,7 +272,8 @@ impl MaybeFacetGroup {
 /// or leave out their items, as checkboxes (`toggles`), rather than showing
 /// only them, and which it leaves out at first (`default_excluded`), unless
 /// the page's URL says otherwise (ex: `/query/`'s results' relations; see
-/// facets.js).
+/// facets.js).  And whether it's collapsed at first, behind its label, with
+/// all of its values in their order (`collapsed`; see `FacetView::collapsed`).
 #[derive(Serialize)]
 pub struct FacetView {
     pub key: &'static str,
@@ -283,6 +284,8 @@ pub struct FacetView {
     pub actions: Vec<FacetAction>,
     pub toggles: bool,
     pub default_excluded: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub collapsed: bool,
 }
 
 /// A link beside a facet's label (see `FacetView::actions`): its text, its
@@ -310,6 +313,26 @@ impl FacetView {
     /// values, nested in others, isn't.
     pub fn new(key: &'static str, label: String, values: Vec<FacetValueView>) -> FacetView {
         FacetView::with_expanded(key, label, values, &[])
+    }
+
+    /// A facet collapsed at first, behind its label (which shows how many
+    /// values it has), with all of its values, in their order, none elided:
+    /// ex: a review's Patch facet, whose values are its patches' labels,
+    /// which would take up much of the bar, and are in their stack's order
+    /// (see `try_review::view_facets`).
+    pub fn collapsed(key: &'static str, label: String, values: Vec<FacetValueView>) -> FacetView {
+        let nested = values.iter().any(|value| !value.values.is_empty());
+        FacetView {
+            key,
+            label,
+            values,
+            nested,
+            more: 0,
+            actions: vec![],
+            toggles: false,
+            default_excluded: vec![],
+            collapsed: true,
+        }
     }
 
     /// `FacetView::new`, but with the nested values of the values named by
@@ -414,6 +437,7 @@ impl FacetView {
             actions: vec![],
             toggles: false,
             default_excluded: vec![],
+            collapsed: false,
         }
     }
 }

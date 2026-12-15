@@ -4479,6 +4479,19 @@ html:not(.lens-changes) .query-recency {
   font-weight: bold;
   min-width: 6em;
 }
+/* A collapsed facet (see facet_bar.liquid): its label is a button showing
+   its values. */
+.facet-collapse-toggle {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.facet[data-collapsed] > :is(.facet-value-group, .facet-more) {
+  display: none;
+}
 .facet-value-group,
 .facet-nested {
   display: inline-flex;

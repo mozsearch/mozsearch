@@ -479,8 +479,22 @@
     more.textContent = shown ? "fewer" : `${more.dataset.more} more`;
   }
 
-  // Show a value, if it's elided or in collapsed values.
+  // Collapse or expand a collapsed facet (see facet_bar.liquid), whose label
+  // is a button showing its values.
+  function setCollapsed(facet, collapsed) {
+    facet.toggleAttribute("data-collapsed", collapsed);
+    const toggle = facet.querySelector(".facet-collapse-toggle");
+    toggle?.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    toggle?.querySelector(".facet-toggle-icon")?.classList.toggle("expanded", !collapsed);
+  }
+
+  // Show a value, if it's elided or in collapsed values (or in a collapsed
+  // facet).
   function reveal(button) {
+    const collapsedFacet = button.closest(".facet[data-collapsed]");
+    if (collapsedFacet) {
+      setCollapsed(collapsedFacet, false);
+    }
     for (let group = button.closest(".facet-value-group"); group;
          group = group.parentElement.closest(".facet-value-group")) {
       group.hidden = false;
@@ -500,6 +514,12 @@
   }
 
   bar.addEventListener("click", event => {
+    const collapseToggle = event.target.closest(".facet-collapse-toggle");
+    if (collapseToggle) {
+      setCollapsed(collapseToggle.closest(".facet"),
+                    collapseToggle.getAttribute("aria-expanded") == "true");
+      return;
+    }
     const expand = event.target.closest(".facet-expand");
     const more = event.target.closest(".facet-more");
     const all = event.target.closest(".facet-expand-all, .facet-collapse-all");

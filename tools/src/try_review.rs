@@ -367,6 +367,8 @@ pub struct LaterChange {
 pub struct LaterGroup {
     pub patch: usize,
     pub summary: String,
+    /// The patch's label (see `patch_labels`), which its heading shows.
+    pub label: String,
     /// Whether that patch is a backout, which its heading says (asuth,
     /// 2026-12-13: a later backout's removal looked like the patch's own).
     pub backout: bool,
@@ -1250,6 +1252,155 @@ fn reland_key(summary: &str) -> String {
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The most characters of a patch's label (see `patch_labels`), past which
+/// it's cut short (at a clause's end, or else a word's).
+const PATCH_LABEL_CHARS: usize = 72;
+
+/// Short labels of a stack's patches, from their commits' summaries (in
+/// order), for the review's notes of a patch ("Changed in patch 4 “...”") and
+/// its Patch facet, rather than their bare numbers, with the summaries in
+/// full on hover (asuth, 2026-12-15: "distill a useful 'concise' label for the
+/// patches that can provide more context than the patch number").  Without
+/// what's boilerplate: a leading bug number ("Bug 1416384 - "), part numbers
+/// ("Part 2a: ", "(part 1/3)"), trailing reviewers, approvals and flags
+/// (", r=smaug", " a=me", " DONTBUILD"), and bug numbers in parentheses (a
+/// backout's "(bug 1416384)"); and, if there's more than one patch, the words
+/// all of them begin with, up to a clause's end (ex: the bug's summary, which
+/// Mozilla's patches often repeat, "Implement the Foo API, part 1: add the
+/// IDL"), or end with, from a parenthesis or dash on.  Cut short at
+/// `PATCH_LABEL_CHARS`.  A summary which is all boilerplate keeps its own
+/// words, without its bug number (or nothing, if it has none, for "Patch N").
+pub fn patch_labels(summaries: &[&str]) -> Vec<String> {
+    lazy_static! {
+        static ref BUG: regex::Regex = regex::Regex::new(
+            r"(?i)^\s*\[?bugs?\s*#?\d+(?:\s*(?:,|and|&|/)\s*(?:bug\s*)?#?\d+)*\]?\s*[-–—:,.;]*\s*"
+        )
+        .unwrap();
+        static ref PART: regex::Regex = regex::Regex::new(
+            r"(?i)^part\s+\d+[a-z]?(?:\s*(?:/|of)\s*\d+)?\s*[:.)\-–—,]*\s*"
+        )
+        .unwrap();
+        static ref PART_ANYWHERE: regex::Regex = regex::Regex::new(
+            r"(?i)\s*[(\[]part\s+\d+[a-z]?(?:\s*(?:/|of)\s*\d+)?[)\]]"
+        )
+        .unwrap();
+        static ref BUG_REFS: regex::Regex = regex::Regex::new(
+            r"(?i)\s*\(bugs?\s*\d+(?:\s*(?:,|and|&)\s*(?:bug\s*)?\d+)*\)"
+        )
+        .unwrap();
+        static ref FLAG: regex::Regex = regex::Regex::new(
+            r"^,?(?:(?i:r|sr|a|ra|f|dsr|ui-r|ux-r|data-r)[=?][A-Za-z#][^\s]*|DONTBUILD|CLOSED|TREE)[,;.]*$"
+        )
+        .unwrap();
+    }
+    let trim_delimiters = |text: &str| -> String {
+        text.trim_start_matches(|c: char| c.is_whitespace() || ",;:-–—".contains(c))
+            .trim_end_matches(|c: char| c.is_whitespace() || ",;:-–—.".contains(c))
+            .to_string()
+    };
+    // (Each summary's own boilerplate.)
+    let stripped: Vec<String> = summaries
+        .iter()
+        .map(|summary| {
+            let mut text = summary.trim().to_string();
+            loop {
+                let next = BUG.replace(&text, "").to_string();
+                if next == text {
+                    break;
+                }
+                text = next;
+            }
+            let mut words: Vec<&str> = text.split_whitespace().collect();
+            while words.len() > 1 && words.last().is_some_and(|word| FLAG.is_match(word)) {
+                words.pop();
+            }
+            let text = words.join(" ");
+            let text = PART.replace(&text, "");
+            let text = PART_ANYWHERE.replace_all(&text, "");
+            let text = BUG_REFS.replace_all(&text, "");
+            trim_delimiters(&text)
+        })
+        .collect();
+    // (The words they all begin or end with, as a clause.)
+    let ends_clause = |word: &str| word.ends_with([':', '.', ',', ';', '-', '–', '—']);
+    let words: Vec<Vec<&str>> = stripped
+        .iter()
+        .map(|s| s.split_whitespace().collect())
+        .collect();
+    let (mut prefix, mut suffix) = (0, 0);
+    if words.len() > 1 {
+        let shortest = words.iter().map(Vec::len).min().unwrap_or(0);
+        let common = (0..shortest)
+            .take_while(|&k| words.iter().all(|w| w[k] == words[0][k]))
+            .count()
+            .min(shortest.saturating_sub(1));
+        prefix = (1..=common)
+            .rev()
+            .find(|&k| ends_clause(words[0][k - 1]))
+            .unwrap_or(0);
+        let common_end = (0..shortest - prefix)
+            .take_while(|&k| {
+                words
+                    .iter()
+                    .all(|w| w[w.len() - 1 - k] == words[0][words[0].len() - 1 - k])
+            })
+            .count()
+            .min((shortest - prefix).saturating_sub(1));
+        suffix = (1..=common_end)
+            .rev()
+            .find(|&k| {
+                let first = words[0][words[0].len() - k];
+                first.starts_with(['(', '[']) || matches!(first, "-" | "–" | "—")
+            })
+            .unwrap_or(0);
+    }
+    stripped
+        .iter()
+        .zip(&words)
+        .zip(summaries)
+        .map(|((stripped, words), summary)| {
+            let text = match prefix > 0 || suffix > 0 {
+                true => {
+                    let text = trim_delimiters(&words[prefix..words.len() - suffix].join(" "));
+                    trim_delimiters(&PART.replace(&text, ""))
+                }
+                false => stripped.clone(),
+            };
+            let text = match text.is_empty() {
+                true => trim_delimiters(&BUG.replace(summary.trim(), "")),
+                false => text,
+            };
+            shorten_label(&text, PATCH_LABEL_CHARS)
+        })
+        .collect()
+}
+
+/// `text`, cut short to at most `limit` characters (and an ellipsis), if it's
+/// longer: at the last clause's end past a third of them (before ", ", "; ",
+/// ": ", " (" or " - "), or else the last word's.
+fn shorten_label(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let end = text
+        .char_indices()
+        .nth(limit)
+        .map_or(text.len(), |(i, _)| i);
+    let head = &text[..end];
+    let clause = [", ", "; ", ": ", " (", " - ", " – ", " — "]
+        .iter()
+        .filter_map(|delimiter| head.rfind(delimiter))
+        .filter(|&at| text[..at].chars().count() >= limit / 3)
+        .max();
+    let cut = clause
+        .or_else(|| head.rfind(' ').filter(|&at| at > 0))
+        .unwrap_or(end);
+    format!(
+        "{}…",
+        text[..cut].trim_end_matches(|c: char| c.is_whitespace() || ",;:-–—(".contains(c))
+    )
 }
 
 /// A landed stack's commits' landings (`commits`: their revisions,
@@ -4534,6 +4685,13 @@ fn later_window(lines: &[HunkLine], positions: &BTreeSet<u32>) -> Vec<HunkLine> 
 /// changed by the same later hunk are a group of it, below it (see
 /// `ReviewHunk::changed_later`).
 fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), Option<String>>) {
+    let labels = patch_labels(
+        &view
+            .patches
+            .iter()
+            .map(|patch| patch.summary.as_str())
+            .collect::<Vec<_>>(),
+    );
     let text = |rev: &Option<String>, path: &str| -> Option<&String> {
         texts.get(&(rev.clone()?, path.to_string()))?.as_ref()
     };
@@ -4698,6 +4856,7 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
         let group = LaterGroup {
             patch: j,
             summary: view.patches[j].summary.clone(),
+            label: labels[j].clone(),
             backout: view.patches[j].backout,
             element: element_id(&other_hunk.id, other_hunk.section),
             then_path: other_file
@@ -4965,6 +5124,13 @@ pub fn view_facets(view: &ReviewView) -> Value {
         nested: BTreeMap<String, Level>,
     }
     let mut roots: BTreeMap<&'static str, Level> = BTreeMap::new();
+    let labels = patch_labels(
+        &view
+            .patches
+            .iter()
+            .map(|patch| patch.summary.as_str())
+            .collect::<Vec<_>>(),
+    );
     for (i, patch) in view.patches.iter().enumerate() {
         for file in &patch.files {
             for section in file.sections() {
@@ -5032,21 +5198,32 @@ pub fn view_facets(view: &ReviewView) -> Value {
             facets.push(FacetView::new(key, label.to_string(), values));
             continue;
         }
+        // (The patches by their labels, with their summaries on hover, in
+        // their order, all of them, collapsed at first; asuth, 2026-12-15.)
         if key == "patch" {
             let mut nested: Vec<(String, Level)> =
                 std::mem::take(&mut level.nested).into_iter().collect();
             nested.sort_by_key(|(value, _)| value[1..].parse::<usize>().unwrap_or(0));
             let values: Vec<FacetValueView> = nested
                 .into_iter()
-                .map(|(value, level)| FacetValueView {
-                    value,
-                    title: level.name.clone(),
-                    name: level.name.clone(),
-                    count: level.count,
-                    ..Default::default()
+                .map(|(value, level)| {
+                    let index = value[1..].parse::<usize>().unwrap_or(0).wrapping_sub(1);
+                    let (name, title) = match (labels.get(index), view.patches.get(index)) {
+                        (Some(label), Some(patch)) if !label.is_empty() => {
+                            (format!("{}. {}", index + 1, label), patch.summary.clone())
+                        }
+                        _ => (level.name.clone(), level.name.clone()),
+                    };
+                    FacetValueView {
+                        value,
+                        title,
+                        name,
+                        count: level.count,
+                        ..Default::default()
+                    }
                 })
                 .collect();
-            facets.push(FacetView::new(key, label.to_string(), values));
+            facets.push(FacetView::collapsed(key, label.to_string(), values));
             continue;
         }
         facets.push(FacetView::new(
@@ -7400,12 +7577,26 @@ fn later_html(tree: &str, hunk: &ReviewHunk) -> String {
             true => format!("line {}", group.first),
             false => format!("lines {}&ndash;{}", group.first, group.last),
         };
+        // (With its label, its summary in full on hover; see `patch_labels`.
+        // A backout's says so, but if its label does.)
         let patch_link = format!(
-            r##"<a href="#{element}" title="{summary}">patch {n}</a>{backout}"##,
+            r##"<a href="#{element}" title="{summary}">patch {n}</a>{label}{backout}"##,
             element = escape(&group.element),
             summary = escape(&group.summary),
             n = group.patch + 1,
-            backout = if group.backout { " (a backout)" } else { "" },
+            label = match group.label.is_empty() {
+                true => String::new(),
+                false => format!(
+                    r#" <q class="tr-patch-label" title="{}">{}</q>"#,
+                    escape(&group.summary),
+                    escape(&group.label)
+                ),
+            },
+            backout = if group.backout && !group.label.to_lowercase().starts_with("back") {
+                " (a backout)"
+            } else {
+                ""
+            },
         );
         // (Its patch, for its rows' notes, ex: where that patch moves them;
         // see try-review.js's `addLineNotes`.)
@@ -8687,7 +8878,10 @@ pub fn render_review(tree: &str, view: &ReviewView) -> String {
             "patches": view
                 .patches
                 .iter()
-                .map(|patch| json!({ "part": patch.id, "summary": patch.summary }))
+                .zip(patch_labels(
+                    &view.patches.iter().map(|p| p.summary.as_str()).collect::<Vec<_>>(),
+                ))
+                .map(|(patch, label)| json!({ "part": patch.id, "summary": patch.summary, "label": label }))
                 .collect::<Vec<_>>(),
             "groups": view.groups,
             "tree": tree,
@@ -12257,6 +12451,27 @@ Binary files img.png and img.png differ
             "{}",
             html
         );
+        // (With its patch's label, its summary in full on hover, and a
+        // backout's label which says so doesn't say it again; see
+        // `patch_labels`.)
+        let mut labeled = b.clone();
+        labeled.changed_later[0].summary = "Bug 1 - Part 3: Remove F, r=me".to_string();
+        labeled.changed_later[0].label = "Remove F".to_string();
+        let html = later_html("t", &labeled);
+        assert!(
+            html.contains(r#"patch 3</a> <q class="tr-patch-label" title="Bug 1 - Part 3: Remove F, r=me">Remove F</q> as shown above"#),
+            "{}",
+            html
+        );
+        labeled.changed_later[0].backout = true;
+        labeled.changed_later[0].label = "Backed out changeset 0123456789ab".to_string();
+        let html = later_html("t", &labeled);
+        assert!(
+            html.contains(">Backed out changeset 0123456789ab</q> as shown above")
+                && !html.contains("(a backout)"),
+            "{}",
+            html
+        );
         let html = later_html("t", a);
         assert!(html.contains("Changed in <a"), "{}", html);
         assert!(
@@ -12584,6 +12799,156 @@ Binary files img.png and img.png differ
             changed.contains("b.cpp lines 1&ndash;2</a>, as it was there"),
             "{}",
             changed
+        );
+    }
+
+    #[test]
+    fn test_patch_facet() {
+        // (Twelve patches, the facet's values all of them, in their order,
+        // by their labels, with their summaries on hover, collapsed; asuth,
+        // 2026-12-15, who saw bug 1416384's shown out of order, as the
+        // biggest nine, the rest elided.)
+        let patches: Vec<ReviewPatch> = (1..=12)
+            .map(|n| ReviewPatch {
+                id: format!("p:r{}", n),
+                rev: format!("r{}", n),
+                summary: format!("Bug 1416384 - Part {}: Change thing {}, r=smaug", n, n),
+                files: (0..(13 - n))
+                    .map(|f| ReviewFile {
+                        id: format!("f:r{}:f{}.cpp", n, f),
+                        path: format!("f{}.cpp", f),
+                        ..removed_file(2)
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+            .collect();
+        let view = ReviewView {
+            push: "x".to_string(),
+            key: String::new(),
+            indices: vec![],
+            patches,
+            groups: vec![],
+            task_selections: 0,
+            truncated: false,
+            semantic_head: None,
+            semantic_failure: None,
+            semantic_trunk: None,
+            landed: vec![],
+            slicing: None,
+            sym_infos: None,
+            blame_infos: vec![],
+            later: vec![],
+            moved: vec![],
+            moved_to: vec![],
+            block_sym_info: None,
+            landed_of: None,
+            semantic_pending: None,
+        };
+        let facets = view_facets(&view);
+        let patch = facets["facets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|facet| facet["key"] == "patch")
+            .unwrap();
+        assert_eq!(patch["collapsed"], true);
+        assert_eq!(patch["more"], 0);
+        let values = patch["values"].as_array().unwrap();
+        assert_eq!(
+            values
+                .iter()
+                .map(|value| (
+                    value["name"].as_str().unwrap(),
+                    value["elided"].as_bool().unwrap()
+                ))
+                .collect::<Vec<_>>(),
+            (1..=12)
+                .map(|n| (format!("{}. Change thing {}", n, n), false))
+                .collect::<Vec<_>>()
+                .iter()
+                .map(|(name, elided)| (name.as_str(), *elided))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            values[0]["title"],
+            "Bug 1416384 - Part 1: Change thing 1, r=smaug"
+        );
+    }
+
+    #[test]
+    fn test_patch_labels() {
+        // (Mozilla's: bug numbers, parts and reviewers, as bug 1416384's.)
+        let bug = [
+            "Bug 1416384 - Part 1: Copy nsGlobalWindow.{h,cpp} to nsGlobalWindow{Inner,Outer}.{h,cpp}, r=smaug",
+            "Bug 1416384 - Part 2a: Delete nsGlobalWindow.{h,cpp}, r=smaug",
+            "Bug 1416384 - Part 6: Eliminate calls to Assert{Inner,Outer} and As{Inner,Outer} in nsGlobalWindow, r=smaug",
+            "Bug 1416384 part 9 - Deduplicate more code when possible. r=smaug a=me DONTBUILD",
+        ];
+        assert_eq!(
+            patch_labels(&bug),
+            vec![
+                "Copy nsGlobalWindow.{h,cpp} to nsGlobalWindow{Inner,Outer}.{h,cpp}",
+                "Delete nsGlobalWindow.{h,cpp}",
+                "Eliminate calls to Assert{Inner,Outer} and As{Inner,Outer} in…",
+                "Deduplicate more code when possible",
+            ]
+        );
+        // (The bug's summary, which all of them repeat, up to a clause's
+        // end, and parts after it.)
+        let api = [
+            "Bug 1 - Implement the Foo API, part 1: add the IDL. r=a",
+            "Bug 1 - Implement the Foo API, part 2: implement it r?b",
+            "Bug 1 - Implement the Foo API, part 3: tests",
+        ];
+        assert_eq!(
+            patch_labels(&api),
+            vec!["add the IDL", "implement it", "tests"]
+        );
+        // (A prefix all of them have; but not one only some have, nor a
+        // shared first word which isn't a clause.)
+        assert_eq!(
+            patch_labels(&[
+                "scip-indexer: remove subtree_root",
+                "scip-indexer: remove subtree_name"
+            ]),
+            vec!["remove subtree_root", "remove subtree_name"]
+        );
+        assert_eq!(
+            patch_labels(&[
+                "Use a Cargo workspace for tools and wasm-css-analyzer",
+                "scip-indexer: remove subtree_root"
+            ]),
+            vec![
+                "Use a Cargo workspace for tools and wasm-css-analyzer",
+                "scip-indexer: remove subtree_root"
+            ]
+        );
+        assert_eq!(
+            patch_labels(&["Add the tree", "Add the other tree"]),
+            vec!["Add the tree", "Add the other tree"]
+        );
+        // (A backout's, a summary which is all boilerplate, and one which is
+        // long, cut at a word.)
+        assert_eq!(
+            patch_labels(&[
+                "Backed out changeset 0123456789ab (bug 1416384) for causing build bustages. CLOSED TREE",
+                "Bug 123 - Part 2",
+                "Bug 1517978 - Part 947: A try push's (or pull request's) review says nothing of its semantic analysis having failed while the analysis is waiting",
+            ]),
+            vec![
+                "Backed out changeset 0123456789ab for causing build bustages",
+                "Part 2",
+                "A try push's (or pull request's) review says nothing of its semantic…",
+            ]
+        );
+        // (Cut at a clause's end, if there's one past a third of the limit.)
+        assert_eq!(
+            shorten_label(
+                "Make the frobnicator faster, by caching its widgets' doodads across calls",
+                40
+            ),
+            "Make the frobnicator faster…"
         );
     }
 

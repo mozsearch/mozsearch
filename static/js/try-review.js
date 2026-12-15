@@ -641,6 +641,11 @@ var TryReview = new (class TryReview {
   // entry, so that Back returns to the line).  (Their hunks have them again
   // below them; see the tools' `moved_html` and `later_html`.)
   addLineNotes() {
+    // (A patch, by its number and its label; see the tools' `patch_labels`.)
+    const patchName = n => {
+      const label = TRY_REVIEW.patches?.[n - 1]?.label;
+      return label ? `Patch ${n} \u201c${label}\u201d` : `Patch ${n}`;
+    };
     const changes = TRY_REVIEW.later || [];
     const moves = TRY_REVIEW.moved || [];
     const movesTo = TRY_REVIEW.moved_to || [];
@@ -706,7 +711,7 @@ var TryReview = new (class TryReview {
         const where = to.def ? ` (in ${to.def})` : "";
         const later = row.closest(".tr-later-group[data-patch]");
         const head = later
-          ? `Patch ${later.dataset.patch}${"backout" in later.dataset ? " (a backout)" : ""} moves it to ${to.path} ${lines}${where}:`
+          ? `${patchName(Number(later.dataset.patch))}${"backout" in later.dataset && !/^back/i.test(TRY_REVIEW.patches?.[Number(later.dataset.patch) - 1]?.label ?? "") ? " (a backout)" : ""} moves it to ${to.path} ${lines}${where}:`
           : `Moved to ${to.path} ${lines}${where}:`;
         notes.push(note("moved", head, to.lines, "", to.element, "Go to where it moved to"));
       }
@@ -714,11 +719,11 @@ var TryReview = new (class TryReview {
       // (One a later patch only removes says so, rather than what it
       // changes to; see the tools' `LaterChange::removed`.)
       if (change?.removed) {
-        notes.push(note("later-removed", `Patch ${change.patch + 1} removes this line.`, [],
+        notes.push(note("later-removed", `${patchName(change.patch + 1)} removes this line.`, [],
                         "(Go to its removal)", change.element,
                         `Go to patch ${change.patch + 1}'s removal`));
       } else if (change) {
-        notes.push(note("later", `Patch ${change.patch + 1} changes this line to:`, change.lines,
+        notes.push(note("later", `${patchName(change.patch + 1)} changes this line to:`, change.lines,
                         "(it removes it)", change.element,
                         `Go to patch ${change.patch + 1}'s change`));
       }
