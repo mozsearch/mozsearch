@@ -5881,6 +5881,31 @@ fn mark_change(lines: &mut [HunkLine], removed: usize) {
             }
         }
     }
+    // (And a line whose first word the diff matched with a word past the first
+    // of a line on the other side, where the change re-wrapped its lines (ex:
+    // a word moved to the end of the line before, which an unindented block's
+    // lines have room for; asuth, 2026-12-14, of PR 1161): the difference, if
+    // it has more indentation than that line.  Its first word is matched once,
+    // so it has no mark from the loop before.)
+    for op in ops.iter().filter(|op| op.tag() == similar::DiffTag::Equal) {
+        for (o, n) in op.old_range().zip(op.new_range()) {
+            let (old_word, new_word) = (&old_words[o], &new_words[n]);
+            let (old_first, new_first) = (
+                is_first(&old_texts, old_word),
+                is_first(&new_texts, new_word),
+            );
+            if old_first == new_first || old[o].trim().is_empty() {
+                continue;
+            }
+            let old_indent = indent(&old_texts[old_word.0].1);
+            let new_indent = indent(&new_texts[new_word.0].1);
+            if old_first && old_indent > new_indent {
+                old_indents[old_word.0] = Some(0..old_indent - new_indent);
+            } else if new_first && new_indent > old_indent {
+                new_indents[new_word.0] = Some(0..new_indent - old_indent);
+            }
+        }
+    }
     // (A blank line's phantom mark, between lines with marks of their
     // indentation from its start; see `INDENT_PHANTOM_CLASS`.)
     let phantoms = |texts: &[(String, String)], indents: &[Option<std::ops::Range<usize>>]| {
@@ -6610,13 +6635,6 @@ fn moved_html(
                 .collect()
         };
         let (was, is) = (texts("-"), texts("+"));
-        let squeezed = |lines: &[&str]| -> Vec<String> {
-            lines
-                .iter()
-                .filter(|text| !text.trim().is_empty())
-                .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-                .collect()
-        };
         if was == is {
             html.push_str(&format!(
                 r#"<div class="tr-moved-group tr-moved-unchanged" data-moved-group="{index}"><div class="tr-moved-head">Moved from {place}{def}, unchanged.</div></div>"#,
@@ -6635,10 +6653,9 @@ fn moved_html(
             )
         };
         // (Only whitespace changes: summed up, with the lines whose change
-        // isn't the one most of them have, if any, and their context; see
-        // `whitespace_move`.)
-        if squeezed(&was) == squeezed(&is) {
-            let summary = whitespace_move(&group.lines);
+        // isn't the one most of them have, if any, and those re-wrapped, and
+        // their context; see `whitespace_move`.)
+        if let Some(summary) = whitespace_move(&group.lines) {
             let head = |how: &str| {
                 format!(
                     r#"<div class="tr-moved-head">Moved from {place}{def}, {how}</div>"#,
@@ -6690,12 +6707,31 @@ fn moved_html(
                             if summary.after == 1 { "" } else { "s" }
                         ));
                     }
-                    let how = match &change {
-                        Some(change) => format!(
+                    // (Re-wrapped lines are said, as where its change is
+                    // otherwise uniform; asuth, 2026-12-14.)
+                    let rewrapped = format!(
+                        "{} re-wrapped line{}",
+                        summary.rewrapped,
+                        if summary.rewrapped == 1 { "" } else { "s" }
+                    );
+                    let how = match (&change, summary.rewrapped, summary.others) {
+                        (Some(change), 1.., 0) => format!(
+                            "with {} as part of what is otherwise a uniform whitespace change, {}{}, as it was there and as it is here:",
+                            rewrapped, change, summary.blank
+                        ),
+                        (Some(change), 1.., _) => format!(
+                            "with only whitespace changes, most of them {}{}, but these excerpts diverge from that ({} among them), as it was there and as it is here:",
+                            change, summary.blank, rewrapped
+                        ),
+                        (Some(change), 0, _) => format!(
                             "with only whitespace changes, most of them {}{}, but these excerpts diverge from that, as it was there and as it is here:",
                             change, summary.blank
                         ),
-                        None => format!(
+                        (None, 1.., _) => format!(
+                            "with only whitespace changes{} ({} among them), as it was there and as it is here (where they're in its lines):",
+                            summary.blank, rewrapped
+                        ),
+                        (None, 0, _) => format!(
                             "with only whitespace changes{}, as it was there and as it is here (where they're in its lines):",
                             summary.blank
                         ),
@@ -6828,28 +6864,111 @@ struct WhitespaceMove {
     /// How many blank lines it adds or removes, described (ex: ", and 2
     /// blank lines removed"), if any.
     blank: String,
+    /// How many places re-wrapped its lines (see `WhitespaceUnit::Rewrapped`),
+    /// and how many of its other lines' changes aren't `change`.
+    rewrapped: usize,
+    others: usize,
     /// Its excerpts: the lines (as the group's are, removed then added)
-    /// around those whose change isn't that one, with `WHITESPACE_EXCERPT_CONTEXT`
-    /// lines of context, and how many of its non-blank lines are between it
-    /// and the excerpt before.
+    /// around those whose change isn't that one (and those re-wrapped), with
+    /// `WHITESPACE_EXCERPT_CONTEXT` lines of context, and how many of its
+    /// non-blank lines are between it and the excerpt before.
     excerpts: Vec<(Vec<HunkLine>, usize)>,
     /// How many of its non-blank lines are after the last excerpt.
     after: usize,
 }
 
+/// A whitespace-only move's non-blank lines, aligned (see
+/// `align_whitespace_lines`): a removed line and the added line with its
+/// words (by their indexes among each side's non-blank lines), or removed
+/// lines and added lines which have the same text but whitespace, though
+/// their lines end elsewhere: re-wrapped (ex: a word moved to the end of the
+/// line before, which an unindented block's lines have room for).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum WhitespaceUnit {
+    Pair(usize, usize),
+    Rewrapped(std::ops::Range<usize>, std::ops::Range<usize>),
+}
+
+impl WhitespaceUnit {
+    /// Its first lines (on each side), and its last.
+    fn first(&self) -> (usize, usize) {
+        match self {
+            WhitespaceUnit::Pair(o, n) => (*o, *n),
+            WhitespaceUnit::Rewrapped(o, n) => (o.start, n.start),
+        }
+    }
+
+    fn last(&self) -> (usize, usize) {
+        match self {
+            WhitespaceUnit::Pair(o, n) => (*o, *n),
+            WhitespaceUnit::Rewrapped(o, n) => (o.end - 1, n.end - 1),
+        }
+    }
+}
+
+/// A move's non-blank lines, removed (`was`) and added (`is`), aligned, if
+/// only whitespace changed between them (see `WhitespaceUnit`): each line
+/// paired with the line with its words (whitespace between them squeezed),
+/// or, where they differ, the fewest lines on each side whose texts without
+/// whitespace are the same, if there's more than one of them (one on each
+/// side would be a change within a line, of its words' spacing, which isn't
+/// only whitespace's).
+fn align_whitespace_lines(was: &[&str], is: &[&str]) -> Option<Vec<WhitespaceUnit>> {
+    let compact = |text: &str| -> String { text.chars().filter(|c| !c.is_whitespace()).collect() };
+    let mut units = vec![];
+    let (mut i, mut j) = (0, 0);
+    while i < was.len() && j < is.len() {
+        if was[i].split_whitespace().eq(is[j].split_whitespace()) {
+            units.push(WhitespaceUnit::Pair(i, j));
+            i += 1;
+            j += 1;
+            continue;
+        }
+        let (mut old, mut new) = (compact(was[i]), compact(is[j]));
+        let (mut i_end, mut j_end) = (i + 1, j + 1);
+        while old != new {
+            if old.len() < new.len() {
+                if !new.starts_with(&old) || i_end == was.len() {
+                    return None;
+                }
+                old.push_str(&compact(was[i_end]));
+                i_end += 1;
+            } else {
+                if !old.starts_with(&new) || j_end == is.len() {
+                    return None;
+                }
+                new.push_str(&compact(is[j_end]));
+                j_end += 1;
+            }
+        }
+        if i_end - i == 1 && j_end - j == 1 {
+            return None;
+        }
+        units.push(WhitespaceUnit::Rewrapped(i..i_end, j..j_end));
+        (i, j) = (i_end, j_end);
+    }
+    (i == was.len() && j == is.len()).then_some(units)
+}
+
 /// A whitespace-only move's `lines` (a "Moved from" group's: its removed
-/// lines then its added ones, whose non-blank lines, in order, have the same
-/// words) summed up (asuth, 2026-12-12, of bug 1982404's 1,300 lines of
-/// mochitest.yml moved and re-indented, shown again in full): the change most
-/// of their indentations have, and excerpts of the lines whose changes
-/// aren't it, with their context (all of them, if there's no such change).
-fn whitespace_move(lines: &[HunkLine]) -> WhitespaceMove {
+/// lines then its added ones) summed up, if only whitespace changed between
+/// them (asuth, 2026-12-12, of bug 1982404's 1,300 lines of mochitest.yml
+/// moved and re-indented, shown again in full): the change most of their
+/// indentations have, and excerpts of the lines whose changes aren't it, and
+/// of those re-wrapped (asuth, 2026-12-14, of PR 1161's unindented Rust whose
+/// rustfmt moved a word to the line before), with their context (all of
+/// them, if there's no such change).
+fn whitespace_move(lines: &[HunkLine]) -> Option<WhitespaceMove> {
     let non_blank = |kind: &str| -> Vec<usize> {
         (0..lines.len())
             .filter(|&i| lines[i].kind == kind && !lines[i].text.trim().is_empty())
             .collect()
     };
     let (was, is) = (non_blank("-"), non_blank("+"));
+    let texts = |indexes: &[usize]| -> Vec<&str> {
+        indexes.iter().map(|&i| lines[i].text.as_str()).collect()
+    };
+    let units = align_whitespace_lines(&texts(&was), &texts(&is))?;
     let count = |kind: &str| lines.iter().filter(|line| line.kind == kind).count();
     let blank = |kind: &str, n: usize| count(kind) - n;
     let blank = match (blank("-", was.len()), blank("+", is.len())) {
@@ -6865,13 +6984,18 @@ fn whitespace_move(lines: &[HunkLine]) -> WhitespaceMove {
         ),
         _ => String::new(),
     };
-    let changes: Vec<IndentChange> = was
+    // (Each pair's change; none for lines re-wrapped.)
+    let changes: Vec<Option<IndentChange>> = units
         .iter()
-        .zip(&is)
-        .map(|(&o, &n)| IndentChange::of(&lines[o].text, &lines[n].text))
+        .map(|unit| match unit {
+            WhitespaceUnit::Pair(o, n) => {
+                Some(IndentChange::of(&lines[was[*o]].text, &lines[is[*n]].text))
+            }
+            WhitespaceUnit::Rewrapped(..) => None,
+        })
         .collect();
     let mut counts: HashMap<&IndentChange, usize> = HashMap::new();
-    for change in &changes {
+    for change in changes.iter().flatten() {
         *counts.entry(change).or_default() += 1;
     }
     let most = counts
@@ -6879,18 +7003,21 @@ fn whitespace_move(lines: &[HunkLine]) -> WhitespaceMove {
         .filter(|(change, _)| change.describe().is_some())
         .max_by_key(|&(change, n)| (n, format!("{:?}", change)))
         .map(|(change, _)| change.clone());
-    let diverging: Vec<usize> = (0..changes.len())
-        .filter(|&k| match &most {
-            Some(most) => !most.fits(&changes[k], &lines[was[k]].text),
-            None => changes[k] != IndentChange::Same,
+    let diverging: Vec<usize> = (0..units.len())
+        .filter(|&k| match (&changes[k], &most) {
+            (None, _) => true,
+            (Some(change), Some(most)) => !most.fits(change, &lines[was[units[k].first().0]].text),
+            (Some(change), None) => *change != IndentChange::Same,
         })
         .collect();
+    let rewrapped = changes.iter().filter(|change| change.is_none()).count();
+    let others = diverging.len() - rewrapped;
     // (Their windows of context, merged where they touch.)
     let mut windows: Vec<(usize, usize)> = vec![];
     for k in diverging {
         let (first, last) = (
             k.saturating_sub(WHITESPACE_EXCERPT_CONTEXT),
-            (k + WHITESPACE_EXCERPT_CONTEXT).min(changes.len() - 1),
+            (k + WHITESPACE_EXCERPT_CONTEXT).min(units.len() - 1),
         );
         match windows.last_mut() {
             Some((_, end)) if first <= *end + 1 => *end = last,
@@ -6900,20 +7027,24 @@ fn whitespace_move(lines: &[HunkLine]) -> WhitespaceMove {
     let mut excerpts = vec![];
     let mut next = 0;
     for &(first, last) in &windows {
-        let mut excerpt: Vec<HunkLine> = lines[was[first]..=was[last]].to_vec();
-        excerpt.extend_from_slice(&lines[is[first]..=is[last]]);
+        let ((old_first, new_first), (old_last, new_last)) =
+            (units[first].first(), units[last].last());
+        let mut excerpt: Vec<HunkLine> = lines[was[old_first]..=was[old_last]].to_vec();
+        excerpt.extend_from_slice(&lines[is[new_first]..=is[new_last]]);
         excerpts.push((excerpt, first - next));
         next = last + 1;
     }
-    WhitespaceMove {
+    Some(WhitespaceMove {
         change: most.as_ref().and_then(IndentChange::describe),
         blank,
+        rewrapped,
+        others,
         after: match windows.is_empty() {
             true => 0,
-            false => changes.len() - next,
+            false => units.len() - next,
         },
         excerpts,
-    }
+    })
 }
 
 /// Where a hunk's removed lines moved to (see `add_moved_lines`), below it:
@@ -8859,6 +8990,44 @@ mod tests {
         assert!(
             !indented[3].all_marked,
             "(a line only re-indented isn't all marked)"
+        );
+        // (A re-wrapped line, whose first word the diff matched past the
+        // first of a line on the other side: its indentation against that
+        // line's, as PR 1161's unindented match arm, whose `| C` moved to
+        // the end of the line before.)
+        let mut rewrapped = vec![
+            hunk_line("-", "        A | B", None),
+            hunk_line("-", "        | C | D => None,", None),
+            hunk_line("+", "    A | B | C", None),
+            hunk_line("+", "    | D => None,", None),
+        ];
+        mark_word_changes(&mut rewrapped);
+        assert!(
+            rewrapped[0]
+                .then_html
+                .as_deref()
+                .is_some_and(|html| html
+                    .starts_with(r#"<mark class="tr-indent-removed">    </mark>    A | B"#)),
+            "{:?}",
+            rewrapped[0].then_html
+        );
+        assert!(
+            rewrapped[1]
+                .then_html
+                .as_deref()
+                .is_some_and(|html| html
+                    .starts_with(r#"<mark class="tr-indent-removed">    </mark>    | C"#)),
+            "{:?}",
+            rewrapped[1].then_html
+        );
+        assert!(
+            !rewrapped[3]
+                .now_html
+                .as_deref()
+                .unwrap_or_default()
+                .contains("tr-indent"),
+            "(less indented than the line its first word was in: unmarked) {:?}",
+            rewrapped[3].now_html
         );
         // (Tabs for spaces: both sides' indentation.)
         let mut tabs = vec![
@@ -12371,12 +12540,85 @@ Binary files img.png and img.png differ
             "{}",
             diverging
         );
+        // (Re-wrapped lines where the others' change is uniform: said, and
+        // shown with their context, as PR 1161's unindented match arm, whose
+        // `| C` rustfmt moved to the end of the line before.)
+        let mut wrapped_was = indented.clone();
+        wrapped_was[15] = "        A | B".to_string();
+        wrapped_was.insert(16, "        | C | D => None,".to_string());
+        let mut wrapped_is = body.clone();
+        wrapped_is[15] = "    A | B | C".to_string();
+        wrapped_is.insert(16, "    | D => None,".to_string());
+        let wrapped = group(
+            &wrapped_was.iter().map(String::as_str).collect::<Vec<_>>(),
+            &wrapped_is.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        assert!(
+            wrapped.contains(
+                "with 1 re-wrapped line as part of what is otherwise a uniform whitespace change, unindenting its non-blank lines by 4 spaces, as it was there and as it is here:"
+            ) && wrapped.matches(r#"class="then-now""#).count() == 1
+                && wrapped.contains("&#x22EF; 7 lines changed as most of them are &#x22EF;")
+                && wrapped.contains("&#x22EF; 6 more lines &#x22EF;"),
+            "{}",
+            wrapped
+        );
+        // (And among other lines whose change isn't the others'.)
+        let mut uneven_wrapped = wrapped_is.clone();
+        uneven_wrapped[2] = format!("  {}", body[2]);
+        let both = group(
+            &wrapped_was.iter().map(String::as_str).collect::<Vec<_>>(),
+            &uneven_wrapped
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+        );
+        assert!(
+            both.contains(
+                "with only whitespace changes, most of them unindenting its non-blank lines by 4 spaces, but these excerpts diverge from that (1 re-wrapped line among them)"
+            ),
+            "{}",
+            both
+        );
         let changed = group(&["int F() {", "}"], &["int G() {", "}"]);
         assert!(
             changed.contains("b.cpp lines 1&ndash;2</a>, as it was there"),
             "{}",
             changed
         );
+    }
+
+    #[test]
+    fn test_align_whitespace_lines() {
+        use WhitespaceUnit::*;
+        assert_eq!(
+            align_whitespace_lines(&["  a b", "  c"], &["a  b", "c"]),
+            Some(vec![Pair(0, 0), Pair(1, 1)])
+        );
+        // (A word moved to the line before; lines joined; a method chain
+        // split.)
+        assert_eq!(
+            align_whitespace_lines(
+                &["x", "  A | B", "  | C | D", "y"],
+                &["x", "A | B | C", "| D", "y"]
+            ),
+            Some(vec![Pair(0, 0), Rewrapped(1..3, 1..3), Pair(3, 3)])
+        );
+        assert_eq!(
+            align_whitespace_lines(&["f(a,", "  b);"], &["f(a, b);"]),
+            Some(vec![Rewrapped(0..2, 0..1)])
+        );
+        assert_eq!(
+            align_whitespace_lines(&["a.b().c();"], &["a.b()", "    .c();"]),
+            Some(vec![Rewrapped(0..1, 0..2)])
+        );
+        // (Not a change within a line, of its words' spacing, nor of words,
+        // nor of lines.)
+        assert_eq!(align_whitespace_lines(&["a+b;"], &["a + b;"]), None);
+        assert_eq!(
+            align_whitespace_lines(&["A | B", "| C"], &["A | B | X", "| C"]),
+            None
+        );
+        assert_eq!(align_whitespace_lines(&["a", "b"], &["a"]), None);
     }
 
     #[test]
