@@ -8562,6 +8562,21 @@ textarea.monospace {
   font-size: 0.9em;
   color: var(--page-subtle-foreground);
 }
+/* A patch's hunks which only rename, below its renames, with a button hiding
+   them (see try_review.rs's `renames_only_html`), and a file's, under its
+   heading (`renames_file_html`). */
+.tr-renames-only {
+  margin: 0.3em 0 0;
+}
+.tr-renames-file {
+  margin: 0 0 0.25em;
+  font-size: 0.9em;
+  color: var(--page-subtle-foreground);
+}
+.tr-renames-toggle {
+  margin-inline-start: 0.25em;
+  font-size: 0.9em;
+}
 
 /* A patch's files renamed or copied without changes, which none of its
    sections have. */

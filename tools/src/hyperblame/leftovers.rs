@@ -300,6 +300,120 @@ pub fn name_leftovers(
     Some(leftovers)
 }
 
+/// How many instances of a name a file has as of a commit, by their tokens'
+/// classes (see `LeftoverPlace::kind`), as its journal counts them (see
+/// `renamed_name_counts`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NameCounts {
+    pub path: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub code: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub comment: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub string: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub text: u32,
+}
+
+/// The most files `renamed_name_counts` counts in.
+const MAX_COUNTED_FILES: usize = 400;
+
+/// The instances of `names` (the commit `rev`'s renamed names; see
+/// `explore::commit_renames`) left right after it in each of its files whose
+/// tokens of them it changed (by its rev-summary), by their tokens' classes,
+/// all of them (rather than `Leftovers`' first few places), so that a
+/// review can say a file has none left in its code (see try_review.rs's
+/// `renames_file_html`); a file it removed has none.  Each of those names
+/// a file's changes have a `NameCounts`, if only of zeros.
+pub fn renamed_name_counts(history: &TreeHistory, rev: &str, names: &[String]) -> Vec<NameCounts> {
+    let Some(summary) = rev_summary(history, rev) else {
+        return vec![];
+    };
+    let Some(timeline_commit) = Oid::from_str(rev)
+        .ok()
+        .and_then(|oid| history.timeline_commit(oid))
+    else {
+        return vec![];
+    };
+    let meta = timeline_commit_to_meta(&timeline_commit);
+    let Some(syntax_tree) = history
+        .syntax
+        .find_commit(meta.syntax_rev)
+        .ok()
+        .and_then(|commit| commit.tree().ok())
+    else {
+        return vec![];
+    };
+    let Some(rules) = timeline_commit
+        .tree()
+        .ok()
+        .and_then(|tree| KeyRules::of_tree(&history.timeline, &tree).ok())
+    else {
+        return vec![];
+    };
+    let read = |path: &str| -> Option<String> {
+        let entry = syntax_tree.get_path(Path::new(path)).ok()?;
+        let blob = history.syntax.find_blob(entry.id()).ok()?;
+        String::from_utf8(blob.content().to_vec()).ok()
+    };
+    let mut out = vec![];
+    for (path, file) in summary.file_deltas.iter().take(MAX_COUNTED_FILES) {
+        let changed: Vec<&String> = names
+            .iter()
+            .filter(|name| {
+                file.delta
+                    .symbol_group
+                    .symbol_deltas
+                    .values()
+                    .any(|symbol| symbol.token_changes.contains_key(name.as_str()))
+            })
+            .collect();
+        if changed.is_empty() {
+            continue;
+        }
+        // (A file it removed has none left.)
+        let Some(contents) = read(&format!("files/{}", path)) else {
+            continue;
+        };
+        let mut counts: Vec<NameCounts> = changed
+            .iter()
+            .map(|name| NameCounts {
+                path: path.clone(),
+                name: name.to_string(),
+                ..Default::default()
+            })
+            .collect();
+        if changed.iter().any(|name| contents.contains(name.as_str())) {
+            let namespace = file_namespace(&history.syntax, &syntax_tree, path);
+            let mut prev = None;
+            for line in token_file_lines(&contents) {
+                let line = split_token_line(line);
+                // (Each of its token's names once.)
+                let mut matched: BTreeSet<usize> = BTreeSet::new();
+                tracked_token_keys(rules, &namespace, &line, prev.as_ref(), &mut |key| {
+                    if let Some(i) = counts.iter().position(|counts| counts.name == key.as_ref()) {
+                        matched.insert(i);
+                    }
+                });
+                for i in matched {
+                    let counts = &mut counts[i];
+                    match line.effective_class() {
+                        TokenClass::Comment | TokenClass::Boilerplate => counts.comment += 1,
+                        TokenClass::String => counts.string += 1,
+                        TokenClass::Text => counts.text += 1,
+                        _ => counts.code += 1,
+                    }
+                }
+                prev = Some(line);
+            }
+        }
+        out.extend(counts);
+    }
+    out
+}
+
 /// The (1-based) line of the byte `offset` of `text`.
 fn line_of(text: &str, offset: usize) -> u32 {
     let offset = offset.min(text.len());
@@ -475,6 +589,22 @@ mod tests {
         assert!(leftovers[0].1.places.iter().all(|place| place.line == 0));
         // (Nor as of a commit the history doesn't have.)
         assert!(rename_leftovers(&history, &at, &"6".repeat(40), &source).is_empty());
+
+        // (All of a renamed name's instances in each file whose tokens of it
+        // the rename changed, by class: the shell's comment; and none in a
+        // file it removed, which isn't counted, nor of a name it didn't
+        // change.)
+        let names = vec!["BackstagePass".to_string(), "Unchanged".to_string()];
+        assert_eq!(
+            renamed_name_counts(&history, &at, &names),
+            vec![NameCounts {
+                path: shell_path.to_string(),
+                name: "BackstagePass".to_string(),
+                comment: 1,
+                ..Default::default()
+            }]
+        );
+        assert!(renamed_name_counts(&history, &"6".repeat(40), &names).is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

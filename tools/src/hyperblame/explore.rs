@@ -136,12 +136,16 @@ pub fn commit_moves(history: &TreeHistory, rev: &str) -> Vec<(String, String)> {
 /// A commit's renames, by its rev-summary: the names its renamed symbols'
 /// pretty identifiers changed (their differing parts, ex: `BackstagePass` to
 /// `SystemGlobal` for `BackstagePass::Init` to `SystemGlobal::Init`), with how
-/// many of its symbols each renamed, most first; the files it renamed (not
-/// copied); and its date (`RevSummaryRecord::iso_date`, its journals'
-/// records').
+/// many of its symbols each renamed, most first; those of them which changed
+/// as a scope of a renamed symbol (`scopes`: a part of its pretty identifier
+/// before its last, ex: `BackstagePass` of `BackstagePass::Init`), a class's
+/// or namespace's names, rather than only as their last parts (functions',
+/// members' and other names'); the files it renamed (not copied); and its
+/// date (`RevSummaryRecord::iso_date`, its journals' records').
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CommitRenames {
     pub names: Vec<(String, String, u32)>,
+    pub scopes: BTreeSet<(String, String)>,
     pub files: Vec<(String, String)>,
     pub iso_date: String,
 }
@@ -188,6 +192,7 @@ pub fn commit_renames(history: &TreeHistory, rev: &str) -> Option<CommitRenames>
     let summary = rev_summary(history, rev)?;
     let parts = renamed_name_parts;
     let mut names: BTreeMap<(String, String), u32> = BTreeMap::new();
+    let mut scopes: BTreeSet<(String, String)> = BTreeSet::new();
     let mut files = vec![];
     for (path, file) in &summary.file_deltas {
         let delta = &file.delta;
@@ -206,8 +211,12 @@ pub fn commit_renames(history: &TreeHistory, rev: &str) -> Option<CommitRenames>
             if was.len() != is.len() {
                 continue;
             }
-            for (a, b) in was.into_iter().zip(is) {
+            let parts = was.len();
+            for (i, (a, b)) in was.into_iter().zip(is).enumerate() {
                 if a != b && !a.is_empty() && !b.is_empty() {
+                    if i + 1 < parts {
+                        scopes.insert((a.clone(), b.clone()));
+                    }
                     *names.entry((a, b)).or_default() += 1;
                 }
             }
@@ -220,6 +229,7 @@ pub fn commit_renames(history: &TreeHistory, rev: &str) -> Option<CommitRenames>
     names.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
     Some(CommitRenames {
         names,
+        scopes,
         files,
         iso_date: summary.iso_date,
     })

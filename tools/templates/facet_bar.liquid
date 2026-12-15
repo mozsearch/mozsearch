@@ -15,6 +15,9 @@
   (`default_excluded`).  A collapsed facet (`collapsed`, ex: a review's
   Patch facet) shows only its label at first, a button showing its values
   (which servers of older versions don't say; see `FacetView::collapsed`).
+  A facet of the items' parts (`parts`, ex: a review's Rename-only hunks
+  facet, of its files' hunks) counts parts, and leaves one out once all of
+  its values are left out (see facets.js).
 {%- endcomment -%}
 <section class="facet-box"{% if noun %} data-noun="{{ noun | escape }}" data-nouns="{{ nouns | escape }}"{% endif %}>
   <div class="facet-header">
@@ -29,7 +32,9 @@
       {%- for facet in facets %}
       {%- assign collapsed = false %}
       {%- if facet contains "collapsed" %}{% assign collapsed = facet.collapsed %}{% endif %}
-      <div class="facet" data-facet="{{ facet.key | escape }}"{% if facet.toggles %} data-toggles{% endif %}{% if facet.default_excluded.size > 0 %} data-default-excluded="{{ facet.default_excluded | join: ' ' | escape }}"{% endif %}{% if collapsed %} data-collapsed{% endif %}>
+      {%- assign parts = false %}
+      {%- if facet contains "parts" %}{% assign parts = facet.parts %}{% endif %}
+      <div class="facet" data-facet="{{ facet.key | escape }}"{% if facet.toggles %} data-toggles{% endif %}{% if facet.default_excluded.size > 0 %} data-default-excluded="{{ facet.default_excluded | join: ' ' | escape }}"{% endif %}{% if collapsed %} data-collapsed{% endif %}{% if parts %} data-parts{% endif %}>
         <span class="facet-label">{% if collapsed %}<button type="button" class="facet-collapse-toggle" aria-expanded="false" title="Show or hide the {{ facet.values.size }} values"><span class="facet-toggle-icon icon-down-dir" aria-hidden="true"></span>{{ facet.label | escape }} ({{ facet.values.size }})</button>{% else %}{{ facet.label | escape }}{% endif %}:
         {%- if facet.nested %} <span class="facet-label-buttons"><button type="button" class="facet-expand-all" title="Show all of the values, nested and elided">+</button><button type="button" class="facet-collapse-all" title="Show only the biggest values at the top">−</button></span>{% endif -%}
         {%- if facet contains "actions" %}{% for action in facet.actions %} <a class="facet-action" href="{{ action.href | escape }}" title="{{ action.title | escape }}">{{ action.name | escape }}</a>{% endfor %}{% endif -%}

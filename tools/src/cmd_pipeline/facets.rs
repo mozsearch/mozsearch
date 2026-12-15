@@ -286,6 +286,13 @@ pub struct FacetView {
     pub default_excluded: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub collapsed: bool,
+    /// Whether its values are of the items' parts, rather than of the items
+    /// (ex: a review's Rename-only hunks facet's, of its files' hunks; see
+    /// `try_review::view_facets`): their counts are of parts, and a part is
+    /// left out only once all of its values are (see facets.js's
+    /// `data-parts`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub parts: bool,
 }
 
 /// A link beside a facet's label (see `FacetView::actions`): its text, its
@@ -332,6 +339,7 @@ impl FacetView {
             toggles: false,
             default_excluded: vec![],
             collapsed: true,
+            parts: false,
         }
     }
 
@@ -438,6 +446,7 @@ impl FacetView {
             toggles: false,
             default_excluded: vec![],
             collapsed: false,
+            parts: false,
         }
     }
 }

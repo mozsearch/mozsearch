@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::abstract_server::{AbstractServer, ErrorDetails, ErrorLayer, Result, ServerError};
-use crate::hyperblame::leftovers::Leftovers;
+use crate::hyperblame::leftovers::{Leftovers, NameCounts};
 use crate::hyperblame::outline_diff::{OutlineDiff, OutlineEntry, OutlineStatus};
 use crate::rendered_docs::escape;
 
@@ -70,7 +70,29 @@ pub struct CommitDiff {
     /// Its renames, by the history (see `commit_evolutions`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evolutions: Vec<TokenEvolution>,
+    /// All of its renamed names (see `NameRename`), and how many of those
+    /// it changed each of its files has left (see
+    /// `leftovers::renamed_name_counts`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub renames: Vec<NameRename>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub name_counts: Vec<NameCounts>,
 }
+
+/// A name a commit's symbols' names changed (see `explore::commit_renames`),
+/// and whether it's a scope's (`scope`: a class's or namespace's, a part of
+/// a renamed symbol's pretty identifier before its last), for telling which
+/// of its hunks only rename (see `hunk_renames`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct NameRename {
+    pub from: String,
+    pub to: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scope: bool,
+}
+
+/// The most of a commit's renamed names `CommitDiff::renames` has.
+const MAX_NAME_RENAMES: usize = 1000;
 
 /// A rename a patch made, for its summary (see `evolutions_html`): a name its
 /// symbols' names changed (`from` to `to`, in `symbols` of them; see
@@ -98,6 +120,9 @@ pub struct TokenEvolution {
     /// `add_stack_leftovers`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_stack: Option<Leftovers>,
+    /// Whether it's a scope's name (see `NameRename::scope`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scope: bool,
 }
 
 /// The most renamed names, and files, a patch's summary lists.
@@ -113,15 +138,35 @@ const MAX_EVOLUTION_FILES: usize = 8;
 
 /// The renames of the commit `rev` (see `TokenEvolution`), by the history;
 /// `source` gives a file's source as of `rev`, for where its old names are
-/// left (see `leftovers::name_leftovers`).
+/// left (see `leftovers::name_leftovers`).  And all of its renamed names
+/// (see `NameRename`), and how many of them its files have left (see
+/// `leftovers::renamed_name_counts`).
 fn commit_evolutions(
     history: &crate::hyperblame::token_blame::TreeHistory,
     rev: &str,
     source: &dyn Fn(&str) -> Option<String>,
-) -> Vec<TokenEvolution> {
+) -> (Vec<TokenEvolution>, Vec<NameRename>, Vec<NameCounts>) {
     let Some(renames) = crate::hyperblame::explore::commit_renames(history, rev) else {
-        return vec![];
+        return (vec![], vec![], vec![]);
     };
+    let scope = |from: &String, to: &String| renames.scopes.contains(&(from.clone(), to.clone()));
+    let names: Vec<NameRename> = renames
+        .names
+        .iter()
+        .take(MAX_NAME_RENAMES)
+        .map(|(from, to, _)| NameRename {
+            from: from.clone(),
+            to: to.clone(),
+            scope: scope(from, to),
+        })
+        .collect();
+    let froms: Vec<String> = names
+        .iter()
+        .map(|rename| rename.from.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let counts = crate::hyperblame::leftovers::renamed_name_counts(history, rev, &froms);
     let mut evolutions: Vec<TokenEvolution> = renames
         .names
         .iter()
@@ -150,6 +195,7 @@ fn commit_evolutions(
                 now: counts.now,
                 after,
                 after_stack: None,
+                scope: scope(from, to),
             }
         })
         .collect();
@@ -165,7 +211,7 @@ fn commit_evolutions(
                 ..Default::default()
             }),
     );
-    evolutions
+    (evolutions, names, counts)
 }
 
 /// A file's changes in a commit.
@@ -694,9 +740,9 @@ pub fn commit_diff_data(
             },
         );
     }
-    let evolutions = match &git.history {
+    let (evolutions, renames, name_counts) = match &git.history {
         Some(history) => commit_evolutions(history, &rev, &|path| source_at(&git.repo, &rev, path)),
-        None => vec![],
+        None => (vec![], vec![], vec![]),
     };
     Ok(CommitDiff {
         rev,
@@ -706,6 +752,8 @@ pub fn commit_diff_data(
         message: String::from_utf8_lossy(commit.message_bytes()).into_owned(),
         files,
         evolutions,
+        renames,
+        name_counts,
     })
 }
 
@@ -949,6 +997,128 @@ async fn add_stack_leftovers(
     }
 }
 
+/// A renamed name's derived names (ex: an include guard's
+/// `nsGlobalWindow_h___`, for `nsGlobalWindow`) count as renamed with it, if
+/// it has at least this many characters.
+const MIN_DERIVED_RENAME_CHARS: usize = 4;
+
+/// The words and punctuation of some lines' text, without their whitespace
+/// (so that a rename's realigned lines, or its rewrapped ones, are as
+/// they were): each run of identifier characters, and each other character.
+fn rename_tokens(lines: &[&str]) -> Vec<String> {
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut tokens = vec![];
+    for line in lines {
+        let mut current = String::new();
+        for c in line.chars() {
+            if word(c) {
+                current.push(c);
+                continue;
+            }
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+            if !c.is_whitespace() {
+                tokens.push(c.to_string());
+            }
+        }
+        if !current.is_empty() {
+            tokens.push(current);
+        }
+    }
+    tokens
+}
+
+/// The renames which are all of a hunk's changes, if they are (else none):
+/// each run of its changed lines has the same words and punctuation on both
+/// sides, whitespace aside, but for names of `renames` renamed as they
+/// were, or names derived from them (containing them; see
+/// `MIN_DERIVED_RENAME_CHARS`) renamed with them, and at least one of its
+/// runs has.  (asuth, 2026-12-15, of bug 1416384's patch 3: "It would be
+/// critical that any hunks that still included other changes would still be
+/// shown in the list".)  Ex: bug 1416384's patch 4's hunks renaming
+/// `nsGlobalWindow::` to `nsGlobalWindowInner::` (432 of its 451), but not
+/// those declaring `nsGlobalWindowInner` and `nsGlobalWindowOuter` where
+/// `nsGlobalWindow` was.
+fn hunk_renames(renames: &[NameRename], hunk: &ReviewHunk) -> Vec<NameRename> {
+    if renames.is_empty() {
+        return vec![];
+    }
+    let exact: HashMap<(&str, &str), &NameRename> = renames
+        .iter()
+        .map(|rename| ((rename.from.as_str(), rename.to.as_str()), rename))
+        .collect();
+    let rename_of = |was: &str, is: &str| -> Option<&NameRename> {
+        exact.get(&(was, is)).copied().or_else(|| {
+            renames.iter().find(|rename| {
+                rename.from.chars().count() >= MIN_DERIVED_RENAME_CHARS
+                    && was.contains(rename.from.as_str())
+                    && was.replace(rename.from.as_str(), &rename.to) == is
+            })
+        })
+    };
+    let mut found: BTreeSet<&NameRename> = BTreeSet::new();
+    let mut i = 0;
+    let lines = &hunk.lines;
+    while i < lines.len() {
+        if lines[i].kind == " " {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < lines.len() && lines[i].kind != " " {
+            i += 1;
+        }
+        let side = |kind: &str| -> Vec<&str> {
+            lines[start..i]
+                .iter()
+                .filter(|line| line.kind == kind)
+                .map(|line| line.text.as_str())
+                .collect()
+        };
+        let (was, is) = (rename_tokens(&side("-")), rename_tokens(&side("+")));
+        if was.len() != is.len() {
+            return vec![];
+        }
+        for (a, b) in was.iter().zip(&is) {
+            if a == b {
+                continue;
+            }
+            match rename_of(a, b) {
+                Some(rename) => {
+                    found.insert(rename);
+                }
+                None => return vec![],
+            }
+        }
+    }
+    found.into_iter().cloned().collect()
+}
+
+/// Its hunks' renames, if they're all of their changes (see
+/// `hunk_renames`), by the renames of all of the stack's patches (ex: bug
+/// 1416384's patch 4's `nsGlobalWindow::` to `nsGlobalWindowOuter::`, which
+/// patches 3 and 5 renamed), each a scope's if it is in any of them.
+fn add_rename_only(patches: &mut [ReviewPatch]) {
+    let mut renames: BTreeMap<(String, String), bool> = BTreeMap::new();
+    for rename in patches.iter().flat_map(|patch| &patch.renames) {
+        *renames
+            .entry((rename.from.clone(), rename.to.clone()))
+            .or_default() |= rename.scope;
+    }
+    let renames: Vec<NameRename> = renames
+        .into_iter()
+        .map(|((from, to), scope)| NameRename { from, to, scope })
+        .collect();
+    for hunk in patches
+        .iter_mut()
+        .flat_map(|patch| patch.files.iter_mut())
+        .flat_map(|file| file.hunks.iter_mut())
+    {
+        hunk.renames_only = hunk_renames(&renames, hunk);
+    }
+}
+
 /// A commit's diff from a server without `AbstractServer::commit_diff` of
 /// its own (ex: a remote server whose data API is older than its
 /// `commit-diff` route): its metadata from `commit_info_json` (its header,
@@ -1014,6 +1184,8 @@ pub async fn commit_diff_from_parts(
         message,
         files,
         evolutions: vec![],
+        renames: vec![],
+        name_counts: vec![],
     })
 }
 
@@ -1669,6 +1841,12 @@ pub struct ReviewPatch {
     /// Its renames (see `TokenEvolution`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evolutions: Vec<TokenEvolution>,
+    /// All of its renamed names, and how many of them its files have left
+    /// (see `CommitDiff::renames`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub renames: Vec<NameRename>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub name_counts: Vec<NameCounts>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -2159,6 +2337,10 @@ pub struct ReviewHunk {
     /// shown, as it would show them again (not kept in the view's cache).
     #[serde(skip)]
     pub folded_into_move: bool,
+    /// If its changes are only renames, but whitespace (see `hunk_renames`),
+    /// those renames, each once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub renames_only: Vec<NameRename>,
 }
 
 impl ReviewHunk {
@@ -2785,6 +2967,7 @@ fn review_file(
             continues_after: None,
             changed_later: vec![],
             folded_into_move: false,
+            renames_only: vec![],
         });
     }
     let mut defs: Vec<(usize, ReviewDef)> = defs.into_values().collect();
@@ -3162,9 +3345,12 @@ pub async fn review_view(
             files,
             files_left_out,
             evolutions: diff.evolutions,
+            renames: diff.renames,
+            name_counts: diff.name_counts,
         });
     }
     add_stack_leftovers(server, &mut patches).await;
+    add_rename_only(&mut patches);
     let mut seen = BTreeSet::new();
     indices.retain(|index| seen.insert(index.to_string()));
     let groups = group_patches(&patches);
@@ -5113,8 +5299,42 @@ fn file_facet_values(
     out
 }
 
+/// A hunk's values of the Rename-only hunks facet (see `view_facets`), if its
+/// changes are only renames (see `hunk_renames`), as paths from the facet's
+/// top, (value, name): each of its renames' kind, a scope's (a class's or
+/// namespace's) or another name's, then the rename.
+fn rename_facet_paths(hunk: &ReviewHunk) -> Vec<Vec<(String, String)>> {
+    hunk.renames_only
+        .iter()
+        .map(|rename| {
+            let (kind, name) = match rename.scope {
+                true => ("scope", "Classes and namespaces"),
+                false => ("name", "Other names"),
+            };
+            vec![
+                (kind.to_string(), name.to_string()),
+                (
+                    format!("{}/{}>{}", kind, rename.from, rename.to),
+                    format!("{} \u{2192} {}", rename.from, rename.to),
+                ),
+            ]
+        })
+        .collect()
+}
+
 /// The navigation panel's facets of the view (see `TextFile::facets`), whose
-/// items are its patches' sections' files.
+/// items are its patches' sections' files, and their hunks, of which those
+/// whose changes are only renames (see `hunk_renames`) have the Rename-only
+/// hunks facet's values (see `rename_facet_paths`): its checkboxes hide
+/// them, by the kind of their renames (ex: all of those of classes), or by
+/// rename, a hunk once all of its renames' are hidden, and a file or
+/// definition once all of its hunks are (see facets.js's `data-parts`, and
+/// try-review.js's `hideEmpty`).  (asuth, 2026-12-15, of bug 1416384's
+/// patch 3: "I think it could be interesting to have an option to "Hide
+/// hunks that only contain this rename" or something similar, and that could
+/// also be tied to a facet in the filter UI that would show that it was being
+/// used as an exclusionary filter.  ...  Like being able to state with
+/// confidence / group all the class renames as one".)
 pub fn view_facets(view: &ReviewView) -> Value {
     use crate::cmd_pipeline::facets::{FacetValueView, FacetView};
     #[derive(Default)]
@@ -5231,6 +5451,37 @@ pub fn view_facets(view: &ReviewView) -> Value {
             label.to_string(),
             views(level, by_count),
         ));
+    }
+    // (The rename-only hunks, counted as hunks, rather than files: scopes'
+    // renames first.)
+    let mut renames = Level::default();
+    for patch in &view.patches {
+        for file in &patch.files {
+            if file.summarized() {
+                continue;
+            }
+            for hunk in file.hunks.iter().filter(|hunk| !hunk.folded_into_move) {
+                let mut counted: BTreeSet<String> = BTreeSet::new();
+                for path in rename_facet_paths(hunk) {
+                    let mut level = &mut renames;
+                    for (value, name) in path {
+                        level = level.nested.entry(value.clone()).or_default();
+                        level.name = name;
+                        if counted.insert(value) {
+                            level.count += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !renames.nested.is_empty() {
+        let mut values = views(renames, true);
+        values.sort_by_key(|value| value.value != "scope");
+        let mut view = FacetView::new("rename", "Rename-only hunks".to_string(), values);
+        view.toggles = true;
+        view.parts = true;
+        facets.push(view);
     }
     json!({ "facets": facets, "noun": "file", "nouns": "files" })
 }
@@ -7764,11 +8015,27 @@ fn hunk_html_in(
             strip_slot(&hunk.id)
         ),
     };
+    // (Its facets' values, for facets.js: its Rename-only hunks facet's, if
+    // any, else none, as it's an item in its file's either way, which is
+    // hidden if all of its hunks are; see `view_facets`.)
+    let mut renames: Vec<String> = vec![];
+    for path in rename_facet_paths(hunk) {
+        for (value, _) in path {
+            if !renames.contains(&value) {
+                renames.push(value);
+            }
+        }
+    }
+    let facets = match renames.is_empty() {
+        true => json!({}),
+        false => json!({ "rename": renames }),
+    };
     format!(
-        r#"<div class="tr-hunk{folded}" data-part="{id}" id="{element}">{head}{code}{moved}{later}</div>"#,
+        r#"<div class="tr-hunk{folded}" data-part="{id}" id="{element}" data-facets="{facets}">{head}{code}{moved}{later}</div>"#,
         folded = if folded { " tr-hunk-folded" } else { "" },
         id = escape(&hunk.id),
         element = element,
+        facets = escape(&facets.to_string()),
         head = head,
         code = hunk_code_html(tree, rev, stack, patch, file, hunk),
         moved = moved_html(tree, stack, patch, file, hunk) + &moved_to_html(hunk),
@@ -8050,7 +8317,7 @@ fn file_html(
         .collect();
     let status = file_status_html(patch, file);
     format!(
-        r#"<section class="tr-file" data-part="{id}" id="{element}" data-path="{path}" data-facets="{facets}"><h5 class="tr-file-head">{anchor}<a href="/{tree}/rev/{rev}/{link}?stack={stack}">{path}</a>{status} {strip}</h5>{children}{truncated}</section>"#,
+        r#"<section class="tr-file" data-part="{id}" id="{element}" data-path="{path}" data-facets="{facets}" data-hide-empty><h5 class="tr-file-head">{anchor}<a href="/{tree}/rev/{rev}/{link}?stack={stack}">{path}</a>{status} {strip}</h5>{renames}{children}{truncated}</section>"#,
         id = escape(&file.id),
         element = element_id(&file.id, section),
         anchor = anchor_html(&element_id(&file.id, section), "file's changes"),
@@ -8068,6 +8335,10 @@ fn file_html(
         link = crate::url_encode_path::url_encode_path(&file.path),
         stack = escape(&stack),
         status = status,
+        renames = match &file.removed {
+            Some(_) => String::new(),
+            None => renames_file_html(patch, file, &hunks),
+        },
         // (Its hunks' lines link to the commit whose code they are, by the
         // push's own commit, which stays the same as new indexes rebase it
         // again; see the web-server's `/try/.../source/` route.)
@@ -8100,8 +8371,15 @@ fn file_html(
 /// `token_history`); and the files it renamed.
 fn evolutions_html(tree: &str, view: &ReviewView, i: usize) -> String {
     let patch = &view.patches[i];
+    let renames_only = renames_only_html(view, i);
     if patch.evolutions.is_empty() {
-        return String::new();
+        return match renames_only.is_empty() {
+            true => String::new(),
+            false => format!(
+                r#"<div class="tr-patch-evolutions"><span class="tr-evolutions-head">Renames</span>{}</div>"#,
+                renames_only
+            ),
+        };
     }
     let plural = |n: u32| if n == 1 { "" } else { "s" };
     let mut items = vec![];
@@ -8252,9 +8530,331 @@ fn evolutions_html(tree: &str, view: &ReviewView, i: usize) -> String {
         items.push(format!("<li>{}</li>", item));
     }
     format!(
-        r#"<div class="tr-patch-evolutions"><span class="tr-evolutions-head">Renames</span><ul>{}</ul></div>"#,
-        items.join("")
+        r#"<div class="tr-patch-evolutions"><span class="tr-evolutions-head">Renames</span><ul>{}</ul>{}</div>"#,
+        items.join(""),
+        renames_only
     )
+}
+
+/// A patch's rename-only hunks (see `hunk_renames`; its shown files'), by
+/// rename, most first: how many, and their files' paths; and how many hunks
+/// its shown files have.
+fn patch_rename_hunks(patch: &ReviewPatch) -> (Vec<(&NameRename, usize, BTreeSet<&str>)>, usize) {
+    let mut by: BTreeMap<&NameRename, (usize, BTreeSet<&str>)> = BTreeMap::new();
+    let mut hunks = 0;
+    for file in patch.files.iter().filter(|file| !file.summarized()) {
+        for hunk in &file.hunks {
+            hunks += 1;
+            for rename in &hunk.renames_only {
+                let entry = by.entry(rename).or_default();
+                entry.0 += 1;
+                entry.1.insert(file.path.as_str());
+            }
+        }
+    }
+    let mut by: Vec<(&NameRename, usize, BTreeSet<&str>)> = by
+        .into_iter()
+        .map(|(rename, (n, files))| (rename, n, files))
+        .collect();
+    by.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    (by, hunks)
+}
+
+/// How many of some hunks only rename (`only` of `all`, `place`, ex: "
+/// here"): "Its hunk here only renames", "All 3 of its hunks here only
+/// rename", or "2 of its 3 hunks here only rename".
+fn how_many_hunks_rename(only: usize, all: usize, place: &str) -> String {
+    match (only, all) {
+        (1, 1) => format!("Its hunk{} only renames", place),
+        (only, all) if only == all => {
+            format!(
+                "All {} of its hunks{} only rename",
+                thousands(all as u32),
+                place
+            )
+        }
+        (1, all) => format!(
+            "1 of its {} hunks{} only renames",
+            thousands(all as u32),
+            place
+        ),
+        (only, all) => format!(
+            "{} of its {} hunks{} only rename",
+            thousands(only as u32),
+            thousands(all as u32),
+            place
+        ),
+    }
+}
+
+/// The Rename-only hunks facet's value of a rename (see `rename_facet_paths`).
+fn rename_facet_value(rename: &NameRename) -> String {
+    format!(
+        "{}/{}>{}",
+        if rename.scope { "scope" } else { "name" },
+        rename.from,
+        rename.to
+    )
+}
+
+/// What a name's counts in some files (see `NameCounts`) other than its
+/// code's are: ex: "2 in comments and 1 in a string".
+fn other_counts_text(comment: u32, string: u32, text: u32) -> String {
+    let mut parts = vec![];
+    if comment > 0 {
+        parts.push(format!(
+            "{} in {}",
+            thousands(comment),
+            if comment == 1 {
+                "a comment"
+            } else {
+                "comments"
+            }
+        ));
+    }
+    if string > 0 {
+        parts.push(format!(
+            "{} in {}",
+            thousands(string),
+            if string == 1 { "a string" } else { "strings" }
+        ));
+    }
+    if text > 0 {
+        parts.push(format!("{} in plain text", thousands(text)));
+    }
+    and_list(&parts)
+}
+
+/// A patch's rename-only hunks (see `hunk_renames`), below its renames: how
+/// many of its hunks only rename, in how many files, by rename (and whether
+/// it's a class's or namespace's), with a button hiding them (their Rename-
+/// only hunks facet's values; see try-review.js), and, for each renamed
+/// name, whether those files have any of it left in their code right after
+/// the patch, by their exact counts (see `NameCounts`).  (asuth, 2026-12-15:
+/// "if we can make it clear in the prose in the main body area that there
+/// were none left used as class tokens in the file, I think that would
+/// really help".)  The facet's values are the stack's, so that the button
+/// hides other patches' hunks only making those renames too, which it says
+/// (ex: trydelta's 0ddba11c0ffe's second patch, renaming its first patch's
+/// rename's leftover in a comment).
+fn renames_only_html(view: &ReviewView, i: usize) -> String {
+    let patch = &view.patches[i];
+    let (by, hunks) = patch_rename_hunks(patch);
+    if by.is_empty() {
+        return String::new();
+    }
+    let only: usize = patch
+        .files
+        .iter()
+        .filter(|file| !file.summarized())
+        .flat_map(|file| &file.hunks)
+        .filter(|hunk| !hunk.renames_only.is_empty())
+        .count();
+    let files: BTreeSet<&str> = by
+        .iter()
+        .flat_map(|(_, _, files)| files.iter().copied())
+        .collect();
+    let renames: Vec<String> = by
+        .iter()
+        .map(|(rename, n, _)| {
+            format!(
+                "{} <code>{}</code> to <code>{}</code>{}",
+                thousands(*n as u32),
+                escape(&rename.from),
+                escape(&rename.to),
+                if rename.scope {
+                    " (a class or namespace)"
+                } else {
+                    ""
+                }
+            )
+        })
+        .collect();
+    let plural = |n: usize, one: &str, many: &str| match n {
+        1 => format!("1 {}", one),
+        n => format!("{} {}", thousands(n as u32), many),
+    };
+    let mut html = format!(
+        "{} (whitespace aside), in {}: {}.",
+        how_many_hunks_rename(only, hunks, ""),
+        plural(files.len(), "file", "files"),
+        and_list(&renames)
+    );
+    // (What their files have left of each old name.)
+    let froms: BTreeSet<&str> = by
+        .iter()
+        .map(|(rename, _, _)| rename.from.as_str())
+        .collect();
+    for from in froms {
+        let in_files: BTreeSet<&str> = by
+            .iter()
+            .filter(|(rename, _, _)| rename.from == from)
+            .flat_map(|(_, _, files)| files.iter().copied())
+            .collect();
+        let counts: Vec<&NameCounts> = patch
+            .name_counts
+            .iter()
+            .filter(|counts| counts.name == from && in_files.contains(counts.path.as_str()))
+            .collect();
+        if counts.is_empty() {
+            continue;
+        }
+        let them = match in_files.len() {
+            1 => "its file",
+            _ => "their files",
+        };
+        let uncounted = in_files.len() - counts.len();
+        let uncounted = match uncounted {
+            0 => String::new(),
+            n => format!(" ({} not counted)", plural(n, "file", "files")),
+        };
+        let code: Vec<&&NameCounts> = counts.iter().filter(|counts| counts.code > 0).collect();
+        let others = other_counts_text(
+            counts.iter().map(|c| c.comment).sum(),
+            counts.iter().map(|c| c.string).sum(),
+            counts.iter().map(|c| c.text).sum(),
+        );
+        match code.is_empty() {
+            true => html.push_str(&format!(
+                " None of <code>{}</code> is left in the code of {} right after this patch{}{}.",
+                escape(from),
+                them,
+                match others.is_empty() {
+                    true => String::new(),
+                    false => format!(" ({})", others),
+                },
+                uncounted
+            )),
+            false => html.push_str(&format!(
+                " <code>{}</code> is left in the code of {}{}.",
+                escape(from),
+                and_list(
+                    &code
+                        .iter()
+                        .map(|counts| format!(
+                            "<code>{}</code> ({})",
+                            escape(counts.path.rsplit('/').next().unwrap_or(&counts.path)),
+                            thousands(counts.code)
+                        ))
+                        .collect::<Vec<_>>()
+                ),
+                uncounted
+            )),
+        }
+    }
+    let values: Vec<String> = by
+        .iter()
+        .map(|(rename, _, _)| rename_facet_value(rename))
+        .collect();
+    // (The other patches' hunks only making these renames, which it hides
+    // too: those all of whose renames are these.)
+    let these: BTreeSet<&NameRename> = by.iter().map(|(rename, _, _)| *rename).collect();
+    let others: Vec<(usize, usize)> = view
+        .patches
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| *j != i)
+        .map(|(j, other)| {
+            let n = other
+                .files
+                .iter()
+                .filter(|file| !file.summarized())
+                .flat_map(|file| &file.hunks)
+                .filter(|hunk| {
+                    !hunk.renames_only.is_empty()
+                        && hunk
+                            .renames_only
+                            .iter()
+                            .all(|rename| these.contains(rename))
+                })
+                .count();
+            (j, n)
+        })
+        .filter(|(_, n)| *n > 0)
+        .collect();
+    let also = match others.as_slice() {
+        [] => String::new(),
+        [(j, n)] => format!(" (and {} in patch {})", thousands(*n as u32), j + 1),
+        _ => format!(
+            " (and {} in patches {})",
+            thousands(others.iter().map(|(_, n)| *n as u32).sum()),
+            and_list(
+                &others
+                    .iter()
+                    .map(|(j, _)| (j + 1).to_string())
+                    .collect::<Vec<_>>()
+            )
+        ),
+    };
+    format!(
+        r#"<p class="tr-renames-only">{} <button type="button" class="tr-renames-toggle" data-renames="{}" data-hide="Hide these hunks{also}" data-show="Show these hunks{also}" hidden>Hide these hunks{also}</button></p>"#,
+        html,
+        escape(&serde_json::to_string(&values).unwrap_or_default()),
+        also = escape(&also)
+    )
+}
+
+/// A file's rename-only hunks (see `hunk_renames`) of a section, under its
+/// heading: how many of its hunks there only rename, and whether it has any
+/// of each old name left in its code right after the patch, by its exact
+/// counts (see `NameCounts`).
+fn renames_file_html(patch: &ReviewPatch, file: &ReviewFile, hunks: &[&ReviewHunk]) -> String {
+    let only: Vec<&&ReviewHunk> = hunks
+        .iter()
+        .filter(|hunk| !hunk.renames_only.is_empty())
+        .collect();
+    if only.is_empty() {
+        return String::new();
+    }
+    let renames: BTreeSet<&NameRename> = only.iter().flat_map(|hunk| &hunk.renames_only).collect();
+    let mut html = format!(
+        "{} (whitespace aside): {}.",
+        how_many_hunks_rename(only.len(), hunks.len(), " here"),
+        and_list(
+            &renames
+                .iter()
+                .map(|rename| format!(
+                    "<code>{}</code> to <code>{}</code>",
+                    escape(&rename.from),
+                    escape(&rename.to)
+                ))
+                .collect::<Vec<_>>()
+        )
+    );
+    let froms: BTreeSet<&str> = renames.iter().map(|rename| rename.from.as_str()).collect();
+    for from in froms {
+        let Some(counts) = patch
+            .name_counts
+            .iter()
+            .find(|counts| counts.name == from && counts.path == file.path)
+        else {
+            continue;
+        };
+        let others = other_counts_text(counts.comment, counts.string, counts.text);
+        html.push_str(&match counts.code {
+            0 => format!(
+                " None of <code>{}</code> is left in its code right after this patch{}.",
+                escape(from),
+                match others.is_empty() {
+                    true => String::new(),
+                    false => format!(" ({})", others),
+                }
+            ),
+            n => format!(
+                " <code>{}</code> is left in its code {} right after this patch{}.",
+                escape(from),
+                match n {
+                    1 => "once".to_string(),
+                    n => format!("{} times", thousands(n)),
+                },
+                match others.is_empty() {
+                    true => String::new(),
+                    false => format!(", and {}", others),
+                }
+            ),
+        });
+    }
+    format!(r#"<p class="tr-renames-file">{}</p>"#, html)
 }
 
 /// Where a renamed name is left (see `leftovers::Leftovers`), after a patch or
@@ -9768,6 +10368,7 @@ Binary files img.png and img.png differ
                         continues_after: None,
                         changed_later: vec![],
                         folded_into_move: false,
+                        renames_only: vec![],
                     }],
                     truncated: false,
                     removed: None,
@@ -9778,6 +10379,8 @@ Binary files img.png and img.png differ
                 .collect(),
             files_left_out: 0,
             evolutions: vec![],
+            renames: vec![],
+            name_counts: vec![],
         }
     }
 
@@ -10054,6 +10657,7 @@ Binary files img.png and img.png differ
             continues_after: None,
             changed_later: vec![],
             folded_into_move: false,
+            renames_only: vec![],
         };
         let mut first = patch("r1", &["a.cpp"], 1, 1);
         first.parent = Some("p0".to_string());
@@ -10303,6 +10907,7 @@ Binary files img.png and img.png differ
             continues_after: None,
             changed_later: vec![],
             folded_into_move: false,
+            renames_only: vec![],
         };
         let removal = |id: &str| {
             hunk(
@@ -10387,6 +10992,7 @@ Binary files img.png and img.png differ
             continues_after: None,
             changed_later: vec![],
             folded_into_move: false,
+            renames_only: vec![],
         };
         let mut moving = patch("r1", &["v.h", "w.h"], 1, 1);
         moving.files[0].hunks = vec![hunk(
@@ -10589,6 +11195,7 @@ Binary files img.png and img.png differ
             continues_after: None,
             changed_later: vec![],
             folded_into_move: false,
+            renames_only: vec![],
         };
         let mut moving = patch("r1", &["a.cpp", "b.cpp"], 1, 2);
         moving.files[0].defs.push(ReviewDef {
@@ -11029,21 +11636,40 @@ Binary files img.png and img.png differ
     fn test_commit_evolutions() {
         let (dir, history) = crate::hyperblame::token_history::tests::test_history("evolutions");
         let rename = crate::hyperblame::token_history::tests::RENAME;
-        let evolutions = commit_evolutions(&history, rename, &|_| None);
+        let (evolutions, renames, _) = commit_evolutions(&history, rename, &|_| None);
         let names: Vec<_> = evolutions
             .iter()
-            .map(|e| (e.from.as_str(), e.to.as_str(), e.file, e.symbols, e.changed))
+            .map(|e| {
+                (
+                    e.from.as_str(),
+                    e.to.as_str(),
+                    e.file,
+                    e.symbols,
+                    e.changed,
+                    e.scope,
+                )
+            })
             .collect();
+        // (A class's name, as `BackstagePass::GetPrincipal`'s scope's.)
+        assert_eq!(
+            renames,
+            vec![NameRename {
+                from: "BackstagePass".to_string(),
+                to: "SystemGlobal".to_string(),
+                scope: true,
+            }]
+        );
         assert_eq!(
             names,
             vec![
-                ("BackstagePass", "SystemGlobal", false, 2, Some(38)),
+                ("BackstagePass", "SystemGlobal", false, 2, Some(38), true),
                 (
                     "js/xpconnect/src/BackstagePass.h",
                     "js/xpconnect/src/SystemGlobal.h",
                     true,
                     0,
-                    None
+                    None,
+                    false
                 ),
             ]
         );
@@ -11123,6 +11749,7 @@ Binary files img.png and img.png differ
             continues_after: None,
             changed_later: vec![],
             folded_into_move: false,
+            renames_only: vec![],
         };
         let def = |id: &str, name: &str| ReviewDef {
             id: id.to_string(),
@@ -11875,6 +12502,7 @@ Binary files img.png and img.png differ
                 continues_after: None,
                 changed_later: vec![],
                 folded_into_move: false,
+                renames_only: vec![],
             }],
             truncated: false,
             removed: None,
@@ -12262,6 +12890,7 @@ Binary files img.png and img.png differ
             continues_after: None,
             changed_later: vec![],
             folded_into_move: false,
+            renames_only: vec![],
         }
     }
 
@@ -12867,6 +13496,308 @@ Binary files img.png and img.png differ
             changed.contains("b.cpp lines 1&ndash;2</a>, as it was there"),
             "{}",
             changed
+        );
+    }
+
+    #[test]
+    fn test_rename_only_hunks() {
+        let rename = |from: &str, to: &str, scope: bool| NameRename {
+            from: from.to_string(),
+            to: to.to_string(),
+            scope,
+        };
+        let inner = rename("nsGlobalWindow", "nsGlobalWindowInner", true);
+        let outer = rename("nsGlobalWindow", "nsGlobalWindowOuter", true);
+        let get = rename("GetFoo", "GetBar", false);
+        let short = rename("Foo", "Baz", false);
+        let renames = vec![inner.clone(), outer.clone(), get.clone(), short.clone()];
+        let hunk = |id: &str, lines: &[(&str, &str)]| ReviewHunk {
+            lines: lines
+                .iter()
+                .map(|(kind, text)| HunkLine {
+                    kind: kind.to_string(),
+                    text: text.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..kind_hunk(id, None, "+", 1, &[])
+        };
+        // (A class's head, its continuation lines realigned, and its include
+        // guard, a name derived from it.)
+        let realigned = hunk(
+            "h1",
+            &[
+                ("-", "#ifndef nsGlobalWindow_h___"),
+                ("+", "#ifndef nsGlobalWindowInner_h___"),
+                (" ", "// A window."),
+                ("-", "class nsGlobalWindow : public A,"),
+                ("-", "                       public B"),
+                ("+", "class nsGlobalWindowInner : public A,"),
+                ("+", "                            public B"),
+                (" ", "{"),
+            ],
+        );
+        assert_eq!(hunk_renames(&renames, &realigned), vec![inner.clone()]);
+        // (Two renames, each once; and rewrapped lines.)
+        let two = hunk(
+            "h2",
+            &[
+                ("-", "  nsGlobalWindow::GetFoo(a, b);"),
+                ("+", "  nsGlobalWindowOuter::GetBar("),
+                ("+", "    a, b);"),
+            ],
+        );
+        assert_eq!(
+            hunk_renames(&renames, &two),
+            vec![get.clone(), outer.clone()]
+        );
+        // (Not with other changes, nor names it didn't rename, nor a name
+        // declared twice where it was once, nor without renames.)
+        for (lines, why) in [
+            (
+                vec![
+                    ("-", "nsGlobalWindow* w = Get();"),
+                    ("+", "nsGlobalWindowInner* w = GetOther();"),
+                ],
+                "another change",
+            ),
+            (
+                vec![("-", "Thing();"), ("+", "Other();")],
+                "an unrenamed name",
+            ),
+            (
+                vec![
+                    ("-", "class nsGlobalWindow;"),
+                    ("+", "class nsGlobalWindowInner;"),
+                    ("+", "class nsGlobalWindowOuter;"),
+                ],
+                "a split declaration",
+            ),
+            (vec![("-", "  x();"), ("+", "    x();")], "only whitespace"),
+            (vec![("+", "nsGlobalWindowInner();")], "only added lines"),
+            // (A short name's derived names aren't its; its own name is.)
+            (
+                vec![("-", "#ifdef Foo_h"), ("+", "#ifdef Baz_h")],
+                "a short name's derived name",
+            ),
+        ] {
+            assert!(
+                hunk_renames(&renames, &hunk("h", &lines)).is_empty(),
+                "{}",
+                why
+            );
+        }
+        assert_eq!(
+            hunk_renames(&renames, &hunk("h", &[("-", "Foo();"), ("+", "Baz();")])),
+            vec![short.clone()]
+        );
+
+        // (By all of the stack's renames: the second patch's hunk renaming
+        // to nsGlobalWindowOuter, which only the first renamed.)
+        let file = |path: &str, hunks: Vec<ReviewHunk>| ReviewFile {
+            id: format!("f:r:{}", path),
+            path: path.to_string(),
+            status: "changed".to_string(),
+            hunks,
+            ..removed_file(0)
+        };
+        let other = hunk("h3", &[("-", "  Other();"), ("+", "  Another();")]);
+        let mut patches = vec![
+            ReviewPatch {
+                id: "p:r1".to_string(),
+                rev: "r1".to_string(),
+                files: vec![file(
+                    "nsGlobalWindowInner.h",
+                    vec![realigned.clone(), other.clone()],
+                )],
+                renames: vec![inner.clone(), outer.clone()],
+                name_counts: vec![NameCounts {
+                    path: "nsGlobalWindowInner.h".to_string(),
+                    name: "nsGlobalWindow".to_string(),
+                    comment: 2,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ReviewPatch {
+                id: "p:r2".to_string(),
+                rev: "r2".to_string(),
+                files: vec![file("nsGlobalWindowInner.cpp", vec![two.clone()])],
+                renames: vec![get.clone()],
+                name_counts: vec![NameCounts {
+                    path: "nsGlobalWindowInner.cpp".to_string(),
+                    name: "GetFoo".to_string(),
+                    code: 3,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ];
+        add_rename_only(&mut patches);
+        assert_eq!(
+            patches[0].files[0].hunks[0].renames_only,
+            vec![inner.clone()]
+        );
+        assert!(patches[0].files[0].hunks[1].renames_only.is_empty());
+        assert_eq!(
+            patches[1].files[0].hunks[0].renames_only,
+            vec![get.clone(), outer.clone()]
+        );
+
+        // (The facet: the hunks, by their renames' kinds, then renames,
+        // scopes' first, of checkboxes, counting hunks.)
+        let view = ReviewView {
+            push: "x".to_string(),
+            key: String::new(),
+            indices: vec![],
+            patches,
+            groups: vec![],
+            task_selections: 0,
+            truncated: false,
+            semantic_head: None,
+            semantic_failure: None,
+            semantic_trunk: None,
+            landed: vec![],
+            slicing: None,
+            sym_infos: None,
+            blame_infos: vec![],
+            later: vec![],
+            moved: vec![],
+            moved_to: vec![],
+            block_sym_info: None,
+            landed_of: None,
+            semantic_pending: None,
+        };
+        let facets = view_facets(&view);
+        let facet = facets["facets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|facet| facet["key"] == "rename")
+            .unwrap();
+        assert_eq!(facet["label"], "Rename-only hunks");
+        assert_eq!(
+            (facet["toggles"].clone(), facet["parts"].clone()),
+            (json!(true), json!(true))
+        );
+        let shape: Vec<(String, u64, Vec<(String, u64)>)> = facet["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| {
+                (
+                    value["name"].as_str().unwrap().to_string(),
+                    value["count"].as_u64().unwrap(),
+                    value["values"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|nested| {
+                            (
+                                nested["value"].as_str().unwrap().to_string(),
+                                nested["count"].as_u64().unwrap(),
+                            )
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                (
+                    "Classes and namespaces".to_string(),
+                    2,
+                    vec![
+                        ("scope/nsGlobalWindow>nsGlobalWindowInner".to_string(), 1),
+                        ("scope/nsGlobalWindow>nsGlobalWindowOuter".to_string(), 1),
+                    ]
+                ),
+                (
+                    "Other names".to_string(),
+                    1,
+                    vec![("name/GetFoo>GetBar".to_string(), 1)]
+                ),
+            ]
+        );
+        // (A rename-only hunk's values, and another's none, for facets.js.)
+        let file = &view.patches[1].files[0];
+        let html = hunk_html("tests", "r2", "x", 1, file, &file.hunks[0], false);
+        assert!(
+            html.contains(&format!(
+                r#"data-facets="{}""#,
+                escape(r#"{"rename":["name","name/GetFoo>GetBar","scope","scope/nsGlobalWindow>nsGlobalWindowOuter"]}"#)
+            )),
+            "{}",
+            html
+        );
+        let file = &view.patches[0].files[0];
+        let html = hunk_html("tests", "r1", "x", 0, file, &file.hunks[1], false);
+        assert!(
+            html.contains(&format!(r#"data-facets="{}""#, escape("{}"))),
+            "{}",
+            html
+        );
+
+        // (The prose: the patch's, with its button, and what's left of the
+        // old names in their files' code, by their counts.)
+        let prose = renames_only_html(&view, 0);
+        assert!(
+            prose.contains(
+                "1 of its 2 hunks only renames (whitespace aside), in 1 file: 1 <code>nsGlobalWindow</code> to <code>nsGlobalWindowInner</code> (a class or namespace). None of <code>nsGlobalWindow</code> is left in the code of its file right after this patch (2 in comments)."
+            ) && prose.contains(&format!(
+                r#"data-renames="{}""#,
+                escape(r#"["scope/nsGlobalWindow>nsGlobalWindowInner"]"#)
+            )),
+            "{}",
+            prose
+        );
+        let prose = renames_only_html(&view, 1);
+        assert!(
+            prose.contains("<code>GetFoo</code> is left in the code of <code>nsGlobalWindowInner.cpp</code> (3).")
+                // (Without counts of nsGlobalWindow there, nothing of it.)
+                && !prose.contains("None of"),
+            "{}",
+            prose
+        );
+        // (A patch's button says which other patches' hunks only making its
+        // renames it hides too: not the first patch's, which has another
+        // rename, but a third's only renaming GetFoo.)
+        assert!(prose.contains(r#">Hide these hunks</button>"#), "{}", prose);
+        let mut more = view.clone();
+        let mut get_only = hunk("h4", &[("-", "GetFoo();"), ("+", "GetBar();")]);
+        get_only.renames_only = vec![get.clone()];
+        more.patches.push(ReviewPatch {
+            id: "p:r3".to_string(),
+            rev: "r3".to_string(),
+            files: vec![ReviewFile {
+                id: "f:r3:c.cpp".to_string(),
+                path: "c.cpp".to_string(),
+                status: "changed".to_string(),
+                hunks: vec![get_only],
+                ..removed_file(0)
+            }],
+            ..Default::default()
+        });
+        let prose = renames_only_html(&more, 1);
+        assert!(
+            prose.contains(r#"data-show="Show these hunks (and 1 in patch 3)" hidden>Hide these hunks (and 1 in patch 3)</button>"#),
+            "{}",
+            prose
+        );
+        // (And the file's, under its heading.)
+        let file = &view.patches[0].files[0];
+        let hunks: Vec<&ReviewHunk> = file.hunks.iter().collect();
+        assert_eq!(
+            renames_file_html(&view.patches[0], file, &hunks),
+            r#"<p class="tr-renames-file">1 of its 2 hunks here only renames (whitespace aside): <code>nsGlobalWindow</code> to <code>nsGlobalWindowInner</code>. None of <code>nsGlobalWindow</code> is left in its code right after this patch (2 in comments).</p>"#
+        );
+        let file = &view.patches[1].files[0];
+        let hunks: Vec<&ReviewHunk> = file.hunks.iter().collect();
+        assert!(
+            renames_file_html(&view.patches[1], file, &hunks).contains(
+                "<code>GetFoo</code> is left in its code 3 times right after this patch."
+            ),
         );
     }
 

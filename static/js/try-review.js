@@ -9,7 +9,8 @@
 // browser and shared with its other tabs, the review's summary in the
 // navigation panel (what's marked how, and that it's kept), the view's crumbs
 // in the page's breadcrumbs, and its sections and patches hidden when the
-// panel's facets hide all of their files.
+// panel's facets hide all of their files (and its definitions, all of their
+// hunks), and its patches' buttons hiding their rename-only hunks.
 
 // (A menu's groups in `count` columns of about as many rows.)
 function menuColumns(groups, count) {
@@ -75,7 +76,11 @@ var TryReview = new (class TryReview {
     this.addJumpPicker();
     this.addThenNowCrumb();
     this.addPanelSection();
-    this.root.addEventListener("facetschange", () => this.hideEmpty());
+    this.root.addEventListener("facetschange", () => {
+      this.hideEmpty();
+      this.updateRenameToggles();
+    });
+    this.addRenameToggles();
     this.watchSemanticPhase();
     this.ready = this.start();
   }
@@ -1238,8 +1243,63 @@ var TryReview = new (class TryReview {
     this.undoButton.disabled = !this.review.canUndo();
   }
 
-  // (A section, or patch, all of whose files the facets hide, is hidden.)
+  // A patch's button hiding its rename-only hunks (see the tools'
+  // `renames_only_html`): it leaves out their renames' values of the
+  // Rename-only hunks facet (see `view_facets`), or shows them again, if
+  // they're all left out (or values they're in are, ex: all classes').
+  addRenameToggles() {
+    this.root.addEventListener("click", event => {
+      const button = event.target.closest(".tr-renames-toggle");
+      if (!button || !window.ResultFacets) {
+        return;
+      }
+      const values = JSON.parse(button.dataset.renames);
+      const hide = !values.every(value => this.renameHidden(value));
+      for (const value of values) {
+        if (hide) {
+          ResultFacets.setExcluded("rename", value, true);
+          continue;
+        }
+        // (And the values it's in, ex: its kind's.)
+        const parts = value.split("/");
+        for (let i = 1; i <= parts.length; i++) {
+          const at = parts.slice(0, i).join("/");
+          if (ResultFacets.isExcluded("rename", at)) {
+            ResultFacets.setExcluded("rename", at, false);
+          }
+        }
+      }
+    });
+    this.updateRenameToggles();
+  }
+
+  // Whether a Rename-only hunks facet's value is left out, or a value it's in.
+  renameHidden(value) {
+    const parts = value.split("/");
+    return parts.some((_, i) => ResultFacets.isExcluded("rename", parts.slice(0, i + 1).join("/")));
+  }
+
+  updateRenameToggles() {
+    if (!window.ResultFacets) {
+      return;
+    }
+    for (const button of this.root.querySelectorAll(".tr-renames-toggle")) {
+      const hidden = JSON.parse(button.dataset.renames).every(value => this.renameHidden(value));
+      button.hidden = false;
+      // (Which say which other patches' hunks they hide too; see the tools'
+      // `renames_only_html`.)
+      button.textContent = hidden ? (button.dataset.show || "Show these hunks")
+        : (button.dataset.hide || "Hide these hunks");
+      button.setAttribute("aria-pressed", hidden ? "true" : "false");
+    }
+  }
+
+  // (A section, or patch, all of whose files the facets hide, is hidden; and
+  // a definition, all of whose hunks they hide, ex: its rename-only hunks.)
   hideEmpty() {
+    for (const def of this.root.querySelectorAll(".tr-def")) {
+      def.hidden = !!def.querySelector(".tr-hunk") && !def.querySelector(".tr-hunk:not([hidden])");
+    }
     for (const section of this.root.querySelectorAll(".tr-section")) {
       section.hidden = !section.querySelector(".tr-file:not([hidden])");
     }

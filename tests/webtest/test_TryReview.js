@@ -884,5 +884,65 @@ add_task(async function test_TryReviewRenameLeftovers() {
      `and where (${left?.textContent})`);
   ok(/^\/trydelta\/try\/hg\/0ddba11c0ffe\/source\/[0-9a-f]{40}\/user\.cpp#9$/.test(left?.querySelector("a")?.getAttribute("href") ?? ""),
      `linked to its line as of the patch (${left?.querySelector("a")?.getAttribute("href")})`);
-  ok(!doc().querySelector("#tr-patch-2 .tr-patch-evolutions"), "The second patch renames no symbols");
+  ok(!doc().querySelector("#tr-patch-2 .tr-patch-evolutions ul"), "The second patch renames no symbols");
+});
+
+// (A patch's hunks which only rename can be hidden: 0ddba11c0ffe's first
+// patch's gadget.h hunk only renames FrobTwice to FrobDouble, but its
+// user.cpp hunk adds a comment too; its second patch's only hunk renames
+// FrobTwice in that comment.)
+add_task(async function test_TryReviewRenameOnlyHunks() {
+  await TestUtils.loadPath("/trydelta/try/hg/0ddba11c0ffe");
+  if (!doc().querySelector("#try-review")) {
+    doc().querySelector(".try-import-button").click();
+    await waitForCondition(() => doc()?.querySelector("#try-review"),
+                           "The push is imported", 500, 240);
+  }
+  await waitForCondition(() => doc().querySelector("#try-review[data-review-ready]"),
+                         "The review is loaded");
+  const patch = doc().querySelector("#tr-patch-1");
+  const only = patch.querySelector(".tr-renames-only");
+  const text = only?.textContent ?? "";
+  ok(text.includes("1 of its 2 hunks only renames (whitespace aside), in 1 file: 1 FrobTwice to FrobDouble."),
+     `The first patch says which of its hunks only rename (${text})`);
+  ok(text.includes("None of FrobTwice is left in the code of its file right after this patch."),
+     `and that their file has none of the old name left in its code (${text})`);
+  const gadget = patch.querySelector('.tr-file[data-path="gadget.h"]');
+  const user = patch.querySelector('.tr-file[data-path="user.cpp"]');
+  const note = gadget?.querySelector(".tr-renames-file")?.textContent ?? "";
+  ok(note.startsWith("Its hunk here only renames (whitespace aside): FrobTwice to FrobDouble. None of FrobTwice is left in its code"),
+     `The file says so too (${note})`);
+  ok(!user?.querySelector(".tr-renames-file"), "but not the one whose hunk has other changes");
+
+  const facet = doc().querySelector('.facet[data-facet="rename"]');
+  ok(facet?.hasAttribute("data-toggles") && facet.hasAttribute("data-parts"),
+     "The navigation panel's facets have the rename-only hunks, as checkboxes");
+  const kind = facet?.querySelector('.facet-value[data-value="name"]');
+  const value = facet?.querySelector('.facet-value[data-value="name/FrobTwice>FrobDouble"]');
+  is(value?.querySelector(".facet-count")?.textContent, "2", "by rename, counting hunks (both patches')");
+  ok(kind?.textContent.includes("Other names"), "under their kind");
+
+  const second = doc().querySelector("#tr-patch-2");
+  const secondText = second.querySelector(".tr-renames-only")?.textContent ?? "";
+  ok(secondText.includes("Its hunk only renames (whitespace aside), in 1 file: 1 FrobTwice to FrobDouble."),
+     `The second patch's hunk only renames too, by the first patch's rename (${secondText})`);
+
+  const button = only?.querySelector(".tr-renames-toggle");
+  ok(button && !button.hidden, "The patch has a button hiding them");
+  is(button?.textContent, "Hide these hunks (and 1 in patch 2)", "which says it hides the second patch's too");
+  TestUtils.click(button);
+  ok(gadget.hidden, "which hides the file whose only hunk only renames");
+  ok(!user.hidden, "but not the one whose hunk has other changes");
+  ok(second.hidden, "and the second patch, whose only hunk only renames");
+  is(value.getAttribute("aria-pressed"), "false", "and leaves the rename out in the facet");
+  is(button.textContent, "Show these hunks (and 1 in patch 2)", "and then shows them again");
+  TestUtils.click(button);
+  ok(!gadget.hidden && !second.hidden && value.getAttribute("aria-pressed") == "true", "which it does");
+
+  TestUtils.click(kind);
+  ok(gadget.hidden && !user.hidden, "The facet's kind of renames hides them too");
+  is(button.textContent, "Show these hunks (and 1 in patch 2)", "which the button says");
+  TestUtils.click(button);
+  ok(!gadget.hidden && kind.getAttribute("aria-pressed") == "true",
+     "and showing them shows the kind again");
 });
