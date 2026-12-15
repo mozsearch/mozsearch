@@ -759,6 +759,30 @@ var BlameColorizer = new (class BlameColorizer {
   }
 })();
 
+// Hover intent: a strip the mouse enters while it's moving across, rather
+// than to it, shows its popup only once the mouse slows down or rests over a
+// strip (see `BlameStripHoverHandler.isCrossing`).  On pages with two columns
+// of code with blame (reviews, bugs' and crash stacks' literate views), the
+// mouse crossing from the left column to the right one passed over the right
+// one's strips, showing a popup, and then over the popup, which kept it
+// (asuth, 2026-12-14).  Moving along a strip (from line to line) isn't
+// crossing it.  Speeds are in pixels per millisecond.
+const BLAME_HOVER_INTENT = {
+  // The pointer's recent movement which its speed is of.
+  windowMs: 60,
+  // A strip entered moving right faster than this (and more right than up or
+  // down) is being crossed.
+  rightwardSpeed: 0.3,
+  // Moving left, from the code to the strip's right (its popup flickering at
+  // worst, rather than staying), only faster than this, and twice as much
+  // left as up or down.
+  leftwardSpeed: 0.8,
+  // Its popup shows once the pointer, over the strip, is slower than this...
+  settledSpeed: 0.1,
+  // ...or hasn't moved for this long.
+  restMs: 120,
+};
+
 var BlameStripHoverHandler = new (class BlameStripHoverHandler {
   constructor() {
     // The .blame-strip element the mouse is hovering over.  Clicking on the
@@ -768,6 +792,16 @@ var BlameStripHoverHandler = new (class BlameStripHoverHandler {
     // Set to true if the user clicks on the blame strip. This will keep the
     // keep the popup visible until the user clicks elsewhere.
     this.keepVisible = false;
+    // The pointer's recent positions ({ x, y, t }), for its speed, and a
+    // strip it entered while crossing, whose popup waits for it to settle
+    // (see `BLAME_HOVER_INTENT`).
+    this.samples = [];
+    this.pending = null;
+    this.pendingTimer = 0;
+    document.addEventListener("mousemove", event => this.sample(event), {
+      capture: true,
+      passive: true,
+    });
 
     for (let element of document.querySelectorAll(".blame-strip")) {
       element.addEventListener("mouseenter", this);
@@ -798,6 +832,94 @@ var BlameStripHoverHandler = new (class BlameStripHoverHandler {
 
   isStripElement(elem) {
     return elem.matches(".blame-strip") || elem.matches(".cov-strip");
+  }
+
+  /** Remember where the pointer is (a trusted event's), for its speed. */
+  record(event) {
+    if (!event.isTrusted) {
+      return;
+    }
+    const t = event.timeStamp;
+    this.samples.push({ x: event.clientX, y: event.clientY, t });
+    while (this.samples.length > 2 && t - this.samples[0].t > BLAME_HOVER_INTENT.windowMs) {
+      this.samples.shift();
+    }
+  }
+
+  /**
+   * The pointer's velocity over its recent movement ({ x, y }), or null if
+   * that's too little to tell.
+   */
+  velocity() {
+    if (this.samples.length < 2) {
+      return null;
+    }
+    const first = this.samples[0];
+    const last = this.samples[this.samples.length - 1];
+    const dt = last.t - first.t;
+    if (dt < 8) {
+      return null;
+    }
+    return { x: (last.x - first.x) / dt, y: (last.y - first.y) / dt };
+  }
+
+  /**
+   * Whether the mouse entered a strip (`event`, its mouseenter) while
+   * crossing it, rather than moving to it or along it.  (Synthetic events,
+   * ex: the webtests', never are.)
+   */
+  isCrossing(event) {
+    if (!event.isTrusted) {
+      return false;
+    }
+    this.record(event);
+    const v = this.velocity();
+    if (!v) {
+      return false;
+    }
+    const { rightwardSpeed, leftwardSpeed } = BLAME_HOVER_INTENT;
+    if (v.x > 0) {
+      return v.x > rightwardSpeed && v.x > Math.abs(v.y);
+    }
+    return -v.x > leftwardSpeed && -v.x > 2 * Math.abs(v.y);
+  }
+
+  /**
+   * A mousemove: remembered, and if a strip's popup waits for the pointer to
+   * settle over it, shown if it has slowed down, or once it rests.
+   */
+  sample(event) {
+    this.record(event);
+    if (!this.pending || event.target !== this.pending) {
+      return;
+    }
+    const v = this.velocity();
+    if (v && Math.hypot(v.x, v.y) < BLAME_HOVER_INTENT.settledSpeed) {
+      this.showPending();
+    } else {
+      this.awaitRest();
+    }
+  }
+
+  awaitRest() {
+    clearTimeout(this.pendingTimer);
+    this.pendingTimer = setTimeout(() => this.showPending(), BLAME_HOVER_INTENT.restMs);
+  }
+
+  cancelPending() {
+    clearTimeout(this.pendingTimer);
+    this.pending = null;
+  }
+
+  /** Show the popup of the strip waiting for the pointer, if it's still over it. */
+  showPending() {
+    const element = this.pending;
+    this.cancelPending();
+    if (!element || !element.matches(":hover") || ContextMenu.active || this.keepVisible) {
+      return;
+    }
+    this.mouseElement = element;
+    BlamePopup.triggerElement = element;
   }
 
   handleEvent(event) {
@@ -853,6 +975,8 @@ var BlameStripHoverHandler = new (class BlameStripHoverHandler {
       event.type == "scroll" ||
       clickedOutsideBlameStrip
     ) {
+      // (A strip crossed without settling shows nothing.)
+      this.cancelPending();
       this.keepVisible = false;
       this.mouseElement = null;
       setTimeout(() => {
@@ -884,6 +1008,19 @@ var BlameStripHoverHandler = new (class BlameStripHoverHandler {
         BlamePopup.triggerElement = null;
         return;
       }
+      // A strip the mouse is crossing waits for it to settle over it (see
+      // `BLAME_HOVER_INTENT`); the popup of the strip it came from, if any,
+      // closes meanwhile, as its mouseleave said.
+      if (
+        event.type == "mouseenter" &&
+        this.isStripElement(event.target) &&
+        this.isCrossing(event)
+      ) {
+        this.pending = event.target;
+        this.awaitRest();
+        return;
+      }
+      this.cancelPending();
       this.keepVisible = isClick;
       this.mouseElement = event.target;
       if (this.mouseElement != BlamePopup.popup) {
