@@ -12,7 +12,10 @@
 //! - The tree's specs' definitions (a spec tree's) their MDN pages.
 //!
 //! Only as BCD says, never by matching names with the specs' definitions, and
-//! only for spec URLs whose anchors the specs define.
+//! only for spec URLs whose anchors the specs define.  A URL of a section
+//! defining one IDL definition of the WebIDL member's kind is of that
+//! definition (see `spec_analyze::add_section_definitions`), as a URL of a
+//! Bikeshed link's id is of what it links to (see `url_definition`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -154,16 +157,31 @@ pub struct WebIdlStats {
     pub mdn: usize,
 }
 
+/// The kind of the structured records of the spec definitions which WebIDL
+/// symbols with spec slots of `slot_kind` (see `bcd_paths`) reflect (see
+/// `spec_analyze::dfn_kind`).
+fn definition_kind(slot_kind: &str) -> &'static str {
+    match slot_kind {
+        "interface" => "class",
+        "attribute" => "field",
+        "const" => "const",
+        _ => "method",
+    }
+}
+
 /// The supplement records of the tree's WebIDL files' symbols (`webidl`, by
 /// their paths and sources, in the analysis webidl-analyze wrote in
 /// `analysis_root`), by their files: their spec definitions (as `defined`,
-/// see `url_definition`) and MDN pages, as BCD has them.
+/// see `url_definition`, or the definition of their kind which a section
+/// they're of defines, by `section_definition`, see
+/// `citations::Defined::section_definition`) and MDN pages, as BCD has them.
 pub fn webidl_supplements(
     bcd: &Bcd,
     webidl: &[(String, String)],
     analysis_root: &Path,
     config: &SpecsConfig,
     defined: &dyn Fn(&str) -> bool,
+    section_definition: &dyn Fn(&str, &str) -> Option<String>,
 ) -> (Vec<(String, Vec<Record>)>, WebIdlStats) {
     let mut stats = WebIdlStats::default();
     // The interfaces including each mixin.
@@ -204,7 +222,8 @@ pub fn webidl_supplements(
                 let spec = features
                     .iter()
                     .flat_map(|f| &f.spec_urls)
-                    .find_map(|url| url_definition(url, config, defined));
+                    .find_map(|url| url_definition(url, config, defined))
+                    .map(|sym| section_definition(&sym, definition_kind(slot_kind)).unwrap_or(sym));
                 let mdn: Vec<&String> =
                     features.iter().filter_map(|f| f.mdn_url.as_ref()).collect();
                 stats.spec += usize::from(spec.is_some());

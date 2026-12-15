@@ -502,6 +502,82 @@ pub fn spec_structured(
     records.push(Record::Structured(loc, value));
 }
 
+/// The kinds of the IDL definitions a section can be of (see
+/// `add_section_definitions`): an interface's (or namespace's, or
+/// dictionary's), a method's, an attribute's (or dictionary member's), and a
+/// constant's (see `dfn_kind`).
+const SECTION_DEFINITION_KINDS: &[&str] = &["class", "method", "field", "const"];
+
+/// At most how many IDL definitions a section's `defines` lists; a section
+/// with more (ex: one with an interface's whole IDL block, whose members it
+/// defines) isn't of any of them.
+const MAX_SECTION_DEFINITIONS: usize = 8;
+
+/// Give the sections (`specSection` structured records) of a file's records
+/// the IDL definitions in their own text, before the next section's heading
+/// (any section's: not their subsections'), as `defines`, if they have 1 to
+/// `MAX_SECTION_DEFINITIONS`, ex: the File System Standard's "The getFile()
+/// method" (`#api-filesystemfilehandle-getfile`) the method's definition
+/// (`#dom-filesystemfilehandle-getfile`), in its "The getFile() method steps
+/// are:".  BCD's spec URLs are sometimes of such sections, ex: of
+/// `FileSystemFileHandle.getFile`'s, which are then of the definition of the
+/// WebIDL member's kind they define (see `bcd::webidl_supplements`).
+pub fn add_section_definitions(records: &mut [Record]) {
+    // (The structured records' locations, symbols and kinds, in the text's
+    // order.)
+    let mut defs: Vec<(Location, usize, String, String)> = records
+        .iter()
+        .enumerate()
+        .filter_map(|(index, record)| match record {
+            Record::Structured(loc, value) if value["implKind"] == "spec" => Some((
+                *loc,
+                index,
+                value["sym"].as_str()?.to_string(),
+                value["kind"].as_str()?.to_string(),
+            )),
+            _ => None,
+        })
+        .collect();
+    defs.sort();
+    let mut section: Option<(usize, Vec<String>)> = None;
+    let mut found: Vec<(usize, Vec<String>)> = vec![];
+    for (_, index, sym, kind) in defs {
+        if kind == "specSection" {
+            found.extend(section.replace((index, vec![])));
+        } else if let Some((_, syms)) = section.as_mut()
+            && SECTION_DEFINITION_KINDS.contains(&kind.as_str())
+            && !syms.contains(&sym)
+        {
+            syms.push(sym);
+        }
+    }
+    found.extend(section);
+    for (index, syms) in found {
+        if syms.is_empty() || syms.len() > MAX_SECTION_DEFINITIONS {
+            continue;
+        }
+        if let Record::Structured(_, value) = &mut records[index] {
+            value["defines"] = json!(syms);
+        }
+    }
+}
+
+/// The definition among a section's `defines` (see `add_section_definitions`)
+/// which is the only one of `kind`, by their kinds (`kind_of`).
+pub fn section_definition<'a>(
+    defines: &'a [String],
+    kind: &str,
+    kind_of: &dyn Fn(&str) -> Option<String>,
+) -> Option<&'a String> {
+    let mut of_kind = defines
+        .iter()
+        .filter(|sym| kind_of(sym).as_deref() == Some(kind));
+    match (of_kind.next(), of_kind.next()) {
+        (Some(sym), None) => Some(sym),
+        _ => None,
+    }
+}
+
 /// The start of each line of a source, for records' locations.
 pub struct Lines {
     starts: Vec<usize>,
@@ -781,10 +857,14 @@ pub(crate) fn algorithm_intro(src: &str, range: &Range<usize>) -> Option<Range<u
         // (Without the whitespace before the algorithm, ex: Markdown's blank
         // line after its intro.)
         let before = src[from..range.start].trim_end();
-        let start = [before.rfind("<p>"), before.rfind("<p "), before.rfind("\n\n")]
-            .into_iter()
-            .flatten()
-            .max()?;
+        let start = [
+            before.rfind("<p>"),
+            before.rfind("<p "),
+            before.rfind("\n\n"),
+        ]
+        .into_iter()
+        .flatten()
+        .max()?;
         intro = from + start..from + before.len();
     }
     let words = words(&intro);
@@ -889,6 +969,92 @@ mod tests {
             );
         }
         assert_eq!(spec_anchor("dom", "SPEC_html_navigate"), None);
+    }
+
+    /// Sections' IDL definitions in their own text (asuth, 2026-12-15: the
+    /// File System Standard's "The getFile() method" section is BCD's URL of
+    /// `FileSystemFileHandle.getFile`, whose definition is in it).
+    #[test]
+    fn test_add_section_definitions() {
+        let loc = |lineno: u32| Location {
+            lineno,
+            col_start: 0,
+            col_end: 1,
+        };
+        let mut records = vec![];
+        let structured = |records: &mut Vec<Record>, line: u32, sym: &str, kind: &str| {
+            spec_structured(records, loc(line), sym, sym, kind, None, None)
+        };
+        // (Out of order: structured records are added by kind, ex: Bikeshed's
+        // definitions' before its headings'.)
+        structured(&mut records, 4, "SPEC_fs_dom@2Dfsfh", "class");
+        structured(&mut records, 12, "SPEC_fs_dom@2Dfsfh@2Dgetfile", "method");
+        structured(&mut records, 13, "SPEC_fs_file", "specDfn");
+        structured(
+            &mut records,
+            22,
+            "SPEC_fs_dom@2Dfsfh@2Dcreatewritable",
+            "method",
+        );
+        structured(&mut records, 23, "SPEC_fs_dom@2Dfsfh@2Dmove", "method");
+        structured(&mut records, 1, "SPEC_fs_api@2Dfsfh", "specSection");
+        structured(
+            &mut records,
+            10,
+            "SPEC_fs_api@2Dfsfh@2Dgetfile",
+            "specSection",
+        );
+        structured(
+            &mut records,
+            20,
+            "SPEC_fs_api@2Dfsfh@2Dothers",
+            "specSection",
+        );
+        structured(&mut records, 30, "SPEC_fs_api@2Dprose", "specSection");
+        structured(&mut records, 31, "SPEC_fs_concept", "specDfn");
+        add_section_definitions(&mut records);
+        let defines = |sym: &str| {
+            records.iter().find_map(|record| match record {
+                Record::Structured(_, value) if value["sym"] == sym => {
+                    Some(value.get("defines").cloned())
+                }
+                _ => None,
+            })
+        };
+        // (Its own, not its subsections'.)
+        assert_eq!(
+            defines("SPEC_fs_api@2Dfsfh"),
+            Some(Some(json!(["SPEC_fs_dom@2Dfsfh"])))
+        );
+        // (Not a concept's definition.)
+        assert_eq!(
+            defines("SPEC_fs_api@2Dfsfh@2Dgetfile"),
+            Some(Some(json!(["SPEC_fs_dom@2Dfsfh@2Dgetfile"])))
+        );
+        assert_eq!(
+            defines("SPEC_fs_api@2Dfsfh@2Dothers"),
+            Some(Some(json!([
+                "SPEC_fs_dom@2Dfsfh@2Dcreatewritable",
+                "SPEC_fs_dom@2Dfsfh@2Dmove"
+            ])))
+        );
+        assert_eq!(defines("SPEC_fs_api@2Dprose"), Some(None));
+
+        // The one of a kind.
+        let kinds: HashMap<&str, &str> = [("a", "method"), ("b", "method"), ("c", "field")].into();
+        let kind_of = |sym: &str| kinds.get(sym).map(|kind| kind.to_string());
+        let defines = ["a".to_string(), "c".to_string()];
+        assert_eq!(
+            section_definition(&defines, "method", &kind_of).map(String::as_str),
+            Some("a")
+        );
+        assert_eq!(
+            section_definition(&defines, "field", &kind_of).map(String::as_str),
+            Some("c")
+        );
+        assert_eq!(section_definition(&defines, "class", &kind_of), None);
+        let defines = ["a".to_string(), "b".to_string()];
+        assert_eq!(section_definition(&defines, "method", &kind_of), None);
     }
 
     #[test]

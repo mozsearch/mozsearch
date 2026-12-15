@@ -396,7 +396,11 @@ input_file: inputs/analysis/specs/bikeshed__json
     "sym": "SPEC_examplebs_gadgets",
     "kind": "specSection",
     "implKind": "spec",
-    "rendered": "https://example.github.io/bs/#gadgets"
+    "rendered": "https://example.github.io/bs/#gadgets",
+    "defines": [
+      "SPEC_examplebs_gadget",
+      "SPEC_examplebs_dom@2Dgadget@2Dpoke"
+    ]
   },
   {
     "loc": "00029:1-8",

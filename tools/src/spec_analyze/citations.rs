@@ -49,7 +49,7 @@ use std::path::Path;
 use lazy_static::lazy_static;
 use regex::Regex;
 
-use super::{Lines, SpecsConfig, spec_symbol};
+use super::{Lines, SpecsConfig, section_definition, spec_symbol};
 use crate::file_format::analysis::{
     AnalysisKind, WithLocation, read_analysis, read_source, read_target,
 };
@@ -283,14 +283,23 @@ pub struct Stats {
 /// crossref (in a tree citing its linked tree's specs).  Also which have
 /// structured records (metas), unlike ex: links' ids (see `has_meta`).
 pub enum Defined {
-    /// The defined symbols, and those with structured records.
-    Symbols(HashSet<String>, HashSet<String>),
+    /// The defined symbols, and those with structured records, with their
+    /// kinds and sections' definitions.
+    Symbols(HashSet<String>, HashSet<String>, SectionKinds),
     /// The crossref, and whether the symbols looked up so far are defined and
     /// have metas.
     Crossref(
         BisectableMmap<CrossrefData>,
         std::sync::Mutex<HashMap<String, (bool, bool)>>,
     ),
+}
+
+/// The kinds of the symbols with structured records, and the sections' IDL
+/// definitions (see `add_section_definitions`), for `Defined::Symbols`.
+#[derive(Debug, Default)]
+pub struct SectionKinds {
+    kinds: HashMap<String, String>,
+    defines: HashMap<String, Vec<String>>,
 }
 
 impl Defined {
@@ -310,7 +319,7 @@ impl Defined {
 
     /// Add a spec's analysis's definitions.
     pub fn add(&mut self, records: &[Record]) {
-        let Defined::Symbols(symbols, structured) = self else {
+        let Defined::Symbols(symbols, structured, sections) = self else {
             return;
         };
         for record in records {
@@ -321,6 +330,18 @@ impl Defined {
                 Record::Structured(_, value) => {
                     if let Some(sym) = value["sym"].as_str() {
                         structured.insert(sym.to_string());
+                        if let Some(kind) = value["kind"].as_str() {
+                            sections.kinds.insert(sym.to_string(), kind.to_string());
+                        }
+                        if let Some(defines) = value["defines"].as_array() {
+                            sections.defines.insert(
+                                sym.to_string(),
+                                defines
+                                    .iter()
+                                    .filter_map(|sym| Some(sym.as_str()?.to_string()))
+                                    .collect(),
+                            );
+                        }
                     }
                 }
                 _ => {}
@@ -331,7 +352,7 @@ impl Defined {
     /// Whether the symbol is defined, and whether it has a meta.
     fn lookup(&self, sym: &str) -> (bool, bool) {
         match self {
-            Defined::Symbols(symbols, structured) => {
+            Defined::Symbols(symbols, structured, _) => {
                 (symbols.contains(sym), structured.contains(sym))
             }
             Defined::Crossref(crossref, known) => {
@@ -364,6 +385,32 @@ impl Defined {
     pub fn has_meta(&self, sym: &str) -> bool {
         let (defined, has_meta) = self.lookup(sym);
         defined && has_meta
+    }
+
+    /// The IDL definition of `kind` (a structured record's, ex: "method")
+    /// which `sym` is the section of, if it's a section with one (see
+    /// `add_section_definitions`).
+    pub fn section_definition(&self, sym: &str, kind: &str) -> Option<String> {
+        match self {
+            Defined::Symbols(_, _, sections) => {
+                let defines = sections.defines.get(sym)?;
+                section_definition(defines, kind, &|sym| sections.kinds.get(sym).cloned()).cloned()
+            }
+            Defined::Crossref(crossref, _) => {
+                let meta = |sym: &str| crossref.lookup(sym).ok().flatten()?.meta;
+                let defines: Vec<String> = meta(sym)?
+                    .extra
+                    .get("defines")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(|sym| Some(sym.as_str()?.to_string()))
+                    .collect();
+                section_definition(&defines, kind, &|sym| {
+                    meta(sym).map(|meta| meta.kind.to_string())
+                })
+                .cloned()
+            }
+        }
     }
 }
 
@@ -1072,6 +1119,7 @@ void Gone() {
             .map(str::to_string)
             .collect(),
             HashSet::new(),
+            SectionKinds::default(),
         );
         let src = "\
 // https://drafts.csswg.org/css-sizing-4/#stretch

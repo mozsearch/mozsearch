@@ -50,7 +50,9 @@ add_task(async function test_webidl_method_steps() {
 
 // The steps' view has the WebIDL members reflecting the spec's definition (as
 // BCD says: the test BCD data says BindingTest.method1 does, for its C++
-// implementation in the test tree), each followed by its C++ implementations.
+// implementation in the test tree, by the URL of the "Gadgets" section, whose
+// only method is Gadget.poke; see `spec_analyze::add_section_definitions`),
+// each followed by its C++ implementations.
 add_task(async function test_webidl_implementations() {
   await TestUtils.loadPath("/tests/algorithm/SPEC_examplebs_dom@2Dgadget@2Dpoke");
   const cards = [...frame.contentDocument.querySelectorAll(".sp-citation")];

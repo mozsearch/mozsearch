@@ -65,8 +65,8 @@ use tools::semantic_analyzer::{file_def_record, write_records_to};
 use tools::spec_analyze::algorithm_vars::{CallSite, ExportedSignature, call_records};
 use tools::spec_analyze::citations::Defined;
 use tools::spec_analyze::{
-    SpecEntry, SpecFormat, SpecsConfig, bcd, bikeshed, citations, ecmarkup, respec, stale, wattsi,
-    xref,
+    SpecEntry, SpecFormat, SpecsConfig, add_section_definitions, bcd, bikeshed, citations,
+    ecmarkup, respec, stale, wattsi, xref,
 };
 
 fn main() {
@@ -136,11 +136,18 @@ fn main() {
             defined
         })
     } else {
-        Some(Defined::Symbols(HashSet::new(), HashSet::new()))
+        Some(Defined::Symbols(
+            HashSet::new(),
+            HashSet::new(),
+            Default::default(),
+        ))
     };
     // (And where, for the BCD's supplements of their definitions.)
     let mut definitions: HashMap<String, (String, Location)> = HashMap::new();
-    let mut add_defined = |file: &str, records: &[Record]| {
+    // (With the sections' IDL definitions, which BCD's URLs of the sections
+    // are of; see `add_section_definitions`.)
+    let mut add_defined = |file: &str, records: &mut [Record]| {
+        add_section_definitions(records);
         if let Some(defined) = defined.as_mut() {
             defined.add(records);
         }
@@ -271,7 +278,7 @@ fn main() {
         let started = Instant::now();
         match format {
             SpecFormat::Wattsi => {
-                let (records, mut stats) = wattsi::analyze(&source, spec.shortname(), &config);
+                let (mut records, mut stats) = wattsi::analyze(&source, spec.shortname(), &config);
                 signatures.append(&mut stats.signatures);
                 calls.extend(
                     std::mem::take(&mut stats.calls)
@@ -281,7 +288,7 @@ fn main() {
                 let exports = wattsi::exports(&source);
                 terms.add(spec, &exports);
                 all_exports.insert(spec.name.clone(), exports);
-                add_defined(&path, &records);
+                add_defined(&path, &mut records);
                 write_records_to(analysis_root, out_root, &path, records);
                 spec_files.insert(path.clone());
                 println!(
@@ -334,8 +341,8 @@ fn main() {
                 if !written(spec) {
                     continue;
                 }
-                for (file, records) in files {
-                    add_defined(&file, &records);
+                for (file, mut records) in files {
+                    add_defined(&file, &mut records);
                     write_records_to(analysis_root, out_root, &file, records);
                     spec_files.insert(file);
                 }
@@ -383,8 +390,8 @@ fn main() {
                     }
                 }
                 let file_count = files.len();
-                for (file, records) in files {
-                    add_defined(&file, &records);
+                for (file, mut records) in files {
+                    add_defined(&file, &mut records);
                     write_records_to(analysis_root, out_root, &file, records);
                     spec_files.insert(file);
                 }
@@ -475,8 +482,8 @@ fn main() {
             continue;
         };
         let file_count = files.len();
-        for (file, records) in files {
-            add_defined(&file, &records);
+        for (file, mut records) in files {
+            add_defined(&file, &mut records);
             write_records_to(analysis_root, out_root, &file, records);
             spec_files.insert(file);
         }
@@ -693,8 +700,19 @@ fn main() {
             })
             .collect();
         let is_defined = |sym: &str| defined.as_ref().is_some_and(|d| d.has_meta(sym));
-        let (files, stats) =
-            bcd::webidl_supplements(bcd, &webidl, analysis_root, &config, &is_defined);
+        let section_definition = |sym: &str, kind: &str| {
+            defined
+                .as_ref()
+                .and_then(|d| d.section_definition(sym, kind))
+        };
+        let (files, stats) = bcd::webidl_supplements(
+            bcd,
+            &webidl,
+            analysis_root,
+            &config,
+            &is_defined,
+            &section_definition,
+        );
         for (path, records) in files {
             write_records_to(analysis_root, out_root, &path, records);
         }

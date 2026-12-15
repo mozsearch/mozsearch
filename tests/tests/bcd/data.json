@@ -24,7 +24,7 @@
     "BindingTest": {
       "method1": {
         "__compat": {
-          "spec_url": "https://example.github.io/bs/#dom-gadget-poke"
+          "spec_url": "https://example.github.io/bs/#gadgets"
         }
       }
     }
