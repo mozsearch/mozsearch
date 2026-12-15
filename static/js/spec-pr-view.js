@@ -915,6 +915,32 @@
   }).observe(doc);
   document.fonts?.ready.then(schedule);
 
+  // ## Opening at the first change
+  //
+  // The view of only some pull requests (`?prs=N`), opened without a hash,
+  // goes to its first change once the changes are loaded (asuth,
+  // 2026-12-15), but only on a fresh navigation (not a reload, or Back or
+  // Forward, whose scroll position the browser restores), and not once the
+  // reader has scrolled, clicked or pressed a key.  (Links to it go to the
+  // first section it changes themselves, by its anchor, which the browser
+  // goes to without a jump later; see the tools' `just_this_pr_url`.)
+  const navigation = performance.getEntriesByType?.("navigation")[0];
+  let openAtFirst = only.size > 0 && !location.hash &&
+    (!navigation || navigation.type == "navigate");
+  for (const type of ["wheel", "keydown", "touchstart", "mousedown"]) {
+    window.addEventListener(type, () => { openAtFirst = false; },
+                            { once: true, passive: true, capture: true });
+  }
+  function goToFirstChange() {
+    const first = shown[0];
+    if (!openAtFirst || !first || window.scrollY > 50) {
+      return;
+    }
+    (first.marked[0] || first.element).scrollIntoView({ block: "center" });
+    // (And it's the current change, for the panel's next and previous.)
+    document.dispatchEvent(new CustomEvent("change-nav-go", { detail: first.element }));
+  }
+
   // (A few at a time: a big spec's page can have hundreds of pull requests,
   // each rendering the page with its changes; see `spec_pr_blocks_json`.)
   const queue = [...entries];
@@ -936,6 +962,7 @@
       document.dispatchEvent(new CustomEvent("change-nav-targets", {
         detail: () => shown.map(card => ({ element: card.element, marked: card.marked })),
       }));
+      goToFirstChange();
     }
   });
 })();

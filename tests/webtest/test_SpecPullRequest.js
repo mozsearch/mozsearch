@@ -89,12 +89,12 @@ add_task(async function test_SpecPullRequestJustThis() {
     .map(a => a.getAttribute("href")).sort().join(" ");
   await TestUtils.loadPath("/specpr/try/gizmo/6");
   ok(doc().querySelector(".try-import"), "Pull request 6's page is its import's");
-  is(views(), "/specpr/rendered-prs/gizmo/es/gauges.html?prs=6",
-     "which links to the view of the file it changes with just its changes");
+  is(views(), "/specpr/rendered-prs/gizmo/es/gauges.html?prs=6#sec-gauges",
+     "which links to the view of the file it changes with just its changes, at the first section it changes");
   is(doc().querySelector(".spec-pr-just-this")?.textContent, "gizmo/es/gauges.html", "by its path");
   await importPage(1);
-  is(views(), "/specpr/rendered-prs/gizmo/bs/index.bs?prs=1 /specpr/rendered-prs/gizmo/source?prs=1",
-     "Pull request 1's explore page links to the views of the specs it changes with just its changes");
+  is(views(), "/specpr/rendered-prs/gizmo/bs/index.bs?prs=1#gears /specpr/rendered-prs/gizmo/source?prs=1#sprockets",
+     "Pull request 1's explore page links to the views of the specs it changes with just its changes, at the first sections they change");
 });
 
 add_task(async function test_SpecPullRequestSemantics() {

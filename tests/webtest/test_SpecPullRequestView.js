@@ -201,6 +201,12 @@ add_task(async function test_SpecPullRequestViewOnly() {
   const only = doc().querySelector(".sp-prs-only");
   ok(only?.textContent.startsWith("Only the changes of pull request #1 of gizmo are beside this page"),
      `Its header says so: ${only?.textContent}`);
+  // (Opened without a hash, it goes to its first change, which is the
+  // panel's current one; see spec-pr-view.js's `goToFirstChange`.)
+  await waitForCondition(() => doc().querySelector(".sp-pr-card.change-nav-current"),
+                         "It opens at its first change");
+  is(doc().querySelector(".sp-pr-card.change-nav-current")?.dataset.pr, "1",
+     "pull request 1's");
   const all = only.querySelector(".sp-prs-all");
   is(all?.getAttribute("href"), "/specpr/rendered-prs/gizmo/source", "linking to the view with all of them");
   is(all.textContent, "All 4 of its open pull requests changing it", "saying how many");
@@ -222,6 +228,7 @@ add_task(async function test_SpecPullRequestViewOnly() {
   await loadView("gizmo/source");
   ok(card(1)?.hidden && card(2) && !card(2).hidden && doc().querySelector(".sp-pr-hidden-box"),
      "The view with all of them hides the one hidden by hand");
+  ok(!doc().querySelector(".change-nav-current"), "and stays at its top");
   storage.removeItem(hiddenKey());
 
   // A card's "Only this" goes to the view of only its pull request.

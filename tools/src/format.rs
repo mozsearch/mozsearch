@@ -11760,24 +11760,50 @@ pub(crate) fn spec_pr_views(
     let (server, spec) = (server.clonify(), spec.to_string());
     let summaries =
         run_on_runtime(async move { server.spec_prs(Some(&spec)).await }).unwrap_or_default();
-    let mut paths: Vec<&str> = summaries
+    let mut files: Vec<&crate::spec_prs::FileSummary> = summaries
         .iter()
         .flat_map(|summary| &summary.prs)
         .filter(|pr| pr.number == number)
         .flat_map(|pr| &pr.files)
         .filter(|file| file.spec.is_some())
-        .map(|file| file.path.as_str())
         .collect();
-    paths.dedup();
-    paths
+    files.dedup_by(|a, b| a.path == b.path);
+    files
         .iter()
-        .map(|path| {
+        .map(|file| {
             json!({
-                "path": path,
-                "url": format!("/{}/rendered-prs/{}?prs={}", tree_name, url_encode_path(path), number),
+                "path": file.path,
+                "url": just_this_pr_url(tree_name, file, number),
             })
         })
         .collect()
+}
+
+/// The view of a spec's source `file` with only pull request `number`'s
+/// changes beside it (see `format_rendered`'s `only_prs`), at the first
+/// section they change, if it has an anchor, so that the page opens there
+/// rather than at its top, by the browser, rather than a script's jump once
+/// the changes load, which could fight the reader's scrolling (asuth,
+/// 2026-12-15: whatwg/fs PR 199's, at 2.3.1's
+/// `#api-filesystemfilehandle-getfile`).
+pub(crate) fn just_this_pr_url(
+    tree_name: &str,
+    file: &crate::spec_prs::FileSummary,
+    number: u32,
+) -> String {
+    let anchor = file
+        .sections
+        .iter()
+        .filter(|section| section.id.is_some())
+        .min_by_key(|section| section.line)
+        .and_then(|section| section.id.as_deref());
+    format!(
+        "/{}/rendered-prs/{}?prs={}{}",
+        tree_name,
+        url_encode_path(&file.path),
+        number,
+        anchor.map(|id| format!("#{}", id)).unwrap_or_default()
+    )
 }
 
 /// What a Phabricator revision's review URL's page says of the revision (see
@@ -12523,16 +12549,12 @@ pub fn format_spec_prs(
                                 "link": rendered.clone().unwrap_or_else(|| {
                                     format!("/{}/source/{}", tree_name, file.path)
                                 }),
-                                // (The view with only its changes of it; see
-                                // `format_rendered`.)
-                                "just_this": file.spec.as_ref().map(|_| {
-                                    format!(
-                                        "/{}/rendered-prs/{}?prs={}",
-                                        tree_name,
-                                        url_encode_path(&file.path),
-                                        pr.number
-                                    )
-                                }),
+                                // (The view with only its changes of it, at
+                                // the first; see `format_rendered`.)
+                                "just_this": file
+                                    .spec
+                                    .as_ref()
+                                    .map(|_| just_this_pr_url(tree_name, file, pr.number)),
                                 "sections": file.sections.iter().map(|section| json!({
                                     "title": section.title,
                                     "link": match (&rendered, &section.id) {

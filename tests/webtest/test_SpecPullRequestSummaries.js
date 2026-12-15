@@ -73,8 +73,8 @@ add_task(async function test_SpecPullRequestSummaries() {
   const imported = prs.find(pr => pr.dataset.path == "6");
   ok([...imported.querySelectorAll(".spec-pr-files a")].some(a => a.getAttribute("href") == "/specpr/rendered/gizmo/es/gauges.html#sec-gauges"),
      "including in files which ecmarkup specs import");
-  is(imported.querySelector(".spec-pr-just-this")?.getAttribute("href"), "/specpr/rendered-prs/gizmo/es/gauges.html?prs=6",
-     "which have views with just the pull request's changes too");
+  is(imported.querySelector(".spec-pr-just-this")?.getAttribute("href"), "/specpr/rendered-prs/gizmo/es/gauges.html?prs=6#sec-gauges",
+     "which have views with just the pull request's changes too, at the first section it changes");
   is(imported.querySelector(".spec-pr-just-this")?.textContent, "with just this pull request", "so saying");
 
   // Filtering by review decision, and by whether the authors can review.

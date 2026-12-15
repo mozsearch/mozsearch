@@ -1360,6 +1360,16 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
     this.selectedToken = null;
 
     window.addEventListener("click", event => this.tryShowOnClick(event));
+    // (A rendered spec's self-link's ("§") right-click shows this menu, for
+    // its section's symbol, rather than the browser's, but with Shift; its
+    // click follows it; see `tryShowOnClick`.)
+    window.addEventListener("contextmenu", event => {
+      if (event.shiftKey || !event.target.closest?.(".rendered-spec .sp-self-link[data-symbols]")) {
+        return;
+      }
+      event.preventDefault();
+      this.tryShowOnClick(event);
+    });
   }
 
   fmt(s, data) {
@@ -1451,12 +1461,20 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
       return;
     }
 
+    // A rendered spec's self-link ("§", as the spec's own pages have, see
+    // mozsearch.css) is followed by its click, as there, and shows this menu
+    // by its right-click (a "contextmenu" event; asuth, 2026-12-15).
+    const selfLink = event.target.closest(".rendered-spec .sp-self-link");
+    if (selfLink && event.type != "contextmenu") {
+      return;
+    }
+
     // A rendered spec's definition, or link to one, which has its symbol
     // (see the tools' `format::annotate_spec_symbols`): a link's click shows
     // the menu, which can follow it, rather than following it, but a click
     // with a modifier key (ex: to open it in a new tab) follows it.
     const renderedSpecToken = event.target.closest(".rendered-spec [data-symbols]");
-    const renderedSpecLink = renderedSpecToken?.closest("a[href]");
+    const renderedSpecLink = selfLink ? null : renderedSpecToken?.closest("a[href]");
     if (renderedSpecLink) {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) {
         return;

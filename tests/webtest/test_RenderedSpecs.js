@@ -142,6 +142,25 @@ add_task(async function test_RenderedBikeshed() {
   ok(!frame.contentDocument.querySelector("#panel-permalink"),
      "Only the latest version has a rendered view");
 
+  // A heading's self-link, its "§" (see mozsearch.css): its click follows it,
+  // rather than showing the symbols' menu; its right-click shows the menu.
+  const selfLink = doc().querySelector("h2#widgets > .sp-self-link");
+  is(frame.contentWindow.getComputedStyle(selfLink, "::before").content, '"§"',
+     "A heading has a § self-link");
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+  selfLink.dispatchEvent(click);
+  ok(!click.defaultPrevented, "whose click follows it");
+  const contextMenu = frame.contentDocument.querySelector("#context-menu");
+  ok(!contextMenu || contextMenu.style.display == "none", "rather than showing the symbols' menu");
+  if (selfLink.dataset.symbols) {
+    const right = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2,
+                                                  clientX: 20, clientY: 20 });
+    ok(!selfLink.dispatchEvent(right), "Its right-click is the page's");
+    await waitForShown(frame.contentDocument.querySelector("#context-menu"),
+                       "showing the menu of its section's symbol");
+    frame.contentWindow.ContextMenu.hide();
+  }
+
   ok(doc().querySelector("dfn#gizmo"), "Included files' content is in the spec");
   is(doc().querySelector(".sp-imported a")?.getAttribute("href"),
      "/tests/rendered/specs/example-gizmos.md", "and links to their own views");

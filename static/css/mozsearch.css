@@ -3077,6 +3077,41 @@ span[data-symbols].selected {
   font-style: italic;
   color: var(--syntax-type-color);
 }
+/* A rendered spec's self-links, as Bikeshed's, the HTML standard's and
+   ReSpec's specs show them (asuth, 2026-12-15): a heading's "§" in the
+   gutter, left of it (between its block's blame strip and its text), and
+   others' (ex: an issue's) "¶" before their text, faint until their element
+   is hovered.  A click follows one; a right-click shows searchfox's menu for
+   a heading's symbol (see context-menu.js). */
+.rendered-spec .sp-self-link {
+  color: inherit;
+  text-decoration: none;
+  opacity: 0.35;
+}
+.rendered-spec .sp-self-link::before {
+  content: "¶";
+}
+.rendered-spec :is(h2, h3, h4, h5, h6):has(> .sp-self-link) {
+  position: relative;
+}
+.rendered-spec :is(h2, h3, h4, h5, h6) > .sp-self-link {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 3px);
+  /* (The heading's first line's height, its "§" centered in it.) */
+  height: 1.25em;
+  display: flex;
+  align-items: center;
+}
+.rendered-spec :is(h2, h3, h4, h5, h6) > .sp-self-link::before {
+  content: "§";
+  font-size: 15px;
+  font-weight: normal;
+}
+.rendered-spec :hover > .sp-self-link,
+.rendered-spec .sp-self-link:focus-visible {
+  opacity: 1;
+}
 .rendered-spec .sp-secno {
   margin-right: 0.25em;
   opacity: 0.7;

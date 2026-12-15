@@ -1285,14 +1285,14 @@ mod tests {
             page
         );
         // (Its spec's view with all of its pull requests' changes, and each's
-        // with only its own.)
+        // with only its own, at the first section it changes.)
         assert!(
             page.contains(r#"<a class="spec-prs-rendered-link" href="/specs/rendered-prs/gizmo/dom.bs">Rendered spec with all of its pull requests</a>"#),
             "{}",
             page
         );
         assert!(
-            page.contains(r#"href="/specs/rendered-prs/dom/dom.bs?prs=2""#),
+            page.contains(r#"href="/specs/rendered-prs/dom/dom.bs?prs=2#s0""#),
             "{}",
             page
         );
@@ -1370,12 +1370,34 @@ mod tests {
             crate::format::spec_pr_views(&server, "specs", "gizmo/2"),
             vec![serde_json::json!({
                 "path": "dom/dom.bs",
-                "url": "/specs/rendered-prs/dom/dom.bs?prs=2",
+                "url": "/specs/rendered-prs/dom/dom.bs?prs=2#s0",
             })]
         );
         // (Not of a pull request it doesn't have, nor an hg push.)
         assert!(crate::format::spec_pr_views(&server, "specs", "gizmo/3").is_empty());
         assert!(crate::format::spec_pr_views(&server, "specs", "0123456789ab").is_empty());
+    }
+
+    /// The view of a pull request's changes of a spec is at the first
+    /// section they change which has an anchor (see
+    /// `format::just_this_pr_url`).
+    #[test]
+    fn test_just_this_pr_url() {
+        let mut file = pr(7, None, "MEMBER", false).files.remove(0);
+        file.sections = vec![
+            SectionRef { line: 40, id: Some("later".to_string()), title: "Later".to_string() },
+            SectionRef { line: 3, id: None, title: "Untitled".to_string() },
+            SectionRef { line: 12, id: Some("api-x".to_string()), title: "X".to_string() },
+        ];
+        assert_eq!(
+            crate::format::just_this_pr_url("specs", &file, 7),
+            "/specs/rendered-prs/dom/dom.bs?prs=7#api-x"
+        );
+        file.sections.retain(|section| section.id.is_none());
+        assert_eq!(
+            crate::format::just_this_pr_url("specs", &file, 7),
+            "/specs/rendered-prs/dom/dom.bs?prs=7"
+        );
     }
 
     fn pr(number: u32, review: Option<&str>, association: &str, draft: bool) -> PrSummary {
