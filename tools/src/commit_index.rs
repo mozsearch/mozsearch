@@ -48,6 +48,17 @@
 //!   integration repo (ex: autoland), up to a day or so before
 //!   mozilla-central (and its nightly builds) had it, and a git commit's date
 //!   is its commit's.
+//! - With a pushes file (see `UpdateOptions::pushes`), `pushes` has
+//!   `REV<TAB>KEY<TAB>PUSHED<TAB>REPO<TAB>PUSH_ID<TAB>HG_REV<TAB>USER` lines,
+//!   sorted, for the push each of the branch's commits first landed in (ex:
+//!   an autoland push), and `by-push` has `KEY<TAB>POSITION<TAB>REV` lines
+//!   (POSITION padded to 12 digits), sorted, for each push's commits in their
+//!   order, so that a landed stack's review can say what else landed with it
+//!   (ex: other bugs' patches) and a push can be reviewed (see
+//!   `format::explore_page_data`).  KEY names the push by its repo's last
+//!   path component and its ID (ex: "autoland-172898"; see `push_key`).  They're
+//!   derived from `by-rev` and the pushes file on each update, as the pushes
+//!   file grows with each run (rather than rebuilding the index).
 //!
 //! Trees like try (or review), which process many unrelated heads based on
 //! other branches' revisions, accumulate their heads in one index, which
@@ -121,6 +132,95 @@ pub struct UpdateOptions {
     /// are hg's revisions' own dates for `by-rev`'s landing dates.  A
     /// different file rebuilds the index.
     pub push_dates: Option<PathBuf>,
+    /// A pushes file (scripts/pushlog/update_pushes.py's), of
+    /// `GIT_REV<TAB>HG_REV<TAB>PUSHED<TAB>REPO<TAB>PUSH_ID<TAB>USER` lines
+    /// sorted by git revision, for `pushes` and `by-push`.  (Without one,
+    /// they're removed.)
+    pub pushes: Option<PathBuf>,
+}
+
+/// A push's key (see `pushes`): its repo's last path component and its ID,
+/// ex: "autoland-172898" for integration/autoland's push 172898.
+pub fn push_key(repo: &str, id: &str) -> String {
+    format!("{}-{}", repo.rsplit('/').next().unwrap_or(repo), id)
+}
+
+/// A push key's repo name and ID (see `push_key`), if it's one.
+pub fn parse_push_key(key: &str) -> Option<(&str, u64)> {
+    let (repo, id) = key.rsplit_once('-')?;
+    let valid_repo = !repo.is_empty()
+        && repo
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.');
+    let valid_id = !id.is_empty() && id.len() <= 12 && id.bytes().all(|b| b.is_ascii_digit());
+    if !(valid_repo && valid_id) {
+        return None;
+    }
+    Some((repo, id.parse().ok()?))
+}
+
+/// The push a commit first landed in (see `pushes`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitPush {
+    pub key: String,
+    /// Its repo's path on hg.mozilla.org (ex: "integration/autoland").
+    pub repo: String,
+    pub id: u64,
+    /// When it was pushed (ISO 8601, in UTC).
+    pub pushed: String,
+    /// The commit's hg revision, if known (ex: for Treeherder, whose pushes
+    /// are hg's).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hg: String,
+    /// Who pushed it, if known (since the git migration, the lander).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user: String,
+}
+
+/// `pushes`' and `by-push`'s lines for the commits of `by_rev` (sorted) which
+/// the pushes file at `path` (sorted by git revision) has, by merging them.
+fn push_lines(by_rev: &[String], path: &Path) -> Result<(Vec<String>, Vec<String>), String> {
+    use std::io::BufRead;
+    let file = fs::File::open(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+    let mut pushes = vec![];
+    let mut by_push = vec![];
+    let mut revs = by_rev.iter().peekable();
+    for line in std::io::BufReader::new(file).lines() {
+        let line = line.map_err(|e| e.to_string())?;
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [git_rev, hg_rev, pushed, repo, id, rest @ ..] = fields.as_slice() else {
+            continue;
+        };
+        while revs
+            .peek()
+            .is_some_and(|rev_line| rev_line.split('\t').next().unwrap_or("") < *git_rev)
+        {
+            revs.next();
+        }
+        let Some(rev_line) = revs.peek() else {
+            break;
+        };
+        let mut rev_fields = rev_line.split('\t');
+        if rev_fields.next() != Some(git_rev) {
+            continue;
+        }
+        let Some(position) = rev_fields.nth(1).and_then(|p| p.parse::<u64>().ok()) else {
+            continue;
+        };
+        let key = push_key(repo, id);
+        pushes.push(format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            git_rev,
+            key,
+            pushed,
+            repo,
+            id,
+            hg_rev,
+            rest.first().copied().unwrap_or("")
+        ));
+        by_push.push(format!("{}\t{:012}\t{}", key, position, git_rev));
+    }
+    Ok((pushes, by_push))
 }
 
 /// A push dates file's identity, for `State::push_dates`: its size and hash.
@@ -778,6 +878,23 @@ fn update_with(
         )
         .collect();
 
+    // (The branch's commits' pushes, from all of `by-rev`'s, sorted for
+    // merging with the pushes file's.)
+    by_rev.sort_unstable();
+    by_rev.dedup();
+    match &options.pushes {
+        Some(path) => {
+            let (pushes, by_push) = push_lines(&by_rev, path)?;
+            write_lines(&dir.join("pushes"), pushes).map_err(|e| e.to_string())?;
+            write_lines(&dir.join("by-push"), by_push).map_err(|e| e.to_string())?;
+        }
+        None => {
+            for file in ["pushes", "by-push"] {
+                let _ = fs::remove_file(dir.join(file));
+            }
+        }
+    }
+
     write_lines(&dir.join("by-bug"), by_bug).map_err(|e| e.to_string())?;
     write_lines(&dir.join("by-phab"), by_phab).map_err(|e| e.to_string())?;
     write_lines(&dir.join("by-rev"), by_rev).map_err(|e| e.to_string())?;
@@ -1016,6 +1133,51 @@ impl CommitIndex {
     pub fn phab_commits(&self, phab_rev: &str) -> Vec<CommitRef> {
         self.lookup_all("by-phab", phab_rev)
     }
+
+    /// The push `rev` first landed in, if the index knows (see `pushes`),
+    /// here or in the indexes this reads through to.
+    pub fn push_of(&self, rev: &str) -> Option<CommitPush> {
+        std::iter::once(self)
+            .chain(self.bases.iter())
+            .find_map(|index| {
+                let fields = SortedLines::open(&index.dir.join("pushes"))
+                    .find(rev)
+                    .into_iter()
+                    .next()?;
+                match fields.as_slice() {
+                    [key, pushed, repo, id, hg, rest @ ..] => Some(CommitPush {
+                        key: key.clone(),
+                        repo: repo.clone(),
+                        id: id.parse().ok()?,
+                        pushed: pushed.clone(),
+                        hg: hg.clone(),
+                        user: rest.first().cloned().unwrap_or_default(),
+                    }),
+                    _ => None,
+                }
+            })
+    }
+
+    /// The commits of the push `key` (see `push_key`), in their order (as
+    /// `by-rev`'s positions are), from the indexes this reads through to
+    /// (whose commits come first) and then its own.
+    pub fn push_revs(&self, key: &str) -> Vec<String> {
+        self.bases
+            .iter()
+            .chain(std::iter::once(self))
+            .flat_map(|index| {
+                SortedLines::open(&index.dir.join("by-push"))
+                    .find(key)
+                    .into_iter()
+                    .filter_map(|fields| fields.get(1).cloned())
+            })
+            .fold(vec![], |mut revs, rev| {
+                if !revs.contains(&rev) {
+                    revs.push(rev);
+                }
+                revs
+            })
+    }
 }
 
 #[cfg(test)]
@@ -1094,6 +1256,111 @@ mod tests {
         assert_eq!(index.bug_commits("1001").len(), 1);
         assert_eq!(index.bug_commits("100").len(), 3);
 
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn test_pushes() {
+        let dir = std::env::temp_dir().join(format!("commit-index-pushes-{}", std::process::id()));
+        let repo = Repository::init(dir.join("repo")).unwrap();
+        let tree = repo
+            .find_tree(repo.index().unwrap().write_tree().unwrap())
+            .unwrap();
+        let commit = |message: &str, parent: Option<Oid>, seconds: i64| -> Oid {
+            let sig =
+                git2::Signature::new("A", "a@example.com", &git2::Time::new(seconds, 0)).unwrap();
+            let parents: Vec<git2::Commit> = parent
+                .into_iter()
+                .map(|p| repo.find_commit(p).unwrap())
+                .collect();
+            let refs: Vec<&git2::Commit> = parents.iter().collect();
+            repo.commit(None, &sig, &sig, message, &tree, &refs)
+                .unwrap()
+        };
+        let a = commit("Bug 100 - a", None, 1_700_000_000);
+        let b = commit("Bug 200 - b", Some(a), 1_700_000_100);
+        let c = commit("Bug 100 - c", Some(b), 1_700_000_200);
+        let root = dir.join("commit-index");
+        let pushes = dir.join("pushes.tsv");
+        // (a and b landed together, c on its own, and a revision the branch
+        // doesn't have.)
+        let mut lines = vec![
+            format!(
+                "{}\th{}\t2023-11-14T22:20:00Z\tintegration/autoland\t7\tlander@example.com",
+                b, 2
+            ),
+            format!(
+                "{}\th{}\t2023-11-14T22:20:00Z\tintegration/autoland\t7\tlander@example.com",
+                a, 1
+            ),
+            format!("{}\th{}\t2023-11-14T22:30:00Z\tmozilla-central\t8\t", c, 3),
+            format!(
+                "{}\th9\t2023-11-14T22:40:00Z\tintegration/autoland\t9\t",
+                "f".repeat(40)
+            ),
+        ];
+        lines.sort();
+        fs::write(&pushes, lines.join("\n") + "\n").unwrap();
+        let options = UpdateOptions {
+            pushes: Some(pushes.clone()),
+            ..Default::default()
+        };
+        update_branch(&repo, c, &root, "main", &options).unwrap();
+        let index = CommitIndex::open_branch(&root, "main").unwrap();
+        assert_eq!(
+            index.push_of(&a.to_string()),
+            Some(CommitPush {
+                key: "autoland-7".to_string(),
+                repo: "integration/autoland".to_string(),
+                id: 7,
+                pushed: "2023-11-14T22:20:00Z".to_string(),
+                hg: "h1".to_string(),
+                user: "lander@example.com".to_string(),
+            })
+        );
+        // (A push's commits in their order, whatever their revisions'.)
+        assert_eq!(
+            index.push_revs("autoland-7"),
+            vec![a.to_string(), b.to_string()]
+        );
+        assert_eq!(
+            index.push_of(&c.to_string()).unwrap().key,
+            "mozilla-central-8"
+        );
+        assert!(index.push_revs("autoland-9").is_empty());
+
+        // (A try index reads through to them.)
+        let try_options = UpdateOptions {
+            accumulate: true,
+            read: vec!["main".to_string()],
+            ..Default::default()
+        };
+        let pushed = commit("Bug 300 - try", Some(c), 1_700_000_300);
+        update_branch(&repo, pushed, &root, "try", &try_options).unwrap();
+        let try_index = CommitIndex::open_branch(&root, "try").unwrap();
+        assert_eq!(try_index.push_of(&b.to_string()).unwrap().id, 7);
+        assert_eq!(try_index.push_revs("autoland-7").len(), 2);
+        assert_eq!(try_index.push_of(&pushed.to_string()), None);
+
+        // (Without a pushes file, they're gone.)
+        update_branch(&repo, c, &root, "main", &UpdateOptions::default()).unwrap();
+        assert_eq!(index.push_of(&a.to_string()), None);
+
+        assert_eq!(push_key("integration/autoland", "7"), "autoland-7");
+        assert_eq!(
+            parse_push_key("mozilla-central-8"),
+            Some(("mozilla-central", 8))
+        );
+        for bad in [
+            "autoland",
+            "autoland-",
+            "-7",
+            "Autoland-7",
+            "auto land-7",
+            "autoland-7a",
+        ] {
+            assert_eq!(parse_push_key(bad), None, "{}", bad);
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

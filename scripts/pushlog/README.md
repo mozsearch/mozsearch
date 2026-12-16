@@ -43,3 +43,23 @@ The push dates file is `s3://searchfox.repositories/firefox-hg-push-dates.tsv.gz
 (like the CVS revisions' map), which the firefox-disco config's
 `update-history.sh` downloads for build-timeline-tree (`PUSH_DATES`) and
 build-commit-index (`--push-dates`).
+
+## Pushes, for which commits landed together
+
+`update_pushes.py HG_PUSHES CACHE_DIR OUT` writes each git revision's first
+push (`GIT_REV<TAB>HG_REV<TAB>PUSHED<TAB>REPO<TAB>PUSH_ID<TAB>USER` lines,
+sorted by git revision), for the commit index's `pushes` and `by-push`
+(`build-commit-index --pushes`; see `tools/src/commit_index.rs`): landed
+stacks' reviews say which pushes their commits landed in, with what else (ex:
+other bugs' patches), and a push has a review of its own
+(`/{tree}/explore/push/autoland-N`).  The hg era's pushes are the push dates
+file's (its REPO and PUSH_ID), and the git era's are fetched from
+hg.mozilla.org's json-pushes (version 2), whose mirror's pushes list their git
+commits (`git_changesets`) and who pushed them (the lander), for
+integration/autoland and mozilla-central, after the push dates file's last
+pushes there.  CACHE_DIR keeps what was fetched (`{repo}.jsonl`), so that a
+later run only fetches newer pushes; from scratch, on 2026-12-16, that was
+60,050 autoland pushes and 3,233 mozilla-central ones in 65 requests (1m46s),
+and 838,298 revisions' pushes.  Failing to fetch (ex: no network, or the WAF's
+429 twice) only means fewer pushes.  The firefox-disco config's
+`update-history.sh` runs it in the background while the history is built.

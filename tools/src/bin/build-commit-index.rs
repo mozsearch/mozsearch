@@ -5,7 +5,7 @@
 //
 // Usage:
 //   build-commit-index GIT_REPO INDEX_DIR [REF] [--accumulate] [--read BRANCH]...
-//                      [--push-dates FILE]
+//                      [--push-dates FILE] [--pushes FILE]
 //
 // REF defaults to HEAD.  Trees keep their indexes in `commit-index/` under
 // their `history_path` (INDEX_DIR), a directory per branch, which REF names
@@ -20,6 +20,10 @@
 //
 // --push-dates FILE gives hg's revisions' push dates (see
 // `hyperblame::landing::PushDates`), for the landing dates of `by-rev`.
+//
+// --pushes FILE gives each git revision's first push (scripts/pushlog/
+// update_pushes.py's), for the index's `pushes` and `by-push` (see
+// `commit_index::UpdateOptions::pushes`).
 
 extern crate env_logger;
 extern crate git2;
@@ -50,12 +54,16 @@ fn main() {
                 Some(path) => options.push_dates = Some(path.into()),
                 None => args.clear(),
             },
+            "--pushes" => match all_args.next() {
+                Some(path) => options.pushes = Some(path.into()),
+                None => args.clear(),
+            },
             _ => args.push(arg),
         }
     }
     if !(3..=4).contains(&args.len()) {
         eprintln!(
-            "Usage: {} GIT_REPO INDEX_DIR [REF] [--accumulate] [--read BRANCH]... [--push-dates FILE]",
+            "Usage: {} GIT_REPO INDEX_DIR [REF] [--accumulate] [--read BRANCH]... [--push-dates FILE] [--pushes FILE]",
             env::args().next().unwrap_or_default()
         );
         exit(1);
