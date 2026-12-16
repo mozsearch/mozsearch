@@ -1048,13 +1048,29 @@ fn analyze_using_scip(
     // we can generate best-effort structured representations for these cases.
     let mut possible_unknown_scip_symbols: UstrMap<SymbolAnalysis> = UstrMap::default();
 
+    // (An empty index has nothing to analyze, ex: the phabricator tree's
+    // rust.scip, which its build writes empty while the tree has no Rust
+    // crate; not an unsupported language, which the config8 runs of
+    // 2026-12-15/16 warned of.)
+    if index.documents.is_empty() && index.external_symbols.is_empty() {
+        info!(
+            "{} is an empty SCIP index ({} bytes); nothing to analyze.",
+            scip_file.display(),
+            byte_count
+        );
+        return;
+    }
     let (lang_name, lang) = match index.metadata.tool_info.name.as_str() {
         "rust-analyzer" => ("rs", ScipLang::Rust),
         "scip-python" => ("py", ScipLang::Python),
         "scip-typescript" => ("js", ScipLang::Typescript),
         "scip-java" => ("jvm", ScipLang::Jvm),
-        _ => {
-            warn!("Unsupported language; we need tree-sitter support.");
+        tool => {
+            warn!(
+                "{}: unsupported SCIP indexer {:?}; we need tree-sitter support.",
+                scip_file.display(),
+                tool
+            );
             return;
         }
     };
