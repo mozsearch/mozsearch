@@ -1575,13 +1575,33 @@ fn shorten_label(text: &str, limit: usize) -> String {
     )
 }
 
-/// A landed stack's commits' landings (`commits`: their revisions,
-/// summaries, whether they're backouts and which earlier ones they back out,
-/// oldest first): a backout ends a landing, and the next commit which isn't
+/// A landed stack's commit, for its landings (see `landings`): its revision,
+/// summary, whether it's a backout, which earlier ones it backs out, and its
+/// Phabricator revision, if its message links one.
+type StackCommit = (String, String, bool, Vec<String>, Option<u64>);
+
+/// Whether two commits of a landed stack are versions of the same patch (one
+/// relanding the other): their Phabricator revisions are, if both link one
+/// (as commits landed through Lando do, whatever their summaries became,
+/// ex: a part renumbered or reworded), else their summaries are (see
+/// `reland_key`).  (asuth, 2026-12-15: "don't all commit messages that
+/// landed via phabricator/lando explicitly have that information in the
+/// commit message?")
+fn same_patch(a: &StackCommit, b: &StackCommit) -> bool {
+    match (a.4, b.4) {
+        (Some(a), Some(b)) => a == b,
+        _ => reland_key(&a.1) == reland_key(&b.1),
+    }
+}
+
+/// A landed stack's commits' landings (`commits`, oldest first; see
+/// `StackCommit`): a backout ends a landing, and the next commit which isn't
 /// one starts the next; a backed out commit is dead (until a backout of its
-/// backout); the final landing is the commits alive at the end.  None if no
-/// backout backed out any of them, or if none is alive at the end.
-fn landings(commits: &[(String, String, bool, Vec<String>)]) -> Option<(Vec<usize>, Landings)> {
+/// backout); the final landing is the commits alive at the end, and each's
+/// earlier versions are the dead commits of the same patch (see
+/// `same_patch`).  None if no backout backed out any of them, or if none is
+/// alive at the end.
+fn landings(commits: &[StackCommit]) -> Option<(Vec<usize>, Landings)> {
     let mut alive = vec![false; commits.len()];
     let mut landing_of = vec![0usize; commits.len()];
     let mut landing = 1;
@@ -1590,9 +1610,9 @@ fn landings(commits: &[(String, String, bool, Vec<String>)]) -> Option<(Vec<usiz
     let index: HashMap<&str, usize> = commits
         .iter()
         .enumerate()
-        .map(|(i, (rev, _, _, _))| (rev.as_str(), i))
+        .map(|(i, (rev, _, _, _, _))| (rev.as_str(), i))
         .collect();
-    for (i, (_, _, backout, backs_out)) in commits.iter().enumerate() {
+    for (i, (_, _, backout, backs_out, _)) in commits.iter().enumerate() {
         if !*backout {
             if after_backout {
                 landing += 1;
@@ -1638,9 +1658,8 @@ fn landings(commits: &[(String, String, bool, Vec<String>)]) -> Option<(Vec<usiz
     let versions = finals
         .iter()
         .map(|&i| {
-            let key = reland_key(&commits[i].1);
             let earlier: Vec<(String, usize)> = (0..i)
-                .filter(|&j| !alive[j] && !commits[j].2 && reland_key(&commits[j].1) == key)
+                .filter(|&j| !alive[j] && !commits[j].2 && same_patch(&commits[i], &commits[j]))
                 .map(|j| (commits[j].0.clone(), landing_of[j]))
                 .collect();
             (landing_of[i], earlier)
@@ -3409,7 +3428,7 @@ async fn landed_stack(
         })
         .collect();
     // (A bounced stack's final landing only; see `landings`.)
-    let commits: Vec<(String, String, bool, Vec<String>)> = explore_commits
+    let commits: Vec<StackCommit> = explore_commits
         .iter()
         .map(|commit| {
             (
@@ -3422,6 +3441,8 @@ async fn landed_stack(
                     .flatten()
                     .map(text)
                     .collect(),
+                // (Servers of older versions don't say.)
+                commit["phab"].as_u64(),
             )
         })
         .collect();
@@ -10060,6 +10081,7 @@ mod tests {
                     .iter()
                     .map(|rev| rev.to_string())
                     .collect::<Vec<_>>(),
+                None,
             )
         };
         // (Two patches land, are backed out, land again with a third, which
@@ -10093,6 +10115,33 @@ mod tests {
         // backed out.)
         assert!(landings(&commits[..2]).is_none());
         assert!(landings(&commits[..3]).is_none());
+
+        // (By their Phabricator revisions, if they link them: a part
+        // reworded on its relanding is the same patch, and two of one
+        // summary but different revisions aren't.)
+        let phab = |rev: &str, summary: &str, backs_out: &[&str], revision: u64| {
+            let mut commit = commit(rev, summary, backs_out);
+            commit.4 = Some(revision).filter(|_| backs_out.is_empty());
+            commit
+        };
+        let commits = vec![
+            phab("a1", "Bug 1 part 1: Add the thing. r=x", &[], 101),
+            phab("b1", "Bug 1 part 2: Use it. r=x", &[], 102),
+            phab("x", "Backed out 2 changesets (bug 1)", &["a1", "b1"], 0),
+            phab(
+                "a2",
+                "Bug 1 part 1: Add the thing, carefully. r=x",
+                &[],
+                101,
+            ),
+            phab("b2", "Bug 1 part 2: Use it. r=x", &[], 202),
+        ];
+        let (finals, landed) = landings(&commits).expect("it bounced");
+        assert_eq!(finals, vec![3, 4]);
+        assert_eq!(
+            landed.versions,
+            vec![(2, vec![("a1".to_string(), 1)]), (2, vec![])]
+        );
     }
 
     #[test]

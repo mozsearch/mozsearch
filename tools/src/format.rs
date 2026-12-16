@@ -23,6 +23,7 @@ use crate::file_format::jumpref::{JumprefData, JumprefSource, JumprefTraversals,
 use crate::file_format::per_file_info::{PathFacetMap, path_facet_map};
 use crate::file_format::repo_data_ingestion::ConcisePerFileInfo;
 use crate::git_ops::{self, coverage_history, coverage_summary, git_time_to_chrono};
+use crate::html_escape::{escape_attr, escape_html};
 use crate::hyperblame::explore::{self, ExploreCommit, ExploreFile, blot_files, commit_changes};
 use crate::hyperblame::file_changes::{ScopeChange, file_changes};
 use crate::hyperblame::future;
@@ -37,7 +38,6 @@ use crate::hyperblame::page_blame::{
 use crate::hyperblame::page_data_cache::{PAGE_DATA_CACHE, PageData};
 use crate::hyperblame::peephole::{self, Cursor, peephole_page};
 use crate::hyperblame::token_blame::{TreeHistory, blame_tokens};
-use crate::html_escape::{escape_attr, escape_html};
 use crate::languages;
 use crate::languages::FormatAs;
 use crate::links;
@@ -10130,14 +10130,19 @@ fn explore_commit(
     number: usize,
     commit_ref: &CommitRef,
 ) -> ExploreCommit {
-    let header = Oid::from_str(&commit_ref.rev)
+    let commit = Oid::from_str(&commit_ref.rev)
         .and_then(|oid| git.repo.find_commit(oid))
-        .ok()
-        .and_then(|commit| blame::commit_info_json(tree_config, git, &commit).ok())
+        .ok();
+    let header = commit
+        .as_ref()
+        .and_then(|commit| blame::commit_info_json(tree_config, git, commit).ok())
         .and_then(|info| info["header"].as_str().map(str::to_string))
         .unwrap_or_else(|| commit_ref.rev.clone());
     // See `blame::commit_info_json` for the header's format.
     let summary = header.split("\n<br>").next().unwrap_or("").to_string();
+    let phab = commit.as_ref().and_then(|commit| {
+        crate::commit_index::message_phab_revision(&String::from_utf8_lossy(commit.message_bytes()))
+    });
     ExploreCommit {
         number,
         rev: commit_ref.rev.clone(),
@@ -10147,6 +10152,7 @@ fn explore_commit(
         backs_out: vec![],
         header,
         summary,
+        phab,
         rebased: None,
     }
 }

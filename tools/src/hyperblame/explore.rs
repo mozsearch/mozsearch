@@ -45,6 +45,12 @@ pub struct ExploreCommit {
     pub header: String,
     /// The first line of the header: the commit message's summary line.
     pub summary: String,
+    /// The Phabricator revision its message's "Differential Revision:" line
+    /// links to (ex: 123456, for D123456), if any, by which a landed stack's
+    /// review matches its relandings' commits (see try_review.rs's
+    /// `landings`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phab: Option<u64>,
     /// For a try push's commit, its commit in the push's stack rebased onto
     /// the indexed revision (see rebase-try-push.sh), if any, which the
     /// rebased head's outline diffs name.
