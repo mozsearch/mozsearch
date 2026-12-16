@@ -8577,6 +8577,68 @@ textarea.monospace {
   margin-inline-start: 0.25em;
   font-size: 0.9em;
 }
+/* A file's outline's reorder summary, collapsed under its heading (see
+   try_review.rs's `reorder_html`): its definitions as they were and as they
+   are, in two columns, whose places try-review.js links by lines in the
+   space between them, the moved ones' in the moved bars' color. */
+.tr-reorder {
+  margin: 0 0 0.4em;
+  font-size: 0.9em;
+}
+.tr-reorder > summary {
+  cursor: pointer;
+  color: var(--page-subtle-foreground);
+}
+/* (Each column as wide as its names, the old one's ending at the links.) */
+.tr-reorder-grid {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) 6em minmax(0, max-content);
+  justify-content: start;
+  margin: 0.4em 0;
+}
+.tr-reorder-col:first-child {
+  text-align: end;
+}
+.tr-reorder-col {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tr-reorder-col li {
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tr-reorder-col li:last-child {
+  margin-bottom: 0;
+}
+.tr-reorder-head {
+  font-weight: 600;
+}
+.tr-reorder-gap,
+.tr-reorder-lines {
+  color: var(--page-subtle-foreground);
+}
+.tr-reorder-moved code {
+  font-weight: 600;
+}
+.tr-reorder-links {
+  width: 100%;
+  overflow: visible;
+}
+.tr-reorder-link {
+  fill: none;
+  stroke: var(--page-border-color);
+  stroke-width: 1;
+  opacity: 0.35;
+}
+.tr-reorder-link-moved {
+  stroke: var(--tr-moved-color);
+  stroke-width: 2;
+  opacity: 1;
+}
+
 /* The one note before a part which the navigation panel's facets hide, but
    which is shown as the page went to it (see try-review.js's `reveal`). */
 .tr-reveal-note {

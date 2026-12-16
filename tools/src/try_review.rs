@@ -1911,6 +1911,11 @@ pub struct ReviewFile {
     /// one (ex: a removed file's one hunk; see `add_moved_lines`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub old_defs: Vec<(u32, u32, String)>,
+    /// If its patch moved some of its definitions out of their order (see
+    /// `def_reorders`), its definitions on both sides, for its outline's
+    /// reorder summary (see `reorder_html`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reorders: Vec<DefPlace>,
     /// If it's removed, and its patch renames another file to a file of its
     /// name instead: that file's path, and how alike it is (see
     /// `add_rename_rivals`; not kept).
@@ -3015,6 +3020,7 @@ fn review_file(
         rivals: None,
         rival_of: None,
         old_defs: outline.map(old_defs).unwrap_or_default(),
+        reorders: outline.map(def_reorders).unwrap_or_default(),
     }
 }
 
@@ -3031,6 +3037,249 @@ fn old_defs(outline: &OutlineDiff) -> Vec<(u32, u32, String)> {
             Some((first, last, entry.pretty.clone()))
         })
         .collect()
+}
+
+/// A definition on both sides of a patch (see `ReviewFile::reorders`): its
+/// pretty and short names, its first and last lines as it was and as it is,
+/// and whether the patch moved it out of its order among its siblings (see
+/// `def_reorders`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DefPlace {
+    pub pretty: String,
+    pub name: String,
+    pub from: (u32, u32),
+    pub to: (u32, u32),
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
+}
+
+/// An outline diff's definitions on both sides (not declarations, nor those
+/// added, removed, or moved from other files), in their order as they are,
+/// each moved if it's out of its old order among its siblings (those of its
+/// class or namespace, or the file's): not in the longest run of them in
+/// their order as they are which keeps their order as they were (as a
+/// definition added or removed between others doesn't move them); or none
+/// if none moved.  (asuth, 2026-12-15, of the outline reorder view: "I'd
+/// like you to prototype it.  I do think it wants to go in a details element
+/// or similar affordance".)
+fn def_reorders(outline: &OutlineDiff) -> Vec<DefPlace> {
+    let mut places: Vec<DefPlace> = outline
+        .entries
+        .iter()
+        .filter(|entry| {
+            !entry.decl
+                && matches!(
+                    entry.status,
+                    OutlineStatus::Unchanged | OutlineStatus::Changed | OutlineStatus::Renamed
+                )
+        })
+        .filter_map(|entry| {
+            Some(DefPlace {
+                pretty: entry.pretty.clone(),
+                name: entry.name.clone(),
+                from: entry.from_lines?,
+                to: entry.lines?,
+                moved: false,
+            })
+        })
+        .collect();
+    places.sort_by_key(|place| place.to);
+    // (Each name once: the history's lines of definitions of one name, ex:
+    // overloads, or moz.build's `SOURCES += [...]`s, are one span.)
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    places.retain(|place| seen.insert(place.pretty.clone()));
+    // (By parent: the longest other's pretty name a place's starts with.)
+    let parent_of = |pretty: &str| -> Option<String> {
+        places
+            .iter()
+            .map(|place| place.pretty.as_str())
+            .filter(|other| pretty.starts_with(&format!("{}::", other)))
+            .max_by_key(|other| other.len())
+            .map(str::to_string)
+    };
+    let mut siblings: BTreeMap<Option<String>, Vec<usize>> = BTreeMap::new();
+    for (i, place) in places.iter().enumerate() {
+        siblings
+            .entry(parent_of(&place.pretty))
+            .or_default()
+            .push(i);
+    }
+    let mut any = false;
+    for indices in siblings.values() {
+        let olds: Vec<u32> = indices.iter().map(|&i| places[i].from.0).collect();
+        let kept = increasing_run(&olds);
+        for (k, &i) in indices.iter().enumerate() {
+            if !kept.contains(&k) {
+                places[i].moved = true;
+                any = true;
+            }
+        }
+    }
+    match any {
+        true => places,
+        false => vec![],
+    }
+}
+
+/// The indices of a longest non-decreasing subsequence of `values` (ties
+/// keep their order).
+fn increasing_run(values: &[u32]) -> BTreeSet<usize> {
+    // (Patience sorting: each pile's top's index, and each index's
+    // predecessor in its run.)
+    let mut tops: Vec<usize> = vec![];
+    let mut previous: Vec<Option<usize>> = vec![None; values.len()];
+    for (i, value) in values.iter().enumerate() {
+        let pile = tops.partition_point(|&top| values[top] <= *value);
+        previous[i] = pile.checked_sub(1).map(|p| tops[p]);
+        match tops.get_mut(pile) {
+            Some(top) => *top = i,
+            None => tops.push(i),
+        }
+    }
+    let mut run = BTreeSet::new();
+    let mut at = tops.last().copied();
+    while let Some(i) = at {
+        run.insert(i);
+        at = previous[i];
+    }
+    run
+}
+
+/// Whether a hunk's changes only move lines within its file, unchanged but
+/// for whitespace (see `add_moved_lines`): each of its changed lines (but
+/// blank ones) moved from, or to, another place in the file, without
+/// changes, as its outline's reorder summary hides them (see
+/// `reorder_html`).
+fn hunk_only_reorders(file: &ReviewFile, hunk: &ReviewHunk) -> bool {
+    let same_file = |path: &str| path == file.path || Some(path) == file.old_path.as_deref();
+    let changed: Vec<&HunkLine> = hunk
+        .lines
+        .iter()
+        .filter(|line| line.kind != " " && !line.text.trim().is_empty())
+        .collect();
+    let texts = |group: &MovedGroup, kind: &str| -> Vec<String> {
+        rename_tokens(
+            &group
+                .lines
+                .iter()
+                .filter(|line| line.kind == kind)
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>(),
+        )
+    };
+    !changed.is_empty()
+        && changed.iter().all(|line| match line.kind.as_str() {
+            "+" => line.moved.is_some(),
+            _ => line.moved_to.is_some(),
+        })
+        && hunk
+            .moved
+            .iter()
+            .all(|group| same_file(&group.from.path) && texts(group, "-") == texts(group, "+"))
+        && hunk.moved_to.iter().all(|to| same_file(&to.path))
+}
+
+/// The most of a reorder summary's definitions (see `reorder_html`) it shows
+/// all of; past it, only the moved ones and their neighbors.
+const MAX_REORDER_PLACES: usize = 30;
+
+/// A file's outline's reorder summary (see `def_reorders`), under its
+/// heading, collapsed: how many of its definitions its patch moved out of
+/// their order, and its definitions as it was and as it is, side by side,
+/// whose places try-review.js links (with the moved ones' links marked);
+/// past `MAX_REORDER_PLACES`, only the moved ones and their neighbors on
+/// each side.  And, if some of its hunks only move lines within it,
+/// unchanged (see `hunk_only_reorders`), a checkbox hiding them.
+fn reorder_html(file: &ReviewFile) -> String {
+    let places = &file.reorders;
+    let moved = places.iter().filter(|place| place.moved).count();
+    if moved == 0 {
+        return String::new();
+    }
+    let reordering = file
+        .hunks
+        .iter()
+        .filter(|hunk| !hunk.folded_into_move && hunk_only_reorders(file, hunk))
+        .count();
+    let lines = |(first, last): (u32, u32)| match first == last {
+        true => format!("line {}", first),
+        false => format!("lines {}&ndash;{}", first, last),
+    };
+    // (A column: its places in their order on its side, each by its index
+    // in `places`, those shown and the elided runs between them.)
+    let column = |order: &[usize], side: &str, old: bool| -> String {
+        let shown: BTreeSet<usize> = match places.len() > MAX_REORDER_PLACES {
+            false => (0..order.len()).collect(),
+            true => (0..order.len())
+                .filter(|&k| {
+                    (k.saturating_sub(1)..=(k + 1).min(order.len() - 1))
+                        .any(|n| places[order[n]].moved)
+                })
+                .collect(),
+        };
+        let mut html = format!(
+            r#"<ol class="tr-reorder-col"><li class="tr-reorder-head">{}</li>"#,
+            side
+        );
+        let mut elided = 0;
+        for (k, &i) in order.iter().enumerate() {
+            if !shown.contains(&k) {
+                elided += 1;
+                continue;
+            }
+            if elided > 0 {
+                html.push_str(&format!(
+                    r#"<li class="tr-reorder-gap">&#x22EF; {} more</li>"#,
+                    elided
+                ));
+                elided = 0;
+            }
+            let place = &places[i];
+            html.push_str(&format!(
+                r#"<li class="tr-reorder-place{moved}" data-place="{i}"><code title="{pretty}">{name}</code> <span class="tr-reorder-lines">{lines}</span></li>"#,
+                moved = if place.moved { " tr-reorder-moved" } else { "" },
+                i = i,
+                pretty = escape(&place.pretty),
+                name = escape(&place.name),
+                lines = lines(if old { place.from } else { place.to }),
+            ));
+        }
+        if elided > 0 {
+            html.push_str(&format!(
+                r#"<li class="tr-reorder-gap">&#x22EF; {} more</li>"#,
+                elided
+            ));
+        }
+        html.push_str("</ol>");
+        html
+    };
+    let mut was: Vec<usize> = (0..places.len()).collect();
+    was.sort_by_key(|&i| places[i].from);
+    let is: Vec<usize> = (0..places.len()).collect();
+    let hide = match reordering {
+        0 => String::new(),
+        n => format!(
+            r#"<label class="tr-reorder-hide-label"><input type="checkbox" class="tr-reorder-hide" data-file="{}"> Hide the {} only moving lines within the file, unchanged</label>"#,
+            escape(&file.id),
+            match n {
+                1 => "hunk".to_string(),
+                n => format!("{} hunks", thousands(n as u32)),
+            }
+        ),
+    };
+    format!(
+        r#"<details class="tr-reorder"><summary>Moves {moved} of its {all} definitions out of their order{also}</summary><div class="tr-reorder-grid">{was}<svg class="tr-reorder-links" aria-hidden="true"></svg>{is}</div>{hide}</details>"#,
+        moved = thousands(moved as u32),
+        all = thousands(places.len() as u32),
+        also = match reordering {
+            0 => String::new(),
+            1 => " (1 hunk only moves lines)".to_string(),
+            n => format!(" ({} hunks only move lines)", thousands(n as u32)),
+        },
+        was = column(&was, "As it was", true),
+        is = column(&is, "As it is", false),
+        hide = hide,
+    )
 }
 
 /// The bugs and Phabricator revision a commit's message names.
@@ -8198,8 +8447,12 @@ fn hunk_html_in(
         false => json!({ "rename": renames }),
     };
     format!(
-        r#"<div class="tr-hunk{folded}" data-part="{id}" id="{element}" data-facets="{facets}">{head}{code}{moved}{later}</div>"#,
+        r#"<div class="tr-hunk{folded}" data-part="{id}" id="{element}" data-facets="{facets}"{reordered}>{head}{code}{moved}{later}</div>"#,
         folded = if folded { " tr-hunk-folded" } else { "" },
+        reordered = match hunk_only_reorders(file, hunk) {
+            true => " data-reordered",
+            false => "",
+        },
         id = escape(&hunk.id),
         element = element,
         facets = escape(&facets.to_string()),
@@ -8504,7 +8757,14 @@ fn file_html(
         status = status,
         renames = match &file.removed {
             Some(_) => String::new(),
-            None => renames_file_html(patch, file, &hunks),
+            None => {
+                // (Its outline's reorder summary once, in its first section.)
+                let reorders = match file.sections().into_iter().next() == Some(section) {
+                    true => reorder_html(file),
+                    false => String::new(),
+                };
+                reorders + &renames_file_html(patch, file, &hunks)
+            }
         },
         // (Its hunks' lines link to the commit whose code they are, by the
         // push's own commit, which stays the same as new indexes rebase it
@@ -10342,6 +10602,7 @@ mod tests {
             rivals: None,
             rival_of: None,
             old_defs: vec![],
+            reorders: vec![],
         };
         let mut patches = vec![ReviewPatch {
             id: "p:r".to_string(),
@@ -10570,6 +10831,7 @@ Binary files img.png and img.png differ
                     rivals: None,
                     rival_of: None,
                     old_defs: vec![],
+                    reorders: vec![],
                 })
                 .collect(),
             files_left_out: 0,
@@ -11975,6 +12237,7 @@ Binary files img.png and img.png differ
             rivals: None,
             rival_of: None,
             old_defs: vec![],
+            reorders: vec![],
         };
         // (Check's lines its patch moved, which the page has after them.)
         file.hunks[0].moved.push(MovedGroup::default());
@@ -12704,6 +12967,7 @@ Binary files img.png and img.png differ
             rivals: None,
             rival_of: None,
             old_defs: vec![],
+            reorders: vec![],
         }
     }
 
@@ -13900,6 +14164,117 @@ Binary files img.png and img.png differ
             changed.contains("b.cpp lines 1&ndash;2</a>, as it was there"),
             "{}",
             changed
+        );
+    }
+
+    #[test]
+    fn test_def_reorders() {
+        assert_eq!(
+            increasing_run(&[1, 5, 2, 3, 9, 4]),
+            [0, 2, 3, 5].into_iter().collect()
+        );
+        // (Ties keep their order.)
+        assert_eq!(increasing_run(&[2, 2, 1, 2]).len(), 3);
+        let entry = |pretty: &str,
+                     status: &str,
+                     from: Option<(u32, u32)>,
+                     to: Option<(u32, u32)>| {
+            json!({"pretty": pretty, "name": pretty.rsplit("::").next().unwrap(), "kind": "function",
+                   "depth": pretty.matches("::").count(), "status": status,
+                   "from_lines": from, "lines": to})
+        };
+        // (C's B moved before A, D stayed; Gone removed and New added between
+        // them don't move them; F, a top-level function, kept its order.)
+        let value = json!({
+            "path": "c.cpp", "from": {"rev": "a", "date": ""}, "to": {"rev": "b", "date": ""},
+            "complete": true, "commits": [], "toplevel": {"added": 0, "removed": 0},
+            "entries": [
+                entry("C", "changed", Some((1, 30)), Some((1, 32))),
+                entry("C::B", "unchanged", Some((10, 15)), Some((3, 8))),
+                entry("C::New", "added", None, Some((9, 10))),
+                entry("C::A", "changed", Some((3, 8)), Some((12, 18))),
+                entry("C::D", "unchanged", Some((20, 25)), Some((20, 25))),
+                entry("C::Gone", "removed", Some((26, 28)), None),
+                entry("F", "unchanged", Some((40, 45)), Some((42, 47))),
+            ],
+        });
+        let outline: OutlineDiff = serde_json::from_value(value.clone()).unwrap();
+        let places = def_reorders(&outline);
+        assert_eq!(
+            places
+                .iter()
+                .map(|place| (place.pretty.as_str(), place.moved))
+                .collect::<Vec<_>>(),
+            vec![
+                ("C", false),
+                ("C::B", true),
+                ("C::A", false),
+                ("C::D", false),
+                ("F", false)
+            ]
+        );
+        // (None if nothing moved.)
+        let mut still: OutlineDiff = serde_json::from_value(value).unwrap();
+        still.entries.retain(|entry| entry.pretty != "C::B");
+        assert!(def_reorders(&still).is_empty());
+
+        // (A hunk only moving lines within its file, unchanged, and one moving
+        // them with a change.)
+        let line = |kind: &str, text: &str, moved: bool| HunkLine {
+            kind: kind.to_string(),
+            text: text.to_string(),
+            moved: (moved && kind == "+").then_some(0),
+            moved_to: (moved && kind == "-").then_some(0),
+            ..Default::default()
+        };
+        let group = |was: &str, is: &str, path: &str| MovedGroup {
+            from: MovedFrom {
+                path: path.to_string(),
+                ..Default::default()
+            },
+            lines: vec![line("-", was, false), line("+", is, false)],
+            ..Default::default()
+        };
+        let mut file = ReviewFile {
+            path: "c.cpp".to_string(),
+            status: "changed".to_string(),
+            reorders: places,
+            ..removed_file(0)
+        };
+        let mut moving = kind_hunk("hm", None, "+", 1, &[]);
+        moving.lines = vec![line("+", "void B() {}", true), line("+", "", false)];
+        moving.moved = vec![group("void B() {}", "void B() {}", "c.cpp")];
+        let mut changing = moving.clone();
+        changing.id = "hc".to_string();
+        changing.moved = vec![group("void B() {}", "void B(int) {}", "c.cpp")];
+        let mut elsewhere = moving.clone();
+        elsewhere.id = "he".to_string();
+        elsewhere.moved = vec![group("void B() {}", "void B() {}", "d.cpp")];
+        let mut leaving = kind_hunk("hl", None, "-", 1, &[]);
+        leaving.lines = vec![line("-", "void B() {}", true)];
+        leaving.moved_to = vec![MovedTo {
+            path: "c.cpp".to_string(),
+            ..Default::default()
+        }];
+        assert!(hunk_only_reorders(&file, &moving));
+        assert!(hunk_only_reorders(&file, &leaving));
+        assert!(!hunk_only_reorders(&file, &changing));
+        assert!(!hunk_only_reorders(&file, &elsewhere));
+        file.hunks = vec![moving, changing, leaving];
+        let html = reorder_html(&file);
+        assert!(
+            html.starts_with(r#"<details class="tr-reorder"><summary>Moves 1 of its 5 definitions out of their order (2 hunks only move lines)</summary>"#)
+                && html.contains(r#"<li class="tr-reorder-place tr-reorder-moved" data-place="1"><code title="C::B">B</code> <span class="tr-reorder-lines">lines 10&ndash;15</span></li>"#)
+                && html.contains(r#"<li class="tr-reorder-place tr-reorder-moved" data-place="1"><code title="C::B">B</code> <span class="tr-reorder-lines">lines 3&ndash;8</span></li>"#)
+                && html.contains("Hide the 2 hunks only moving lines within the file, unchanged"),
+            "{}",
+            html
+        );
+        // (And the hunks say so, for try-review.js.)
+        let moving_html = hunk_html("t", "r", "x", 0, &file, &file.hunks[0], false);
+        assert!(moving_html.contains(" data-reordered>"), "{}", moving_html);
+        assert!(
+            !hunk_html("t", "r", "x", 0, &file, &file.hunks[1], false).contains("data-reordered")
         );
     }
 

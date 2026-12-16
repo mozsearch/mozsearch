@@ -78,8 +78,10 @@ var TryReview = new (class TryReview {
     this.addPanelSection();
     this.root.addEventListener("facetschange", () => {
       // (The facets decide anew, so what going somewhere showed is theirs
-      // again.)
+      // again; but hunks only moving lines stay hidden if their files' reorder
+      // summaries hide them.)
       this.dropReveal();
+      this.hideReordering();
       this.hideEmpty();
       this.updateRenameToggles();
       if (!this.revealedHash) {
@@ -89,6 +91,7 @@ var TryReview = new (class TryReview {
     });
     this.addRenameToggles();
     this.addRevealing();
+    this.addReorders();
     this.watchSemanticPhase();
     this.ready = this.start();
   }
@@ -1248,6 +1251,90 @@ var TryReview = new (class TryReview {
     this.undoButton.disabled = !this.review.canUndo();
   }
 
+  // A file's outline's reorder summary (see the tools' `reorder_html`): its
+  // definitions as they were and as they are, side by side, linked by lines
+  // between their places (the moved ones' marked), drawn when it's opened
+  // and as the page's width changes; and its checkbox hiding the file's hunks
+  // which only move lines within it.
+  addReorders() {
+    const summaries = [...this.root.querySelectorAll("details.tr-reorder")];
+    if (!summaries.length) {
+      return;
+    }
+    for (const details of summaries) {
+      details.addEventListener("toggle", () => {
+        if (details.open) {
+          this.drawReorderLinks(details);
+        }
+      });
+    }
+    const resize = new ResizeObserver(() => {
+      for (const details of summaries) {
+        if (details.open) {
+          this.drawReorderLinks(details);
+        }
+      }
+    });
+    resize.observe(this.root);
+    this.root.addEventListener("change", event => {
+      if (event.target.closest(".tr-reorder-hide")) {
+        this.hideReordering();
+        this.hideEmpty();
+      }
+    });
+  }
+
+  drawReorderLinks(details) {
+    const svg = details.querySelector(".tr-reorder-links");
+    const [was, is] = details.querySelectorAll(".tr-reorder-col");
+    if (!svg || !was || !is) {
+      return;
+    }
+    const box = svg.getBoundingClientRect();
+    const width = box.width;
+    const height = Math.max(was.offsetHeight, is.offsetHeight);
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("height", height);
+    const ns = "http://www.w3.org/2000/svg";
+    const paths = [];
+    const middle = item => {
+      const rect = item.getBoundingClientRect();
+      return rect.top + rect.height / 2 - box.top;
+    };
+    for (const left of was.querySelectorAll("[data-place]")) {
+      const right = is.querySelector(`[data-place="${left.dataset.place}"]`);
+      if (!right) {
+        continue;
+      }
+      const [y1, y2] = [middle(left), middle(right)];
+      const path = document.createElementNS(ns, "path");
+      path.setAttribute("d", `M 0 ${y1} C ${width / 2} ${y1}, ${width / 2} ${y2}, ${width} ${y2}`);
+      path.setAttribute("class", left.classList.contains("tr-reorder-moved")
+        ? "tr-reorder-link tr-reorder-link-moved" : "tr-reorder-link");
+      paths.push(path);
+    }
+    svg.replaceChildren(...paths);
+  }
+
+  // (The hunks only moving lines within their files, of the files whose
+  // reorder summaries' checkboxes hide them; see the tools'
+  // `hunk_only_reorders`.)
+  hideReordering() {
+    for (const box of this.root.querySelectorAll(".tr-reorder-hide")) {
+      for (const file of this.root.querySelectorAll(`.tr-file[data-part="${CSS.escape(box.dataset.file)}"]`)) {
+        for (const hunk of file.querySelectorAll(".tr-hunk[data-reordered]")) {
+          if (box.checked) {
+            hunk.hidden = true;
+            hunk.dataset.reorderHidden = "";
+          } else if (hunk.dataset.reorderHidden !== undefined) {
+            delete hunk.dataset.reorderHidden;
+            hunk.hidden = false;
+          }
+        }
+      }
+    }
+  }
+
   // Going to a part which the navigation panel's facets hide (a hunk, or a
   // definition, file or patch all of whose hunks they hide), from the URL's
   // fragment, a link to it (ex: a "continues" link, or a later change's), or
@@ -1428,6 +1515,13 @@ var TryReview = new (class TryReview {
   hideEmpty() {
     for (const def of this.root.querySelectorAll(".tr-def")) {
       def.hidden = !!def.querySelector(".tr-hunk") && !def.querySelector(".tr-hunk:not([hidden])");
+    }
+    // (And a file all of whose hunks are hidden, ex: by its reorder summary;
+    // the facets hide a file's hunks with it.)
+    for (const file of this.root.querySelectorAll(".tr-file[data-hide-empty]")) {
+      if (file.querySelector(".tr-hunk")) {
+        file.hidden = !file.querySelector(".tr-hunk:not([hidden])");
+      }
     }
     for (const section of this.root.querySelectorAll(".tr-section")) {
       section.hidden = !section.querySelector(".tr-file:not([hidden])");
