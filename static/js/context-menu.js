@@ -98,6 +98,42 @@ function symbolElementOf(target) {
   return elem;
 }
 
+// A rendered spec's variable's type (see the tools'
+// `format::annotate_spec_vars`): a parameter's own, from its algorithm's
+// signature (its jumpref's `meta.type` and `typesym`), or else that of the
+// parameters which the page's calls give it to as an argument (its
+// occurrences' `data-arg-of`), if they agree, with those parameters (`via`):
+// ex: the HTML Standard's "run a worker"'s unsafeWorkerCreationTime, which it
+// gives to "set up a worker environment settings object"'s
+// unsafeWorkerCreationTime (a number).  Or null.
+function specVarType(sym) {
+  const info = typeof SYM_INFO == "undefined" ? {} : SYM_INFO;
+  const own = info[sym]?.meta;
+  if (own?.type || own?.typesym) {
+    return { type: own.type, typesym: own.typesym, via: [] };
+  }
+  const params = new Set();
+  for (const elem of document.querySelectorAll(`var[data-symbols="${CSS.escape(sym)}"][data-arg-of]`)) {
+    for (const param of elem.dataset.argOf.split(" ")) {
+      params.add(param);
+    }
+  }
+  let found = null;
+  const via = [];
+  for (const param of params) {
+    const meta = info[param]?.meta;
+    if (!meta?.type && !meta?.typesym) {
+      continue;
+    }
+    if (found && (found.typesym || found.type) !== (meta.typesym || meta.type)) {
+      return null;
+    }
+    found ??= { type: meta.type, typesym: meta.typesym };
+    via.push(param);
+  }
+  return found && { ...found, via };
+}
+
 // A link to the pipeline-server's /query/default (diagrams, following
 // values), in the context of the try push whose code was clicked, or whose
 // pages these are, if any (data-search-rev; see `searchUrl`).
@@ -2004,6 +2040,29 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
             section: "symbol-searches",
           }));
         }
+        // A rendered spec's variable's type's algorithms (see `specVarType`),
+        // as its type's own menu has them (asuth, 2026-12-16: "assuming we
+        // know its type ... perhaps we could offer the "Algorithms taking
+        // <spec> <type>"?").
+        if (sym.startsWith("SPECVAR_") && renderedSpecToken) {
+          const varType = specVarType(sym);
+          const typeInfo = varType?.typesym && SYM_INFO[varType.typesym];
+          if (typeInfo?.param_type_uses > 0) {
+            const via = varType.via.map(param => SYM_INFO[param]?.pretty).filter(Boolean);
+            jumpMenuItems.push(new MenuItem({
+              html: this.fmt("Algorithms taking <strong>_</strong>", typeInfo.pretty) +
+                ` (${typeInfo.param_type_uses})`,
+              href: queryUrl(tree, `param-type-sym:${varType.typesym}`),
+              icon: "search",
+              section: "symbol-searches",
+              attrs: {
+                title: via.length
+                  ? `Its type, as it's given to ${via.join(", ")}`
+                  : "Its type, as its algorithm's signature says",
+              },
+            }));
+          }
+        }
         if (symInfo.param_type_uses > 0) {
           const takers = sym.startsWith("SPEC_") ? "Algorithms" : "Functions";
           jumpMenuItems.push(new MenuItem({
@@ -3167,7 +3226,9 @@ var Hover = new (class Hover {
 
     let symbols = new Set(symbolNames);
 
-    return [...document.querySelectorAll("span[data-symbols]")].filter(span => {
+    // (And rendered specs' variables; see the tools'
+    // `format::annotate_spec_vars`.)
+    return [...document.querySelectorAll("span[data-symbols], var[data-symbols]")].filter(span => {
       // XXX The attribute check is cheaper, probably should be before.
       return (
         span.textContent == visibleToken &&

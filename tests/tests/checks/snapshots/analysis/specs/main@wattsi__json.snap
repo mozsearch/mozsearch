@@ -587,6 +587,32 @@ input_file: inputs/analysis/specs/wattsi__json
     "contextsym": "SPEC_example_assemble"
   },
   {
+    "loc": "00040:60-66",
+    "source": 1,
+    "syntax": "def",
+    "pretty": "variable example assemble/widget",
+    "sym": "SPECVAR_example_assemble@@widget"
+  },
+  {
+    "loc": "00040:60-66",
+    "target": 1,
+    "kind": "def",
+    "pretty": "example assemble/widget",
+    "sym": "SPECVAR_example_assemble@@widget",
+    "context": "assemble step 2.1",
+    "contextsym": "SPEC_example_assemble"
+  },
+  {
+    "loc": "00040:60-66",
+    "structured": 1,
+    "pretty": "example assemble/widget",
+    "sym": "SPECVAR_example_assemble@@widget",
+    "implKind": "spec",
+    "kind": "specVariable",
+    "parentsym": "SPEC_example_assemble",
+    "undeclared": true
+  },
+  {
     "loc": "00041:33-40",
     "source": 1,
     "syntax": "use",
@@ -917,6 +943,22 @@ input_file: inputs/analysis/specs/wattsi__json
     "sym": "SPEC_example_data@2Dstate",
     "context": "Tag open state",
     "contextsym": "SPEC_example_tag@2Dopen@2Dstate"
+  },
+  {
+    "loc": "00040:60-66",
+    "source": 1,
+    "syntax": "use",
+    "pretty": "argument example poke/widget (widget)",
+    "sym": "SPECVAR_example_concept@2Dwidget@2Dpoke@@widget"
+  },
+  {
+    "loc": "00040:60-66",
+    "target": 1,
+    "kind": "use",
+    "pretty": "example poke/widget (widget)",
+    "sym": "SPECVAR_example_concept@2Dwidget@2Dpoke@@widget",
+    "context": "assemble step 2.1",
+    "contextsym": "SPEC_example_assemble"
   },
   {
     "loc": "00009:84-89",

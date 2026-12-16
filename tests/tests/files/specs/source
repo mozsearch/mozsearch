@@ -37,7 +37,7 @@ interface Gadget {};</pre>
  <li><p>Let <var>node</var> be a new <span>node</span>.
  <li><p>For each <span data-x=concept-widget>widget</span> in it:
   <ol>
-   <li><p><span data-x=concept-widget-poke>Poke</span> it.
+   <li><p><span data-x=concept-widget-poke>Poke</span> <var>widget</var>.
    <li><p>See <a href="#widgets">widgets</a> and <a href="https://dom.spec.whatwg.org/#concept-tree">trees</a>.
   </ol>
 </ol>

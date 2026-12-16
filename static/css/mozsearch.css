@@ -2361,6 +2361,14 @@ span[data-symbols].hovered,
 span[data-symbols].selected {
   background-color: var(--syntax-symbol-highlight);
 }
+/* (A rendered spec's variables, highlighted together as a source listing's
+   locals are; see format.rs's `annotate_spec_vars`.) */
+var[data-symbols]:hover {
+  cursor: pointer;
+}
+var[data-symbols].hovered {
+  background-color: var(--syntax-symbol-highlight);
+}
 
 /* Help screen */
 .intro, .settings-page {

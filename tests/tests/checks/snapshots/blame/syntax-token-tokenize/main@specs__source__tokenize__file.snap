@@ -307,7 +307,10 @@ Infrastructure::Gadgets%20<gadget>::assemble i concept-widget-poke
 Infrastructure::Gadgets%20<gadget>::assemble o >
 Infrastructure::Gadgets%20<gadget>::assemble t Poke
 Infrastructure::Gadgets%20<gadget>::assemble o </span>
-Infrastructure::Gadgets%20<gadget>::assemble t it
+Infrastructure::Gadgets%20<gadget>::assemble o <var
+Infrastructure::Gadgets%20<gadget>::assemble o >
+Infrastructure::Gadgets%20<gadget>::assemble t widget
+Infrastructure::Gadgets%20<gadget>::assemble o </var>
 Infrastructure::Gadgets%20<gadget>::assemble t .
 Infrastructure::Gadgets%20<gadget>::assemble o <li
 Infrastructure::Gadgets%20<gadget>::assemble o >

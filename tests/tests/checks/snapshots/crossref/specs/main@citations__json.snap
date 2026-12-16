@@ -19,7 +19,7 @@ input_file: inputs/crossref/specs/citations__json
                   40,
                   44
                 ],
-                "line": "<li><p><span data-x=concept-widget-poke>Poke</span> it.",
+                "line": "<li><p><span data-x=concept-widget-poke>Poke</span> <var>widget</var>.",
                 "context": "assemble step 2.1",
                 "contextsym": "SPEC_example_assemble"
               }

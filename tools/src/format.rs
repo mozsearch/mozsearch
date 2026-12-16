@@ -5010,6 +5010,144 @@ fn annotate_spec_symbols(
         .into_owned()
 }
 
+lazy_static! {
+    /// A rendered spec's variables' opening tags, with their first pieces of
+    /// text's (see `annotate_spec_vars`).
+    static ref SPEC_VAR: regex::Regex =
+        regex::Regex::new(r#"<var(\s[^>]*)?>(<span data-l="(\d+)" data-c="(\d+)">)"#).unwrap();
+}
+
+/// A variable's (or parameter's) occurrence in a rendered spec's page (see
+/// `spec_page_vars`).
+#[derive(Debug, Default, PartialEq)]
+struct PageVar {
+    /// Its symbol (`SPECVAR_...`; see `spec_analyze::algorithm_vars`).
+    sym: String,
+    /// Whether it's where it's defined (a parameter in its algorithm's
+    /// signature, a variable where its steps declare it).
+    def: bool,
+    /// The parameters (their symbols) of the algorithms it's an argument of,
+    /// if it's in calls of them (see `algorithm_vars::call_records`).
+    args: Vec<String>,
+}
+
+/// A spec analysis's source record, as `spec_page_vars` reads them.
+#[derive(Deserialize)]
+struct SpecVarSourceRecord {
+    loc: String,
+    #[serde(default)]
+    syntax: String,
+    #[serde(default)]
+    pretty: String,
+    sym: String,
+}
+
+/// The variables (and parameters) on a page of a rendered spec whose source
+/// has the analysis `analysis` (a path without `.gz`, which it's read from
+/// if there's one), in the source's lines `lines` (as `rendered_range_lines`
+/// gives them, from 0), by where their names start (their lines and columns
+/// in its source, as the rendered view's `data-l` and `data-c` say where its
+/// text is): the analysis's records of algorithms' variables (see
+/// `spec_analyze::algorithm_vars`), which are exactly what spec-analyze
+/// found, with their algorithms' scopes, rather than guesses from the page's
+/// markup, and the calls they're arguments in.
+fn spec_page_vars(analysis: &str, lines: &Range<usize>) -> HashMap<(usize, usize), PageVar> {
+    use std::io::BufRead;
+    let mut vars: HashMap<(usize, usize), PageVar> = HashMap::new();
+    let reader: Box<dyn BufRead> = match std::fs::File::open(format!("{}.gz", analysis)) {
+        Ok(file) => Box::new(std::io::BufReader::new(flate2::read::GzDecoder::new(file))),
+        Err(_) => match std::fs::File::open(analysis) {
+            Ok(file) => Box::new(std::io::BufReader::new(file)),
+            Err(_) => return vars,
+        },
+    };
+    for line in reader.lines().map_while(|line| line.ok()) {
+        // (Only source records of variables; the HTML Standard's analysis has
+        // ~270,000 records, a fifth of them variables'.)
+        if !line.contains("SPECVAR_") || !line.contains(r#""source":1"#) {
+            continue;
+        }
+        let Ok(record) = serde_json::from_str::<SpecVarSourceRecord>(&line) else {
+            continue;
+        };
+        let Some((line_no, col)) = record
+            .loc
+            .split_once('-')
+            .and_then(|(start, _)| start.split_once(':'))
+            .and_then(|(line, col)| {
+                Some((line.parse::<usize>().ok()?, col.parse::<usize>().ok()?))
+            })
+        else {
+            continue;
+        };
+        if line_no <= lines.start || line_no > lines.end {
+            continue;
+        }
+        let var = vars.entry((line_no, col)).or_default();
+        if record.pretty.starts_with("argument ") {
+            var.args.push(record.sym);
+        } else {
+            var.def = record.syntax == "def";
+            var.sym = record.sym;
+        }
+    }
+    vars.retain(|_, var| !var.sym.is_empty());
+    vars
+}
+
+/// A rendered spec page's HTML with its variables (`<var>`s whose names
+/// start where `vars` has one; see `spec_page_vars`) annotated with their
+/// symbols (`data-symbols`): the page highlights a variable's occurrences
+/// together on hovering over one of them, as a source listing does a local's
+/// (see context-menu.js's `Hover`), and their context menus are their
+/// symbols'.  A variable's first definition on the page has its symbol as its
+/// id (`ids` has those which have had theirs), which its other occurrences
+/// link to (`data-rendered-def`, the menu's "Go to definition"), if it's
+/// defined on the page (`defined`); and those which are arguments of other
+/// algorithms' parameters say which (`data-arg-of`), whose types are theirs
+/// if they don't have their own (see context-menu.js's `specVarType`).
+fn annotate_spec_vars(
+    html: &str,
+    vars: &HashMap<(usize, usize), PageVar>,
+    defined: &HashSet<&str>,
+    ids: &mut HashSet<String>,
+) -> String {
+    SPEC_VAR
+        .replace_all(html, |caps: &regex::Captures| {
+            let at = (
+                caps[3].parse::<usize>().unwrap_or(0),
+                caps[4].parse::<usize>().unwrap_or(0),
+            );
+            let Some(var) = vars.get(&at) else {
+                return caps[0].to_string();
+            };
+            let sym = rendered_docs::escape(&var.sym);
+            let link = if var.def && ids.insert(var.sym.clone()) {
+                format!(r#" id="{}""#, sym)
+            } else if defined.contains(var.sym.as_str()) {
+                format!(r##" data-rendered-def="#{}""##, sym)
+            } else {
+                String::new()
+            };
+            let args = match var.args.is_empty() {
+                true => String::new(),
+                false => format!(
+                    r#" data-arg-of="{}""#,
+                    rendered_docs::escape(&var.args.join(" "))
+                ),
+            };
+            format!(
+                r#"<var data-symbols="{}"{}{}{}>{}"#,
+                sym,
+                link,
+                args,
+                caps.get(1).map_or("", |m| m.as_str()),
+                &caps[2]
+            )
+        })
+        .into_owned()
+}
+
 /// A spec's page (`page`, or the first) of its source at `path`, or the part
 /// of it in a file it includes or imports (at `path`, `main` being the
 /// spec's source), rendered as its view is (see `format_rendered`), from
@@ -5580,10 +5718,29 @@ pub fn format_rendered(
             .is_some_and(|jumprefs| matches!(jumprefs.lookup(sym), Ok(Some(_))))
     };
     let mut page_syms: Vec<String> = vec![];
+    // (And its algorithms' variables, by its analysis; see
+    // `annotate_spec_vars`.)
+    let page_vars = match spec {
+        Some(_) => spec_page_vars(
+            &format!("{}/analysis/{}", tree_config.paths.index_path, path),
+            &page_lines,
+        ),
+        None => HashMap::new(),
+    };
+    let defined: HashSet<&str> = page_vars
+        .values()
+        .filter(|var| var.def)
+        .map(|var| var.sym.as_str())
+        .collect();
+    let mut var_ids: HashSet<String> = HashSet::new();
     let mut write_segment = |writer: &mut dyn Write, segment: &str| match (spec, specs.as_deref()) {
         (Some(spec), Some(specs)) => {
             let annotated =
                 annotate_spec_symbols(segment, tree_name, specs, spec, &has_sym, &mut page_syms);
+            let annotated = match page_vars.is_empty() {
+                true => annotated,
+                false => annotate_spec_vars(&annotated, &page_vars, &defined, &mut var_ids),
+            };
             writer.write_all(annotated.as_bytes()).unwrap();
         }
         _ => writer.write_all(segment.as_bytes()).unwrap(),
@@ -5606,6 +5763,29 @@ pub fn format_rendered(
             tree_name, tree_name
         )
         .unwrap();
+    }
+    // (The variables' symbols, the parameters they're arguments of, and their
+    // types' symbols, for the variables' menus' "Algorithms taking"; see
+    // context-menu.js's `specVarType`.)
+    if let Some(jumprefs) = &spec_jumprefs {
+        let var_syms: BTreeSet<&str> = page_vars
+            .values()
+            .flat_map(|var| {
+                std::iter::once(var.sym.as_str()).chain(var.args.iter().map(|a| a.as_str()))
+            })
+            .collect();
+        for sym in var_syms {
+            page_syms.push(sym.to_string());
+            if let Ok(Some(jumpref)) = jumprefs.lookup(sym)
+                && let Some(type_sym) = jumpref
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.extra.get("typesym"))
+                    .and_then(|type_sym| type_sym.as_str())
+            {
+                page_syms.push(type_sym.to_string());
+            }
+        }
     }
     if let Some(jumprefs) = &spec_jumprefs
         && !page_syms.is_empty()
@@ -13748,6 +13928,59 @@ mod tests {
         assert_eq!(
             super::contained_by_note(&[&full, &partial]).0,
             "Some of its commits (or versions of them) are in "
+        );
+    }
+
+    /// A rendered spec page's variables, from its analysis's source records
+    /// (in the page's lines), with their symbols, their first definitions'
+    /// ids, their other occurrences' links to those, and the parameters
+    /// they're arguments of.
+    #[test]
+    fn test_spec_page_vars() {
+        let dir = std::env::temp_dir().join(format!("spec-page-vars-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let analysis = dir.join("source");
+        let records = [
+            r#"{"loc":"00014:5-11","source":1,"syntax":"def","pretty":"parameter example poke/widget (widget)","sym":"SPECVAR_example_poke@@widget"}"#,
+            r#"{"loc":"00014:5-11","target":1,"kind":"def","pretty":"example poke/widget (widget)","sym":"SPECVAR_example_poke@@widget"}"#,
+            r#"{"loc":"00017:17-23","source":1,"syntax":"use","pretty":"parameter example poke/widget (widget)","sym":"SPECVAR_example_poke@@widget"}"#,
+            r#"{"loc":"00040:40-46","source":1,"syntax":"def","pretty":"variable example assemble/widget","sym":"SPECVAR_example_assemble@@widget"}"#,
+            r#"{"loc":"00040:40-46","source":1,"syntax":"use","pretty":"argument example poke/widget (widget)","sym":"SPECVAR_example_poke@@widget"}"#,
+            r#"{"loc":"00099:1-2","source":1,"syntax":"use","pretty":"variable example other/x","sym":"SPECVAR_example_other@@x"}"#,
+        ];
+        std::fs::write(&analysis, records.join("\n")).unwrap();
+        let vars = super::spec_page_vars(analysis.to_str().unwrap(), &(10..50));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(vars.len(), 3, "{:?}", vars);
+        assert_eq!(
+            vars[&(40, 40)],
+            super::PageVar {
+                sym: "SPECVAR_example_assemble@@widget".to_string(),
+                def: true,
+                args: vec!["SPECVAR_example_poke@@widget".to_string()],
+            }
+        );
+
+        let defined: HashSet<&str> = vars
+            .values()
+            .filter(|var| var.def)
+            .map(|var| var.sym.as_str())
+            .collect();
+        let mut ids = HashSet::new();
+        let html = concat!(
+            r#"<p>To poke <var><span data-l="14" data-c="5">widget</span></var>:</p>"#,
+            r#"<p>Set <var><span data-l="17" data-c="17">widget</span></var>'s state.</p>"#,
+            r#"<p>Poke <var><span data-l="40" data-c="40">widget</span></var>.</p>"#,
+            r#"<p><var><span data-l="41" data-c="3">unknown</span></var></p>"#,
+        );
+        assert_eq!(
+            super::annotate_spec_vars(html, &vars, &defined, &mut ids),
+            concat!(
+                r#"<p>To poke <var data-symbols="SPECVAR_example_poke@@widget" id="SPECVAR_example_poke@@widget"><span data-l="14" data-c="5">widget</span></var>:</p>"#,
+                r##"<p>Set <var data-symbols="SPECVAR_example_poke@@widget" data-rendered-def="#SPECVAR_example_poke@@widget"><span data-l="17" data-c="17">widget</span></var>'s state.</p>"##,
+                r#"<p>Poke <var data-symbols="SPECVAR_example_assemble@@widget" id="SPECVAR_example_assemble@@widget" data-arg-of="SPECVAR_example_poke@@widget"><span data-l="40" data-c="40">widget</span></var>.</p>"#,
+                r#"<p><var><span data-l="41" data-c="3">unknown</span></var></p>"#,
+            )
         );
     }
 

@@ -532,3 +532,54 @@ add_task(async function test_RenderedSpecContextMenu() {
   is(def?.getAttribute("href"), `${BASE}#concept-widget`,
      "and go to the definition, in the rendered view rather than its source");
 });
+
+// A rendered spec's algorithms' variables have their symbols, by the spec's
+// analysis (see the tools' `format::annotate_spec_vars`): hovering over one
+// highlights its other occurrences, as a source listing's locals, but not
+// another algorithm's of the same name; its menu goes to its definition, and
+// has the algorithms taking its type, its own (a parameter's) or that of the
+// parameter a call gives it to.  (The test spec's "poke" and "unpoke" each
+// take a widget, `widget`, and "assemble" gives its own `widget` to "poke".)
+add_task(async function test_RenderedSpecVariables() {
+  await TestUtils.loadPath(BASE);
+  const POKE = "SPECVAR_example_concept@2Dwidget@2Dpoke@@widget";
+  const UNPOKE = "SPECVAR_example_unpoke@@widget";
+  const vars = sym => [...doc().querySelectorAll(`var[data-symbols="${sym}"]`)];
+  is(vars(POKE).length, 2, "poke's widget, in its signature and its step, has its symbol");
+  is(vars(UNPOKE).length, 2, "and unpoke's, of the same name, its own");
+  const [def, use] = vars(POKE);
+  is(def.id, POKE, "Its definition has its symbol as its id");
+  is(use.dataset.renderedDef, `#${POKE}`, "which its use links to");
+
+  TestUtils.dispatchMouseEvent("mousemove", use.firstElementChild);
+  ok(def.classList.contains("hovered") && use.classList.contains("hovered"),
+     "Hovering over one highlights both");
+  ok(!vars(UNPOKE).some(elem => elem.classList.contains("hovered")),
+     "but not unpoke's widget");
+
+  // (The page's menu, which a page loaded again has anew.)
+  const menu = () => frame.contentDocument.querySelector("#context-menu");
+  const item = text => [...menu().querySelectorAll("a")].find(a => a.textContent.includes(text));
+  TestUtils.click(use);
+  await waitForShown(menu(), "Its click shows the context menu");
+  is(item("Go to definition")?.getAttribute("href"), `#${POKE}`, "which goes to its definition");
+  const taking = item("Algorithms taking");
+  ok(taking?.textContent.trim().startsWith("Algorithms taking example widget"),
+     `and has the algorithms taking its type: ${taking?.textContent.trim()}`);
+  is(taking?.getAttribute("href"), "/tests/query/default?q=param-type-sym%3ASPEC_example_concept%402Dwidget",
+     "by its type's symbol");
+  is(taking?.title, "Its type, as its algorithm's signature says", "saying where its type is from");
+
+  // (A variable without a type of its own has the type of the parameter it's
+  // given to.)
+  await TestUtils.loadPath(`${BASE}/gadgets.html`);
+  const given = doc().querySelector('var[data-symbols="SPECVAR_example_assemble@@widget"]');
+  is(given?.dataset.argOf, POKE, "assemble's widget is given to poke's");
+  TestUtils.click(given);
+  await waitForShown(menu(), "whose click shows the context menu");
+  const inferred = item("Algorithms taking");
+  ok(inferred?.textContent.trim().startsWith("Algorithms taking example widget"),
+     `with the algorithms taking poke's widget's type: ${inferred?.textContent.trim()}`);
+  ok(inferred?.title.startsWith("Its type, as it's given to example poke/widget"),
+     `saying so: ${inferred?.title}`);
+});
