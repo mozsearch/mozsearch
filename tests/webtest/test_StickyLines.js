@@ -76,3 +76,60 @@ add_task(async function test_ScrollToStickyLines() {
   await waitForCondition(() => !sticky.classList.contains("stuck"),
                          "namespace should not stuck");
 });
+
+// A page loaded again (ex: Ctrl-R) is where it was scrolled to, which the
+// browser restores, and has its stuck lines' and breadcrumbs' backgrounds
+// before it's scrolled again (see code-highlighter.js's `Sticky`).  Whether
+// the browser's restoring scroll fires an event the page's listener hears
+// varies (it's before the page's scripts run, as Firefox lays out the page,
+// or not), so, after the reload, what's stuck is found again as if it were
+// (a new `Sticky`, as the scripts make, at the restored position, without a
+// scroll).  (These are last, as the frame's left at the page, whose URL with
+// a line's fragment wouldn't load it again.)
+async function reloadScrolled(isStuck) {
+  const scrollTop = frame.contentDocument.documentElement.scrollTop;
+  const loaded = TestUtils.waitForLoad();
+  frame.contentWindow.location.reload();
+  await loaded;
+  const doc = frame.contentDocument;
+  await waitForCondition(() => doc.documentElement.scrollTop == scrollTop,
+                         "The page loaded again is where it was scrolled to");
+  await waitForCondition(() => isStuck(doc), "and what's stuck is");
+
+  for (const elem of doc.querySelectorAll(".stuck")) {
+    elem.classList.remove("stuck", "last-stuck");
+  }
+  frame.contentWindow.Sticky.stuck = [];
+  new frame.contentWindow.Sticky.constructor();
+  ok(isStuck(doc), "as the page's scripts find, as they run");
+  return doc;
+}
+
+add_task(async function test_StickyLinesAfterReload() {
+  await TestUtils.loadPath("/tests/source/big_cpp.cpp");
+  const namespaceStuck = doc => doc.querySelector("#line-128").classList.contains("stuck");
+  frame.contentDocument.querySelector("#line-360").scrollIntoView();
+  await waitForCondition(() => namespaceStuck(frame.contentDocument),
+                         "The namespace's line is stuck once scrolled");
+
+  const doc = await reloadScrolled(namespaceStuck);
+  ok(doc.querySelector("#line-210").classList.contains("stuck"), "The class's line is stuck");
+  ok(doc.querySelector("#line-348").classList.contains("stuck"), "and the method's");
+  ok(doc.querySelector("#line-348").classList.contains("last-stuck"),
+     "which is the last stuck line");
+  ok(doc.querySelector(".breadcrumbs").classList.contains("stuck"),
+     "and the breadcrumbs are stuck");
+});
+
+// (A page without source lines, whose breadcrumbs are all that sticks.)
+add_task(async function test_StickyBreadcrumbsAfterReload() {
+  await TestUtils.loadPath("/searchfox/explore/bug/1975601");
+  const breadcrumbsStuck = doc => doc.querySelector(".breadcrumbs").classList.contains("stuck");
+  frame.contentDocument.documentElement.scrollTop = 300;
+  await waitForCondition(() => breadcrumbsStuck(frame.contentDocument),
+                         "The review's breadcrumbs are stuck once scrolled");
+
+  const doc = await reloadScrolled(breadcrumbsStuck);
+  ok(doc.querySelector(".breadcrumbs").classList.contains("last-stuck"),
+     "The breadcrumbs are the last stuck");
+});

@@ -372,14 +372,20 @@ var Sticky = new (class Sticky {
     let isDiffView = document
       .getElementById("content")
       .classList.contains("diff");
+    let update = null;
     if (this.firstLineNumber && !isDiffView) {
-      window.addEventListener("scroll", () => this.handleScroll(), {
-        passive: true,
-      });
+      update = () => this.handleScroll();
     } else if (this.breadcrumbs) {
-      window.addEventListener("scroll", () => this.handleScrollForBreadcrumbs(false), {
-        passive: true,
-      });
+      update = () => this.handleScrollForBreadcrumbs(false);
+    }
+    if (update) {
+      window.addEventListener("scroll", update, { passive: true });
+      // (A page loaded again, ex: by Ctrl-R, is where it was scrolled to, as
+      // the browser restores its position as it's laid out, before this
+      // script runs, whose listener doesn't hear that scroll's event; so
+      // what's stuck then is so until it's scrolled again, without the stuck
+      // lines' and breadcrumbs' backgrounds, unless it's found now.)
+      update();
     }
   }
 
