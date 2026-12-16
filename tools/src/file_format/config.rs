@@ -1152,6 +1152,20 @@ impl Mailmap {
         (name, email)
     }
 
+    /// How to show someone known only by an email address (ex: who pushed a
+    /// push, or asked Lando to land it): as the mailmap has them, "Name
+    /// <email>" if it names them (ex: with an email it maps to their name,
+    /// as an old address may say an old name), else the email as it is.
+    pub fn display_email(&self, email: &str) -> String {
+        if email.is_empty() {
+            return String::new();
+        }
+        match self.lookup("", email) {
+            ("", mapped) => mapped.to_string(),
+            (name, mapped) => format!("{} <{}>", name, mapped),
+        }
+    }
+
     /// Load the Mailmap for the given repository.
     pub fn load(repo: &Repository) -> Self {
         // Repo may not have a mailmap file, in which case we can just generate
@@ -1290,6 +1304,37 @@ impl GitData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_mailmap_display_email() {
+        let mut entries = HashMap::new();
+        for line in [
+            "New Name <new@example.com> <old@example.com>",
+            "Only Name <same@example.com>",
+        ] {
+            let (old, new) = Mailmap::parse_line(line).unwrap();
+            entries.insert(old, new);
+        }
+        let mailmap = Mailmap { entries };
+        assert_eq!(
+            mailmap.display_email("old@example.com"),
+            "New Name <new@example.com>"
+        );
+        assert_eq!(
+            mailmap.display_email("same@example.com"),
+            "Only Name <same@example.com>"
+        );
+        assert_eq!(
+            mailmap.display_email("other@example.com"),
+            "other@example.com"
+        );
+        assert_eq!(mailmap.display_email(""), "");
+        // (As commits' authors are looked up, by name and email.)
+        assert_eq!(
+            mailmap.lookup("Old Name", "old@example.com"),
+            ("New Name", "new@example.com")
+        );
+    }
 
     #[test]
     fn test_raw_resource_urls() {

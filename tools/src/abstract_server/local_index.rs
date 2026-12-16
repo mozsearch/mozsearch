@@ -537,7 +537,17 @@ impl AbstractServer for LocalIndex {
     ) -> Option<crate::lando::LandoLanding> {
         // (Not holding the config, which isn't Send, while fetching.)
         let base = self.tree_config_loaded().lando_url.clone()?;
-        crate::lando::push_landing(&base, revision, revs).await
+        let mut landing = crate::lando::push_landing(&base, revision, revs).await?;
+        // (Who asked for it, as the tree's mailmap names them.)
+        let cfg = self.tree_config_loaded();
+        if let Some(git) = cfg
+            .trees
+            .get(&self.tree_name)
+            .and_then(|tree| tree.get_git().ok())
+        {
+            landing.requester = git.mailmap.display_email(&landing.requester);
+        }
+        Some(landing)
     }
 
     async fn crash_report(&self, id: &str) -> Result<std::sync::Arc<Value>> {

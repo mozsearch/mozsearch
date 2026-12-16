@@ -10237,7 +10237,7 @@ pub fn explore_page_data(
         "push" => push_title(&keys[0]),
         _ => keys.join(", "),
     };
-    let pushes = explore_pushes(&git.repo, &index, &refs);
+    let pushes = explore_pushes(&git.repo, &git.mailmap, &index, &refs);
     let explore_url = format!("explore/{}/{}", kind, keys.join(","));
     let explore = explore_data(cfg, tree_name, &refs, None, Some(&explore_url))?;
     Ok(json!({
@@ -10273,6 +10273,7 @@ const MAX_PUSH_COMMITS: usize = 200;
 /// patches; see `try_review::LandedPush`).
 fn explore_pushes(
     repo: &git2::Repository,
+    mailmap: &crate::file_format::config::Mailmap,
     index: &CommitIndex,
     refs: &[CommitRef],
 ) -> Vec<serde_json::Value> {
@@ -10316,7 +10317,8 @@ fn explore_pushes(
             "repo": push.repo,
             "id": push.id,
             "pushed": push.pushed,
-            "user": push.user,
+            // (As the tree's mailmap names them.)
+            "user": mailmap.display_email(&push.user),
             "tip": tip,
             "hg_tip": hg_tip,
             "commits": commits,

@@ -755,7 +755,13 @@ pub fn commit_diff_data(
     Ok(CommitDiff {
         rev,
         parent,
-        author: author.name().unwrap_or("").to_string(),
+        // (As the tree's mailmap names them, as commits' pages and blame
+        // popups do.)
+        author: git
+            .mailmap
+            .lookup(author.name().unwrap_or(""), author.email().unwrap_or(""))
+            .0
+            .to_string(),
         date,
         message: String::from_utf8_lossy(commit.message_bytes()).into_owned(),
         files,
