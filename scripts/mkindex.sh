@@ -218,8 +218,38 @@ fi
 URL_MAP_PATH=$INDEX_ROOT/aliases/url-map.json
 DOC_TREES_MAP=$INDEX_ROOT/doc-trees.json
 
+# The builds' chrome maps, for the URL map.  A tree whose web analyses are
+# another's (`web_analysis_from`) at the same revision takes that tree's
+# chrome maps of the platforms it doesn't build too (ex: firefox-try, which
+# builds linux and android, firefox-disco's mac and windows ones), so that its
+# URL map, and so its JS environments (whose chrome documents' scripts the URL
+# map resolves), are the producer's, as its web analyses would be: else its
+# web-analysis-restore refused every run since chrome documents became JS
+# environments (2026-12-06), as firefox-disco's had mac- and windows-only
+# documents' (ex: hiddenWindowMac.xhtml, aboutThirdParty.html), and its web
+# analysis steps ran again (~5 minutes).
+CHROME_MAPS=("$INDEX_ROOT"/*.chrome-map.json)
+if [[ -n $WEB_ANALYSIS_FROM ]]; then
+    PRODUCER_INDEX=$(jq -r --arg tree "$WEB_ANALYSIS_FROM" '.trees[$tree].index_path // empty' "$CONFIG_FILE")
+    PRODUCER_FILES=$(jq -r --arg tree "$WEB_ANALYSIS_FROM" '.trees[$tree].files_path // empty' "$CONFIG_FILE")
+    PRODUCER_REV=$(git -C "$PRODUCER_FILES" rev-parse HEAD 2>/dev/null || true)
+    if [[ -n $PRODUCER_INDEX && -n $PRODUCER_REV && $PRODUCER_REV == "$(git -C "$FILES_ROOT" rev-parse HEAD 2>/dev/null || true)" ]]; then
+        for map in "$PRODUCER_INDEX"/*.chrome-map.json; do
+            if [[ -f $map && ! -e $INDEX_ROOT/$(basename "$map") ]]; then
+                echo "Taking $WEB_ANALYSIS_FROM's $(basename "$map") for the URL map."
+                CHROME_MAPS+=("$map")
+            fi
+        done
+        # (In the producer's order, by their names, as its glob sorts them
+        # (sort collates as globs do), as a URL's first file is its own's.)
+        mapfile -t CHROME_MAPS < <(for map in "${CHROME_MAPS[@]}"; do
+            printf '%s\t%s\n' "$(basename "$map")" "$map"
+        done | sort | cut -f2-)
+    fi
+fi
+
 if should_perform "process-chrome-map"; then
-    $MOZSEARCH_PATH/scripts/process-chrome-map.py $GIT_ROOT $URL_MAP_PATH $INDEX_ROOT/*.chrome-map.json || handle_tree_error "process-chrome-map.py"
+    $MOZSEARCH_PATH/scripts/process-chrome-map.py $GIT_ROOT $URL_MAP_PATH "${CHROME_MAPS[@]}" || handle_tree_error "process-chrome-map.py"
 fi
 
 # The JS environments (after process-chrome-map, whose URL map resolves
