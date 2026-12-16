@@ -4913,16 +4913,19 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
     let mut marks: Vec<(usize, usize, usize, usize, usize, String)> = vec![];
     // (Each hunk's lines changed by each later hunk: the hunk, the later
     // hunk (its patch, file and index), and the lines, by their numbers in
-    // the hunk and in the later patch's parent.)
-    let mut groups: BTreeMap<(usize, usize, usize, usize, usize, usize), Vec<(u32, u32, usize)>> =
-        BTreeMap::new();
-    // (Each hunk's lines' earliest later change (a patch), whether a line of
-    // it was lost track of (see below), and its lines' positions in each
-    // later change's parent which they reach as they are: whether its lines
-    // are intact until a later patch, and which, there, for a removal's
-    // window; see `LaterGroup::intact`, `removal_window`.)
-    let mut earliest: BTreeMap<(usize, usize, usize), usize> = BTreeMap::new();
-    let mut lost: BTreeSet<(usize, usize, usize)> = BTreeSet::new();
+    // the hunk and in the later patch's parent, their later changes, and
+    // their indices in the hunk.)
+    let mut groups: BTreeMap<
+        (usize, usize, usize, usize, usize, usize),
+        Vec<(u32, u32, usize, usize)>,
+    > = BTreeMap::new();
+    // (Each hunk's lines' first later change (a patch), and the later patch
+    // at which a line was lost track of (see below), by the line's index in
+    // the hunk, and its lines' positions in each later change's parent which
+    // they reach as they are: whether its lines are intact until a later
+    // patch, and which, there, for a removal's window; see
+    // `LaterGroup::intact`, `removal_window`.)
+    let mut fates: BTreeMap<(usize, usize, usize), BTreeMap<usize, LineFate>> = BTreeMap::new();
     let mut reached: BTreeMap<(usize, usize, usize, usize), BTreeSet<u32>> = BTreeMap::new();
     for (k, patch) in view.patches.iter().enumerate() {
         for (f, file) in patch.files.iter().enumerate() {
@@ -5000,8 +5003,12 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
                                 lines,
                                 removed: removes_only(&other_hunk.lines, position),
                             });
-                            let first = earliest.entry((k, f, h)).or_insert(change.patch);
-                            *first = (*first).min(change.patch);
+                            fates
+                                .entry((k, f, h))
+                                .or_default()
+                                .entry(l)
+                                .or_default()
+                                .changed = Some(change.patch);
                             let then_key = side_key(
                                 change.patch,
                                 true,
@@ -5018,7 +5025,7 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
                             groups
                                 .entry((k, f, h, change.patch, change.file, other_index))
                                 .or_default()
-                                .push((line.new.unwrap_or(position), position, later.len() - 1));
+                                .push((line.new.unwrap_or(position), position, later.len() - 1, l));
                             break;
                         }
                         match map
@@ -5029,7 +5036,12 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
                             // (Removed where its hunks don't say, ex: a
                             // diff's other alignment; or its map's unknown.)
                             None => {
-                                lost.insert((k, f, h));
+                                fates
+                                    .entry((k, f, h))
+                                    .or_default()
+                                    .entry(l)
+                                    .or_default()
+                                    .lost = Some(change.patch);
                                 break;
                             }
                         }
@@ -5047,11 +5059,20 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
     for ((k, f, h, j, g, o), lines) in groups {
         let other_file = &view.patches[j].files[g];
         let other_hunk = &other_file.hunks[o];
-        let positions: BTreeSet<u32> = lines.iter().map(|&(_, position, _)| position).collect();
+        let positions: BTreeSet<u32> = lines.iter().map(|&(_, position, _, _)| position).collect();
         let removed = positions
             .iter()
             .all(|&position| removes_only(&other_hunk.lines, position));
-        let intact = !lost.contains(&(k, f, h)) && earliest.get(&(k, f, h)) == Some(&j);
+        let file = &view.patches[k].files[f];
+        let hunk = &file.hunks[h];
+        let empty = BTreeMap::new();
+        let intact = lines_intact(
+            file,
+            hunk,
+            fates.get(&(k, f, h)).unwrap_or(&empty),
+            &lines.iter().map(|&(_, _, _, l)| l).collect(),
+            j,
+        );
         let window = match removed {
             true => removal_window(
                 &other_hunk.lines,
@@ -5071,16 +5092,117 @@ fn add_later_changes(view: &mut ReviewView, texts: &BTreeMap<(String, String), O
                 .clone()
                 .unwrap_or_else(|| other_file.path.clone()),
             path: other_file.path.clone(),
-            first: lines.iter().map(|&(n, _, _)| n).min().unwrap_or(0),
-            last: lines.iter().map(|&(n, _, _)| n).max().unwrap_or(0),
+            first: lines.iter().map(|&(n, _, _, _)| n).min().unwrap_or(0),
+            last: lines.iter().map(|&(n, _, _, _)| n).max().unwrap_or(0),
             lines: window,
             removed,
             intact,
-            indices: lines.iter().map(|&(_, _, index)| index).collect(),
+            indices: lines.iter().map(|&(_, _, index, _)| index).collect(),
         };
         view.patches[k].files[f].hunks[h].changed_later.push(group);
     }
     view.later = later;
+}
+
+/// What became of a hunk's line in its push's later patches (see
+/// `add_later_changes`): the first one changing it, and the one at which it
+/// was lost track of (its line map didn't say where it went), if any.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct LineFate {
+    changed: Option<usize>,
+    lost: Option<usize>,
+}
+
+/// A class body's lines' members, as their statements' blocks, for which of a
+/// hunk's lines are a removal's own (see `lines_intact`): each block is a run
+/// of lines up to one ending a statement or a member (in `;`, `,`, `{`, `}`
+/// or `:`, as access specifiers do, but for a comment after it) outside of
+/// parentheses and brackets (ex: a method's declaration's parameters on
+/// several lines), with the comments before a member its own; a blank line
+/// is a block of its own.  Its lines' blocks, by their indices in the hunk
+/// (its removed lines', as they were, ignored: the later changes are of the
+/// hunk's new side).
+fn statement_blocks(lines: &[HunkLine]) -> Vec<Option<usize>> {
+    let mut blocks = vec![];
+    let mut block = 0;
+    let mut depth: i32 = 0;
+    for line in lines {
+        if line.kind == "-" {
+            blocks.push(None);
+            continue;
+        }
+        let code = line.text.split("//").next().unwrap_or("").trim_end();
+        let trimmed = code.trim_start();
+        if trimmed.is_empty() && line.text.trim().is_empty() {
+            block += 1;
+            blocks.push(Some(block));
+            block += 1;
+            depth = 0;
+            continue;
+        }
+        blocks.push(Some(block));
+        let comment = trimmed.is_empty()
+            || trimmed.starts_with("/*")
+            || trimmed.starts_with('*')
+            || trimmed.starts_with('#') && !trimmed.starts_with("#[");
+        if comment {
+            continue;
+        }
+        for c in code.chars() {
+            match c {
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth -= 1,
+                _ => {}
+            }
+        }
+        if depth <= 0 && code.ends_with([';', ',', '{', '}', ':']) {
+            block += 1;
+            depth = 0;
+        }
+    }
+    blocks
+}
+
+/// Whether a hunk's lines which a later patch `patch` changes (or removes;
+/// `own`, by their indices) are as the hunk has them until then, so that a
+/// removal of them is of what the hunk shows (see `LaterGroup::intact`): in
+/// a function, or outside any definition, none of the hunk's lines, its
+/// context too, were changed by an earlier patch, nor lost track of; in a
+/// class's (or namespace's) body, where its other members are orthogonal
+/// siblings, none of the lines of their own members (their statements'
+/// blocks; see `statement_blocks`) were.  (asuth, 2026-12-15: "if adjacent
+/// source lines within the same function are changing, that matters, but in
+/// the situation where we're in the class definition and the other fields
+/// are effectively orthogonal siblings, that indeed is not really a
+/// concern.")
+fn lines_intact(
+    file: &ReviewFile,
+    hunk: &ReviewHunk,
+    fates: &BTreeMap<usize, LineFate>,
+    own: &BTreeSet<usize>,
+    patch: usize,
+) -> bool {
+    let in_class = hunk
+        .def
+        .as_deref()
+        .and_then(|id| file.defs.iter().find(|def| def.id == id))
+        .is_some_and(|def| def.level == "class");
+    if !in_class {
+        return fates.values().all(|fate| fate.lost.is_none())
+            && fates.values().filter_map(|fate| fate.changed).min() == Some(patch);
+    }
+    let blocks = statement_blocks(&hunk.lines);
+    let theirs: BTreeSet<usize> = own
+        .iter()
+        .filter_map(|&l| blocks.get(l).copied().flatten())
+        .collect();
+    (0..hunk.lines.len())
+        .filter(|&l| blocks[l].is_some_and(|block| theirs.contains(&block)))
+        .all(|l| {
+            let fate = fates.get(&l).copied().unwrap_or_default();
+            fate.changed.is_none_or(|changed| changed >= patch)
+                && fate.lost.is_none_or(|lost| lost > patch)
+        })
 }
 
 // ## Patch groups
@@ -13010,6 +13132,215 @@ Binary files img.png and img.png differ
             "and b.cpp's removal didn't move to it"
         );
         assert!(moved.is_empty() && moved_to.is_empty());
+    }
+
+    #[test]
+    fn test_later_removals_in_class() {
+        // (c.h: patch 1 adds C's members mA, mB and F (on two lines); patch 2
+        // changes mB and F's second line; patch 3 removes mA, whose own
+        // member wasn't changed, its sibling mB's change notwithstanding, and
+        // F's first line, whose member was.)
+        let line = |kind: &str, old: Option<u32>, new: Option<u32>, text: &str| HunkLine {
+            kind: kind.to_string(),
+            old,
+            new,
+            text: text.to_string(),
+            ..Default::default()
+        };
+        let hunk = |id: &str, def: Option<&str>, lines: Vec<HunkLine>| ReviewHunk {
+            lines,
+            ..kind_hunk(id, def, "+", 1, &[])
+        };
+        let class = |rev: &str| ReviewDef {
+            id: format!("d:{}:c.h:C", rev),
+            pretty: "C".to_string(),
+            name: "C".to_string(),
+            kind: "class".to_string(),
+            level: "class".to_string(),
+            parent: None,
+            status: "changed".to_string(),
+            decl: false,
+            replaces: vec![],
+        };
+        let mut first = patch("r1", &["c.h"], 1, 1);
+        first.parent = Some("p0".to_string());
+        first.files[0].defs = vec![class("r1")];
+        first.files[0].hunks = vec![hunk(
+            "hc1",
+            Some("d:r1:c.h:C"),
+            vec![
+                line(" ", Some(1), Some(1), "class C {"),
+                line("+", None, Some(2), "  // The A."),
+                line("+", None, Some(3), "  int mA;"),
+                line("+", None, Some(4), "  int mB;"),
+                line("+", None, Some(5), "  void F(int a,"),
+                line("+", None, Some(6), "         int b);"),
+                line(" ", Some(2), Some(7), "};"),
+            ],
+        )];
+        let mut second = patch("r2", &["c.h"], 1, 1);
+        second.parent = Some("r1".to_string());
+        second.files[0].hunks = vec![hunk(
+            "hc2",
+            None,
+            vec![
+                line(" ", Some(3), Some(3), "  int mA;"),
+                line("-", Some(4), None, "  int mB;"),
+                line("+", None, Some(4), "  long mB;"),
+                line(" ", Some(5), Some(5), "  void F(int a,"),
+                line("-", Some(6), None, "         int b);"),
+                line("+", None, Some(6), "         long b);"),
+                line(" ", Some(7), Some(7), "};"),
+            ],
+        )];
+        let mut third = patch("r3", &["c.h"], 1, 1);
+        third.parent = Some("r2".to_string());
+        third.files[0].hunks = vec![hunk(
+            "hc3",
+            None,
+            vec![
+                line(" ", Some(1), Some(1), "class C {"),
+                line("-", Some(2), None, "  // The A."),
+                line("-", Some(3), None, "  int mA;"),
+                line(" ", Some(4), Some(2), "  long mB;"),
+                line("-", Some(5), None, "  void F(int a,"),
+                line(" ", Some(6), Some(3), "         long b);"),
+            ],
+        )];
+        let mut view = ReviewView {
+            push: "r3".to_string(),
+            key: String::new(),
+            indices: vec![],
+            patches: vec![first, second, third],
+            groups: vec![],
+            task_selections: 0,
+            truncated: false,
+            semantic_head: None,
+            semantic_failure: None,
+            semantic_trunk: None,
+            landed: vec![],
+            slicing: None,
+            sym_infos: None,
+            blame_infos: vec![],
+            later: vec![],
+            moved: vec![],
+            moved_to: vec![],
+            block_sym_info: None,
+            landed_of: None,
+            semantic_pending: None,
+        };
+        let texts: BTreeMap<(String, String), Option<String>> = [
+            ("p0", "c.h", "class C {\n};\n"),
+            ("r1", "c.h", "class C {\n  // The A.\n  int mA;\n  int mB;\n  void F(int a,\n         int b);\n};\n"),
+            ("r2", "c.h", "class C {\n  // The A.\n  int mA;\n  long mB;\n  void F(int a,\n         long b);\n};\n"),
+            ("r3", "c.h", "class C {\n  long mB;\n         long b);\n};\n"),
+        ]
+        .iter()
+        .map(|(rev, path, text)| ((rev.to_string(), path.to_string()), Some(text.to_string())))
+        .collect();
+        add_later_changes(&mut view, &texts);
+        let c = &view.patches[0].files[0].hunks[0];
+        let groups: Vec<(usize, bool, bool, u32, u32)> = c
+            .changed_later
+            .iter()
+            .map(|group| {
+                (
+                    group.patch,
+                    group.removed,
+                    group.intact,
+                    group.first,
+                    group.last,
+                )
+            })
+            .collect();
+        // (Patch 3's removals are one group: mA (and its comment) intact, F's
+        // first line not; so the group isn't, as some of its lines' members
+        // changed first.)
+        assert_eq!(
+            groups,
+            vec![(1, false, true, 4, 6), (2, true, false, 2, 5)],
+            "{:?}",
+            c.changed_later
+        );
+        // (Without F's line among them, mA's removal is intact, though its
+        // sibling mB changed first.)
+        let blocks = statement_blocks(&c.lines);
+        assert_eq!(
+            blocks,
+            vec![
+                Some(0),
+                Some(1),
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(3),
+                Some(4)
+            ]
+        );
+        let fates: BTreeMap<usize, LineFate> = [
+            (
+                1,
+                LineFate {
+                    changed: Some(2),
+                    lost: None,
+                },
+            ),
+            (
+                2,
+                LineFate {
+                    changed: Some(2),
+                    lost: None,
+                },
+            ),
+            (
+                3,
+                LineFate {
+                    changed: Some(1),
+                    lost: None,
+                },
+            ),
+            (
+                4,
+                LineFate {
+                    changed: Some(2),
+                    lost: None,
+                },
+            ),
+            (
+                5,
+                LineFate {
+                    changed: Some(1),
+                    lost: None,
+                },
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let file = &view.patches[0].files[0];
+        assert!(lines_intact(
+            file,
+            c,
+            &fates,
+            &[1, 2].into_iter().collect(),
+            2
+        ));
+        assert!(!lines_intact(
+            file,
+            c,
+            &fates,
+            &[4].into_iter().collect(),
+            2
+        ));
+        // (Outside a class, its siblings count.)
+        let mut outside = c.clone();
+        outside.def = None;
+        assert!(!lines_intact(
+            file,
+            &outside,
+            &fates,
+            &[1, 2].into_iter().collect(),
+            2
+        ));
     }
 
     #[test]
