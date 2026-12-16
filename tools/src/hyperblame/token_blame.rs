@@ -29,7 +29,7 @@ use crate::file_format::history::timeline_annotated::{
 };
 use crate::source_mapping::{NotesRefs, SourceMapping, TRY_BRANCH, default_notes_ref};
 use crate::tree_sitter_support::cst_tokenizer::{
-    HyperTokenized, hypertokenize_with_profile, profile_for_lang,
+    HyperTokenized, hypertokenize_cached, profile_for_lang,
 };
 
 /// A tree's history repos (see `TreeConfigPaths::history_path`) for its branch.
@@ -270,8 +270,7 @@ impl TreeHistory {
         };
         let profile =
             profile_for_lang(&lang).ok_or_else(|| TokenBlameError::UnknownLang(lang.clone()))?;
-        let tokenized =
-            hypertokenize_with_profile(profile, source).map_err(TokenBlameError::Tokenize)?;
+        let tokenized = hypertokenize_cached(profile, source).map_err(TokenBlameError::Tokenize)?;
         let syntax_lines = token_file_lines(&syntax);
         if syntax_lines.len() != tokenized.tokenized.len() {
             return Err(TokenBlameError::TokenMismatch(
@@ -311,8 +310,7 @@ impl TreeHistory {
         };
         let profile =
             profile_for_lang(&lang).ok_or_else(|| TokenBlameError::UnknownLang(lang.clone()))?;
-        let tokenized =
-            hypertokenize_with_profile(profile, source).map_err(TokenBlameError::Tokenize)?;
+        let tokenized = hypertokenize_cached(profile, source).map_err(TokenBlameError::Tokenize)?;
         match lines_by_container(&tokenized, &token_file_lines(&syntax), source) {
             Err(TokenBlameError::TokenMismatch(_)) => {
                 let ours: Vec<&str> = tokenized.tokenized.iter().map(String::as_str).collect();
@@ -465,8 +463,7 @@ pub fn blame_tokens<'a>(
 ) -> Result<FileTokenBlame<'a>, TokenBlameError> {
     let profile = profile_for_lang(&history.lang)
         .ok_or_else(|| TokenBlameError::UnknownLang(history.lang.clone()))?;
-    let tokenized =
-        hypertokenize_with_profile(profile, source).map_err(TokenBlameError::Tokenize)?;
+    let tokenized = hypertokenize_cached(profile, source).map_err(TokenBlameError::Tokenize)?;
 
     let syntax_lines = token_file_lines(&history.syntax);
     if syntax_lines.len() != tokenized.tokenized.len() {

@@ -9,6 +9,9 @@ use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
 #[tokio::main]
 async fn main() {
+    // (As the servers do, so that its timings are theirs: libgit2 hashing
+    // every object it reads again was 6% of a review's time.)
+    git2::opts::strict_hash_verification(false);
     tracing_subscriber::registry()
         .with(fmt::layer())
         .with(EnvFilter::from_default_env())

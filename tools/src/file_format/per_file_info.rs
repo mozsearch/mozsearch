@@ -41,9 +41,12 @@ pub struct FileLookupMap {
 
 impl FileLookupMap {
     pub fn new(concise_file_path: &str) -> Self {
-        let components_file = File::open(concise_file_path).unwrap();
-        let mut reader = BufReader::new(&components_file);
-        let map: UstrMap<ConcisePerFileInfo<Ustr>> = from_reader(&mut reader).unwrap();
+        // (Read whole, then parsed: parsing a slice is several times faster
+        // than `from_reader`'s byte at a time, which was 10% of a review's
+        // CPU time in a fresh process (bug 1416384's, 2026-12-15), as its
+        // first path's facets loaded firefox-disco's 268 MB of it.)
+        let bytes = std::fs::read(concise_file_path).unwrap();
+        let map: UstrMap<ConcisePerFileInfo<Ustr>> = serde_json::from_slice(&bytes).unwrap();
         FileLookupMap {
             concise_per_file: Arc::new(map),
         }

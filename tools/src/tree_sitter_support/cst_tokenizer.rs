@@ -1006,6 +1006,85 @@ struct ContainerSpan {
     context: Vec<String>,
 }
 
+/// How many bytes of tokenizations `hypertokenize_cached` keeps, at most (by
+/// their estimated sizes; see `tokenized_bytes`).
+const TOKENIZATION_CACHE_BYTES: usize = 256 << 20;
+
+/// A tokenization's key in `hypertokenize_cached`'s cache: its language, and
+/// its source's length and two hashes of it (with different prefixes).
+type TokenizationKey = (&'static str, usize, u64, u64);
+
+/// `hypertokenize_cached`'s tokenizations, the most recently used last, with
+/// their estimated sizes, and their total.
+#[derive(Default)]
+struct TokenizationCache {
+    entries: Vec<(TokenizationKey, Arc<HyperTokenized>, usize)>,
+    bytes: usize,
+}
+
+static TOKENIZATIONS: LazyLock<Mutex<TokenizationCache>> = LazyLock::new(Default::default);
+
+/// A tokenization's estimated size, in bytes: its token lines' text, and
+/// each token's and structure row's bookkeeping.
+fn tokenized_bytes(tokenized: &HyperTokenized) -> usize {
+    tokenized
+        .tokenized
+        .iter()
+        .map(|line| line.len() + 40)
+        .sum::<usize>()
+        + tokenized.structure.len() * 128
+}
+
+/// `hypertokenize_with_profile`'s tokens of `source_contents`, kept in a
+/// cache for the process (of at most `TOKENIZATION_CACHE_BYTES`, the least
+/// recently used dropped first), by the profile's language and the source's
+/// contents, for those tokenizing the same revisions of files: a review's
+/// outline diffs (`TreeHistory::container_lines`), its blame strips
+/// (`token_blame::blame_tokens`) and its renames' leftovers
+/// (`TreeHistory::token_ranges`) tokenized each of its files' revisions two
+/// or three times, which was half of bug 1416384's review's time (2026-12-15:
+/// 49% of its CPU time, of which `container_lines` 29% and the blames 28%).
+pub fn hypertokenize_cached(
+    profile: LanguageProfile,
+    source_contents: &str,
+) -> Result<Arc<HyperTokenized>, String> {
+    use std::hash::{Hash, Hasher};
+    let hash = |prefix: u8| {
+        let mut hasher = std::hash::DefaultHasher::new();
+        prefix.hash(&mut hasher);
+        source_contents.hash(&mut hasher);
+        hasher.finish()
+    };
+    let key: TokenizationKey = (profile.lang, source_contents.len(), hash(0), hash(1));
+    {
+        let mut cache = TOKENIZATIONS.lock().unwrap();
+        if let Some(at) = cache.entries.iter().position(|(k, _, _)| *k == key) {
+            let entry = cache.entries.remove(at);
+            let tokenized = entry.1.clone();
+            cache.entries.push(entry);
+            return Ok(tokenized);
+        }
+    }
+    // (Tokenized outside the lock; two at once may tokenize the same source,
+    // the second's kept.)
+    let tokenized = Arc::new(hypertokenize_with_profile(profile, source_contents)?);
+    let bytes = tokenized_bytes(&tokenized);
+    if bytes <= TOKENIZATION_CACHE_BYTES / 4 {
+        let mut cache = TOKENIZATIONS.lock().unwrap();
+        if let Some(at) = cache.entries.iter().position(|(k, _, _)| *k == key) {
+            let (_, _, old) = cache.entries.remove(at);
+            cache.bytes -= old;
+        }
+        cache.entries.push((key, tokenized.clone(), bytes));
+        cache.bytes += bytes;
+        while cache.bytes > TOKENIZATION_CACHE_BYTES && cache.entries.len() > 1 {
+            let (_, _, old) = cache.entries.remove(0);
+            cache.bytes -= old;
+        }
+    }
+    Ok(tokenized)
+}
+
 /// Process source contents with the given language profile.
 pub fn hypertokenize_with_profile(
     profile: LanguageProfile,
@@ -3044,6 +3123,23 @@ pub(crate) fn ends_in_block_comment(line: &str, mut in_block_comment: bool) -> b
 mod tests {
     use super::*;
     use crate::file_format::history::syntax_files::split_token_line;
+
+    /// A source's cached tokenization is its tokenization, the same one for
+    /// the same source and language, and another for another source.
+    #[test]
+    fn test_hypertokenize_cached() {
+        let cpp = profile_for_lang("cpp").unwrap();
+        let source = "int CachedTest() { return 1; }\n";
+        let first = hypertokenize_cached(cpp.clone(), source).unwrap();
+        let again = hypertokenize_cached(cpp.clone(), source).unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+        let plain = hypertokenize_with_profile(cpp.clone(), source).unwrap();
+        assert_eq!(first.tokenized, plain.tokenized);
+        assert_eq!(first.offsets, plain.offsets);
+        let other = hypertokenize_cached(cpp, "int CachedTest() { return 2; }\n").unwrap();
+        assert!(!Arc::ptr_eq(&first, &other));
+        assert_ne!(first.tokenized, other.tokenized);
+    }
 
     /// Tree-sitter grammar upgrades can rename node types, which makes our
     /// queries fail to compile, which makes every file in that language fail to

@@ -961,33 +961,43 @@ where
 
 /// Where a stack's earlier patches' renamed names are left after its last
 /// patch (`TokenEvolution::after_stack`), by the server (see
-/// `AbstractServer::rename_leftovers`), by their commits (their rebased
-/// ones', if they have them, as their diffs are), concurrently.
-async fn add_stack_leftovers(
+/// `AbstractServer::rename_leftovers`): for each of those patches renaming
+/// names (`renamed`: their indices, and their commits, their rebased ones',
+/// if they have them, as their diffs are), as of the last patch's commit
+/// (`at`), concurrently, by their indices.  (A review computes them
+/// alongside its outline diffs, as they only need its commits' diffs: they
+/// were a tenth of bug 1416384's review's time, after them.)
+async fn stack_leftovers(
     server: &(dyn AbstractServer + Send + Sync),
-    patches: &mut [ReviewPatch],
-) {
-    let Some((last, earlier)) = patches.split_last_mut() else {
-        return;
+    at: Option<String>,
+    renamed: Vec<(usize, String)>,
+) -> Vec<(usize, Vec<(String, Leftovers)>)> {
+    let Some(at) = at else {
+        return vec![];
     };
-    let at = last.shown.clone().unwrap_or_else(|| last.rev.clone());
-    let renamed: Vec<(usize, String)> = earlier
-        .iter()
-        .enumerate()
-        .filter(|(_, patch)| patch.evolutions.iter().any(|evolution| !evolution.file))
-        .map(|(i, patch)| (i, patch.shown.clone().unwrap_or_else(|| patch.rev.clone())))
-        .collect();
     let indices: Vec<usize> = renamed.iter().map(|(i, _)| *i).collect();
     let found = concurrently(server, renamed, |server, (_, renamed_in)| {
         let at = at.clone();
         async move { server.rename_leftovers(&renamed_in, &at).await.ok() }
     })
     .await;
-    for (i, leftovers) in indices.into_iter().zip(found) {
-        let Some(Some(leftovers)) = leftovers else {
+    indices
+        .into_iter()
+        .zip(found)
+        .filter_map(|(i, leftovers)| Some((i, leftovers.flatten()?)))
+        .collect()
+}
+
+/// The stack's earlier patches' leftovers after its last patch (see
+/// `stack_leftovers`), on their renames.
+fn add_stack_leftovers(patches: &mut [ReviewPatch], found: Vec<(usize, Vec<(String, Leftovers)>)>) {
+    let Some((_, earlier)) = patches.split_last_mut() else {
+        return;
+    };
+    for (i, leftovers) in found {
+        let Some(patch) = earlier.get_mut(i) else {
             continue;
         };
-        let patch = &mut earlier[i];
         for evolution in patch.evolutions.iter_mut().filter(|e| !e.file) {
             evolution.after_stack = leftovers
                 .iter()
@@ -3228,7 +3238,7 @@ pub async fn review_view(
         .map(|commit| rebased.get(&commit.rev).unwrap_or(&commit.rev).clone())
         .collect();
     let mut diffs = vec![];
-    for diff in concurrently(server, shown_revs, |server, rev| async move {
+    for diff in concurrently(server, shown_revs.clone(), |server, rev| async move {
         server.commit_diff(&rev).await
     })
     .await
@@ -3263,16 +3273,30 @@ pub async fn review_view(
         .iter()
         .map(|(_, rev, path)| (rev.clone(), path.clone()))
         .collect();
-    let fetched = concurrently(
-        server,
-        outline_requests,
-        |server, (parent, rev, path)| async move {
-            server
-                .outline_diff(&parent, &rev, &path, true)
-                .await
-                .ok()
-                .and_then(|value| serde_json::from_value::<OutlineDiff>(value).ok())
-        },
+    // (And, alongside them, where the stack's earlier patches' renamed names
+    // are left after its last patch, which only needs the commits' diffs;
+    // see `stack_leftovers`.)
+    let renamed: Vec<(usize, String)> = diffs
+        .iter()
+        .zip(&shown_revs)
+        .enumerate()
+        .take(diffs.len().saturating_sub(1))
+        .filter(|(_, (diff, _))| diff.evolutions.iter().any(|evolution| !evolution.file))
+        .map(|(i, (_, shown))| (i, shown.clone()))
+        .collect();
+    let (fetched, leftovers) = futures_util::future::join(
+        concurrently(
+            server,
+            outline_requests,
+            |server, (parent, rev, path)| async move {
+                server
+                    .outline_diff(&parent, &rev, &path, true)
+                    .await
+                    .ok()
+                    .and_then(|value| serde_json::from_value::<OutlineDiff>(value).ok())
+            },
+        ),
+        stack_leftovers(server, shown_revs.last().cloned(), renamed),
     )
     .await;
     for (key, outline) in keys.into_iter().zip(fetched) {
@@ -3368,7 +3392,7 @@ pub async fn review_view(
             name_counts: diff.name_counts,
         });
     }
-    add_stack_leftovers(server, &mut patches).await;
+    add_stack_leftovers(&mut patches, leftovers);
     add_rename_only(&mut patches);
     let mut seen = BTreeSet::new();
     indices.retain(|index| seen.insert(index.to_string()));
