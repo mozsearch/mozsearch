@@ -8577,6 +8577,18 @@ textarea.monospace {
   margin-inline-start: 0.25em;
   font-size: 0.9em;
 }
+/* The one note before a part which the navigation panel's facets hide, but
+   which is shown as the page went to it (see try-review.js's `reveal`). */
+.tr-reveal-note {
+  margin: 0.4em 0 0.2em;
+  padding: 0.25em 0.6em;
+  border-inline-start: 3px solid var(--link-color);
+  font-size: 0.9em;
+  color: var(--page-subtle-foreground);
+}
+.tr-reveal-note button {
+  font-size: 0.95em;
+}
 
 /* A patch's files renamed or copied without changes, which none of its
    sections have. */

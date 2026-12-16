@@ -936,6 +936,19 @@ add_task(async function test_TryReviewRenameOnlyHunks() {
   ok(second.hidden, "and the second patch, whose only hunk only renames");
   is(value.getAttribute("aria-pressed"), "false", "and leaves the rename out in the facet");
   is(button.textContent, "Show these hunks (and 1 in patch 2)", "and then shows them again");
+
+  // (Going to a hidden hunk shows it, with a note before it, until the page
+  // goes elsewhere.)
+  const hunk = gadget.querySelector(".tr-hunk");
+  doc().defaultView.location.hash = `#${hunk.id}`;
+  await waitForCondition(() => !gadget.hidden && !hunk.hidden, "Going to a hidden hunk shows it");
+  const revealNote = doc().querySelector(".tr-reveal-note");
+  ok(revealNote?.textContent.startsWith("This hunk only renames, which the navigation panel's Rename-only hunks filter hides, but it's shown as you went to it."),
+     `with a note saying why (${revealNote?.textContent})`);
+  is(revealNote?.nextElementSibling, hunk, "just before it");
+  doc().defaultView.location.hash = `#${user.querySelector(".tr-hunk").id}`;
+  await waitForCondition(() => gadget.hidden, "Going elsewhere hides it again");
+  ok(!revealNote.isConnected, "and removes the note");
   TestUtils.click(button);
   ok(!gadget.hidden && !second.hidden && value.getAttribute("aria-pressed") == "true", "which it does");
 

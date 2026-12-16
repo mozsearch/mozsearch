@@ -77,10 +77,18 @@ var TryReview = new (class TryReview {
     this.addThenNowCrumb();
     this.addPanelSection();
     this.root.addEventListener("facetschange", () => {
+      // (The facets decide anew, so what going somewhere showed is theirs
+      // again.)
+      this.dropReveal();
       this.hideEmpty();
       this.updateRenameToggles();
+      if (!this.revealedHash) {
+        this.revealedHash = true;
+        this.revealHashTarget();
+      }
     });
     this.addRenameToggles();
+    this.addRevealing();
     this.watchSemanticPhase();
     this.ready = this.start();
   }
@@ -1217,10 +1225,7 @@ var TryReview = new (class TryReview {
   }
 
   goTo(element) {
-    if (element.closest("[hidden]")) {
-      this.statusText.textContent = "The navigation panel's facets hide it; clear them to see it.";
-      return;
-    }
+    this.reveal(element);
     this.remember(element);
     element.scrollIntoView({ block: "start" });
     element.classList.remove("tr-flash");
@@ -1241,6 +1246,130 @@ var TryReview = new (class TryReview {
         ? `${what}, saving\u2026`
         : `${what}, kept in this browser.`;
     this.undoButton.disabled = !this.review.canUndo();
+  }
+
+  // Going to a part which the navigation panel's facets hide (a hunk, or a
+  // definition, file or patch all of whose hunks they hide), from the URL's
+  // fragment, a link to it (ex: a "continues" link, or a later change's), or
+  // the pickers, shows it anyway (and what it's in, but not their other
+  // hidden parts), with a note before it saying so: one note, moved to the
+  // part shown, as the blame popup is.  It's hidden again when the page goes
+  // somewhere else, or the facets change.  (asuth, 2026-12-15: "the anchored
+  // hunk is always displayed even if other state says it shouldn't be ...
+  // Arguably the extra info box/prose is useful to help make it clear what's
+  // going on although I wouldn't want us to litter the page with boxes like
+  // that".)
+  addRevealing() {
+    this.revealed = [];
+    // (In-page links, which needn't change the fragment, ex: to the part
+    // it already names.)
+    document.addEventListener("click", event => {
+      const link = event.target.closest('a[href^="#"]');
+      if (!link || event.defaultPrevented || event.button != 0 ||
+          event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      const target = this.fragmentTarget(link.getAttribute("href"));
+      if (target && this.reveal(target)) {
+        event.preventDefault();
+        this.remember(target);
+        target.scrollIntoView({ block: "start" });
+      }
+    });
+    window.addEventListener("hashchange", () => this.revealHashTarget());
+    // (If the facets applied theirs before this script ran; else after they
+    // do, on their first "facetschange".)
+    if (window.ResultFacets) {
+      this.revealedHash = true;
+      this.revealHashTarget();
+    }
+  }
+
+  // The element a fragment (ex: "#tr-71c68edb1179") names in the review.
+  fragmentTarget(hash) {
+    if (!hash || hash.length < 2) {
+      return null;
+    }
+    let id = hash.slice(1);
+    try {
+      id = decodeURIComponent(id);
+    } catch (e) {}
+    const target = document.getElementById(id);
+    return target && this.root.contains(target) ? target : null;
+  }
+
+  revealHashTarget() {
+    const target = this.fragmentTarget(location.hash);
+    if (!target) {
+      this.dropReveal(true);
+      return;
+    }
+    if (this.reveal(target)) {
+      target.scrollIntoView({ block: "start" });
+    }
+  }
+
+  // Shows a part and what it's in, if the facets hide any of them, with the
+  // note before it, and returns whether it did; and hides again what it
+  // showed for another part, unless that part is in it.
+  reveal(target) {
+    if (this.revealed.some(element => element.contains(target))) {
+      return false;
+    }
+    this.dropReveal(true);
+    const shown = [];
+    for (let element = target; element && element != this.root; element = element.parentElement) {
+      if (element.hidden) {
+        element.hidden = false;
+        shown.push(element);
+      }
+    }
+    if (!shown.length) {
+      return false;
+    }
+    this.revealed = shown;
+    const part = target.closest(".tr-hunk, .tr-def, .tr-file, .tr-patch") || target;
+    const what = part.classList.contains("tr-hunk") ? "hunk"
+      : part.classList.contains("tr-def") ? "definition"
+      : part.classList.contains("tr-file") ? "file's change"
+      : "patch";
+    // (Why: its renames, if the Rename-only hunks facet hides it, all of
+    // them being left out, or what they're in.)
+    let renames = false;
+    try {
+      const pairs = (JSON.parse(part.dataset.facets || "{}").rename || [])
+        .filter(value => value.includes("/"));
+      renames = !!window.ResultFacets && pairs.length > 0 &&
+        pairs.every(value => this.renameHidden(value));
+    } catch (e) {}
+    if (!this.revealNote) {
+      this.revealNote = document.createElement("div");
+      this.revealNote.className = "tr-reveal-note";
+      this.revealNote.setAttribute("role", "note");
+      this.revealNoteText = document.createElement("span");
+      const hide = document.createElement("button");
+      hide.type = "button";
+      hide.textContent = "Hide it again";
+      hide.addEventListener("click", () => this.dropReveal(true));
+      this.revealNote.append(this.revealNoteText, " ", hide);
+    }
+    this.revealNoteText.textContent = renames
+      ? `This ${what} only renames, which the navigation panel's Rename-only hunks filter hides, but it's shown as you went to it.`
+      : `The navigation panel's filters hide this ${what}, but it's shown as you went to it.`;
+    part.before(this.revealNote);
+    return true;
+  }
+
+  // Hides again what going somewhere showed (if `restore`; the facets'
+  // own changes decide it themselves), and removes the note.
+  dropReveal(restore = false) {
+    if (restore) {
+      for (const element of this.revealed || []) {
+        element.hidden = true;
+      }
+    }
+    this.revealed = [];
+    this.revealNote?.remove();
   }
 
   // A patch's button hiding its rename-only hunks (see the tools'
