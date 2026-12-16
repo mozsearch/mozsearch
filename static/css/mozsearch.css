@@ -9605,10 +9605,6 @@ mark.tr-indent-added {
   text-overflow: ellipsis;
 }
 
-.tr-menu-honorary {
-  font-style: italic;
-}
-
 /* A patch group's dataflow diagram (try-review.js's `drawSlicings`): its
    changes' units, added ones green, removed ones red, other groups' dimmed. */
 .tr-slicing {

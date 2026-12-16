@@ -246,9 +246,7 @@ var TryReview = new (class TryReview {
   }
 
   // The breadcrumbs' patch: the one scrolled to (see `updateCurrentPatch`),
-  // with a picker of the patches by their groups (see the tools'
-  // `group_patches`), each with its mark, a group's honorary members after
-  // its own (as crash-view.js's thread picker has threads by their kinds).
+  // with a picker of the patches (see `fillPatchMenu`).
   addPatchPicker() {
     this.patchLink = this.crumbs?.querySelector(".tr-crumb-patch-link");
     this.patchSections = [...this.root.querySelectorAll(".tr-patch")];
@@ -277,30 +275,39 @@ var TryReview = new (class TryReview {
     this.updateCurrentPatch();
   }
 
+  // The patch picker's menu: the patches, in order, each with its mark, by
+  // their bugs if they're of more than one (each run of patches of one bug,
+  // by the first bug number in their summaries; see the tools'
+  // `render_review`), as a push of several bugs' stacks has, rather than by
+  // the review's groups, as the picker only goes to patches; asuth,
+  // 2026-12-16: "since the picker really only provides navigation to
+  // specific patches, the groups seem like a waste of space ... The one
+  // level of hierarchy that is potentially interesting is when we have
+  // multiple bugs referenced for a single landing that contained them all,
+  // in which case grouping them by bug makes some sense."
   fillPatchMenu(menu) {
     const patches = TRY_REVIEW.patches;
-    const groups = TRY_REVIEW.groups?.length
-      ? TRY_REVIEW.groups
-      : patches.map((_, i) => ({ patches: [i], honorary: [] }));
-    const item = (i, honorary) => new MenuItem({
+    const byBug = new Set(patches.map(patch => patch.bug ?? null)).size > 1;
+    const item = i => new MenuItem({
       html: `<span class="tr-menu-mark">${this.icon(patches[i].part)}</span> ` +
-            `<span class="tr-menu-patch">Patch ${i + 1}: ${escapeHtml(patches[i].summary)}</span>` +
-            (honorary ? ` <span class="crash-menu-owner">(related)</span>` : ""),
-      classNames: ["indent"].concat(honorary ? ["tr-menu-honorary"] : []),
+            `<span class="tr-menu-patch">Patch ${i + 1}: ${escapeHtml(patches[i].summary)}</span>`,
+      classNames: byBug ? ["indent"] : [],
       attrs: { "data-patch": String(i) },
       action: () => {
         menu.hide();
         this.showPatch(i);
       },
     });
-    const sorted = groups.map((group, g) => ({
-      label: groups.length > 1 ? `Group ${g + 1}` : null,
-      detail: group.shared?.length ? group.shared.join(", ") : null,
-      items: group.patches.map(i => item(i, false))
-        .concat((group.honorary || []).map(i => item(i, true))),
-    }));
-    fillFittedMenu(menu, sorted, this.root.getBoundingClientRect().width - 16);
-    return menu.menu.querySelector(`a[data-patch="${this.currentPatch ?? 0}"]:not(.tr-menu-honorary)`);
+    const groups = [];
+    patches.forEach((patch, i) => {
+      const label = byBug ? (patch.bug ? `Bug ${patch.bug}` : "No bug") : null;
+      if (!groups.length || groups[groups.length - 1].label != label) {
+        groups.push({ label, items: [] });
+      }
+      groups[groups.length - 1].items.push(item(i));
+    });
+    fillFittedMenu(menu, groups, this.root.getBoundingClientRect().width - 16);
+    return menu.menu.querySelector(`a[data-patch="${this.currentPatch ?? 0}"]`);
   }
 
   // (A picker's menu within the view, whose right the navigation panel can

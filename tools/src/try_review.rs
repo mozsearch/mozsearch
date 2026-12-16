@@ -10169,16 +10169,22 @@ pub fn render_review(tree: &str, view: &ReviewView) -> String {
             "indices": view.indices,
             "parts": parts(view),
             // (For the patch picker: each patch's part and summary, and the
-            // groups, with what they share and their honorary members.)
+            // first bug its summary names, if any, by which it groups them if
+            // they're of more than one; see try-review.js's
+            // `fillPatchMenu`.)
             "patches": view
                 .patches
                 .iter()
                 .zip(patch_labels(
                     &view.patches.iter().map(|p| p.summary.as_str()).collect::<Vec<_>>(),
                 ))
-                .map(|(patch, label)| json!({ "part": patch.id, "summary": patch.summary, "label": label }))
+                .map(|(patch, label)| json!({
+                    "part": patch.id,
+                    "summary": patch.summary,
+                    "label": label,
+                    "bug": crate::commit_index::message_bugs(&patch.summary).into_iter().next(),
+                }))
                 .collect::<Vec<_>>(),
-            "groups": view.groups,
             "tree": tree,
             // (The groups' diagrams' data; see `group_slicings`.)
             "slicing": view.slicing,

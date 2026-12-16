@@ -357,7 +357,7 @@ add_task(async function test_TryReviewPatches() {
                          "Its picker lists the patches");
   const labels = [...doc().querySelectorAll("#tr-patch-menu .context-menu-group-label")]
     .map(label => label.textContent);
-  ok(labels[0]?.startsWith("Group 1") && labels[1]?.startsWith("Group 2"), "by their groups");
+  is(labels.join(", "), "Bug 2345, Bug 4567", "by their bugs, as they're of two, rather than the review's groups");
   const second = doc().querySelector('#tr-patch-menu a[data-patch="1"]');
   ok(second.textContent.includes("Patch 2: Bug 4567"), "with their summaries");
   TestUtils.click(second);
