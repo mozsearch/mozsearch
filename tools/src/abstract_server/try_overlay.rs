@@ -329,8 +329,9 @@ impl AbstractServer for TryOverlay {
         &self,
         renamed_in: &str,
         at: &str,
+        all_of: Option<&str>,
     ) -> Result<Vec<(String, crate::hyperblame::leftovers::Leftovers)>> {
-        self.base.rename_leftovers(renamed_in, at).await
+        self.base.rename_leftovers(renamed_in, at, all_of).await
     }
 
     async fn rev_text(&self, rev: &str, path: &str) -> Result<Option<String>> {

@@ -8562,6 +8562,19 @@ textarea.monospace {
   font-size: 0.9em;
   color: var(--page-subtle-foreground);
 }
+/* (Its others found, collapsed after the first few, inline; and its button
+   finding those not found; see try_review.rs's `leftovers_html`.) */
+.tr-leftovers-more {
+  display: inline;
+}
+.tr-leftovers-more > summary {
+  display: inline;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.tr-leftovers-find {
+  font-size: 0.95em;
+}
 /* A patch's hunks which only rename, below its renames, with a button hiding
    them (see try_review.rs's `renames_only_html`), and a file's, under its
    heading (`renames_file_html`). */

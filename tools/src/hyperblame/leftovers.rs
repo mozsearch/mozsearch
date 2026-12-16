@@ -58,8 +58,9 @@ fn is_zero(n: &u32) -> bool {
 }
 
 /// A name's instances as of a commit, by its journal (`count`), and where
-/// those found are (the first `MAX_LEFTOVER_PLACES` lines of them), and how
-/// many were found (`found`, all of them if it's `count`).
+/// those found are (their lines, all of them; a review shows the first
+/// `MAX_LEFTOVER_PLACES`), and how many were found (`found`, all of them if
+/// it's `count`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Leftovers {
     pub count: i64,
@@ -73,8 +74,9 @@ pub struct Leftovers {
 /// review's summary lists as many; see try_review.rs's `MAX_EVOLUTION_NAMES`).
 pub const MAX_RENAMED_NAMES: usize = 8;
 
-/// The most lines `Leftovers` has, the most files it looks in, and the most
-/// instances it looks for (a name left in more places isn't left over).
+/// The most of a name's leftovers' lines a review shows (the others behind a
+/// button), the most files `name_leftovers` looks in, and the most instances
+/// it looks for (a name left in more places isn't left over).
 pub const MAX_LEFTOVER_PLACES: usize = 12;
 const MAX_LEFTOVER_FILES: usize = 200;
 
@@ -88,6 +90,70 @@ const LATER_COMMITS: usize = 20;
 /// review's summary lists up to 8 names a patch.
 const LEFTOVERS_TIME_BUDGET: std::time::Duration = std::time::Duration::from_millis(750);
 const MAX_LEFTOVER_COUNT: i64 = 200;
+
+/// How far `name_leftovers` looks: for how long, in how many files, for at
+/// most how many instances, and the files to look in first (ex: those a
+/// grep of the revision found the name in; see `all_name_leftovers`).
+#[derive(Clone, Debug)]
+pub struct LeftoverSearch {
+    pub time_budget: std::time::Duration,
+    pub max_files: usize,
+    pub max_count: i64,
+    pub first_files: Vec<String>,
+}
+
+impl Default for LeftoverSearch {
+    /// A review's search, of each name it renamed: briefly, in the likeliest
+    /// files.
+    fn default() -> Self {
+        LeftoverSearch {
+            time_budget: LEFTOVERS_TIME_BUDGET,
+            max_files: MAX_LEFTOVER_FILES,
+            max_count: MAX_LEFTOVER_COUNT,
+            first_files: vec![],
+        }
+    }
+}
+
+/// How long `all_name_leftovers` looks, at most, how many files, and how
+/// many instances it looks for, at most (a common name's are mostly other
+/// things'; see try_review.rs's `COMMON_NAME_INSTANCES`).
+const ALL_LEFTOVERS_TIME_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
+const MAX_ALL_LEFTOVER_FILES: usize = 5000;
+const MAX_ALL_LEFTOVER_COUNT: i64 = 2000;
+
+/// All of `name`'s leftovers as of the commit `at` (see `name_leftovers`),
+/// on request, rather than a review's few (ex: its "Find them" button's, for
+/// those it didn't find; asuth, 2026-12-15: "Having an upsell query for that
+/// could be good but I don't know that we want to pay for that up front"):
+/// first in the files `grep` finds the name in as of `at` (the files
+/// containing it as a word), then in a review's, for as long as
+/// `ALL_LEFTOVERS_TIME_BUDGET`.  None if the history doesn't have the name's
+/// count then.
+pub fn all_name_leftovers(
+    history: &TreeHistory,
+    renamed_in: &str,
+    at: &str,
+    name: &str,
+    source: &dyn Fn(&str) -> Option<String>,
+    grep: &dyn Fn(&str) -> Vec<String>,
+) -> Option<Leftovers> {
+    let count = token_count_at(history, name, at)?;
+    let search = LeftoverSearch {
+        time_budget: ALL_LEFTOVERS_TIME_BUDGET,
+        max_files: MAX_ALL_LEFTOVER_FILES,
+        max_count: MAX_ALL_LEFTOVER_COUNT,
+        first_files: grep(name),
+    };
+    Some(
+        name_leftovers(history, renamed_in, at, name, count, source, &search).unwrap_or(
+            Leftovers {
+                count,
+                ..Default::default()
+            },
+        ),
+    )
+}
 
 /// The leftovers (see `Leftovers`) of the names the commit `renamed_in`
 /// renamed (see `explore::commit_renames`), as of the commit `at` (itself, or
@@ -111,7 +177,16 @@ pub fn rename_leftovers(
             let count = token_count_at(history, name, at)?;
             Some((
                 name.clone(),
-                name_leftovers(history, renamed_in, at, name, count, source).unwrap_or(Leftovers {
+                name_leftovers(
+                    history,
+                    renamed_in,
+                    at,
+                    name,
+                    count,
+                    source,
+                    &LeftoverSearch::default(),
+                )
+                .unwrap_or(Leftovers {
                     count,
                     ..Default::default()
                 }),
@@ -121,11 +196,13 @@ pub fn rename_leftovers(
 }
 
 /// `name`'s leftovers as of the commit `at` (`count` of them; see
-/// `rename_leftovers`), in the files most likely to have them: the symdex's
-/// files of the symbols `renamed_in` renamed from names with it, then
-/// `renamed_in`'s files whose tokens named by it it changed, then its other
-/// files, then those of the next commits which changed them (see
-/// `token_revs_after`).
+/// `rename_leftovers`), in the files most likely to have them (after
+/// `search`'s first files): the symdex's files of the symbols `renamed_in`
+/// renamed from names with it, then `renamed_in`'s files whose tokens named
+/// by it it changed, then its other files, then those of the next commits
+/// which changed them (see `token_revs_after`), as far as `search` says.
+/// All of the lines found (rather than a review's first few, which it
+/// shows, with the others behind a button: as it found them, it keeps them).
 pub fn name_leftovers(
     history: &TreeHistory,
     renamed_in: &str,
@@ -133,15 +210,16 @@ pub fn name_leftovers(
     name: &str,
     count: i64,
     source: &dyn Fn(&str) -> Option<String>,
+    search: &LeftoverSearch,
 ) -> Option<Leftovers> {
     let mut leftovers = Leftovers {
         count,
         ..Default::default()
     };
-    if count <= 0 || count > MAX_LEFTOVER_COUNT {
+    if count <= 0 || count > search.max_count {
         return Some(leftovers);
     }
-    let deadline = std::time::Instant::now() + LEFTOVERS_TIME_BUDGET;
+    let deadline = std::time::Instant::now() + search.time_budget;
     let summary = rev_summary(history, renamed_in)?;
     let timeline_commit = history.timeline_commit(Oid::from_str(at).ok()?)?;
     let meta = timeline_commit_to_meta(&timeline_commit);
@@ -161,6 +239,11 @@ pub fn name_leftovers(
     // (The files to look in, in order, each once.)
     let mut files: Vec<String> = vec![];
     let mut seen: BTreeSet<String> = BTreeSet::new();
+    for path in &search.first_files {
+        if seen.insert(path.clone()) {
+            files.push(path.clone());
+        }
+    }
     for (path, file) in &summary.file_deltas {
         for (pretty, symbol) in &file.delta.symbol_group.symbol_deltas {
             let renamed = symbol.change == ChangeKind::Removed && symbol.evolved_into.is_some();
@@ -226,7 +309,7 @@ pub fn name_leftovers(
         }
     }
 
-    for path in files.iter().take(MAX_LEFTOVER_FILES) {
+    for path in files.iter().take(search.max_files) {
         if i64::from(leftovers.found) >= count || std::time::Instant::now() > deadline {
             break;
         }
@@ -284,16 +367,13 @@ pub fn name_leftovers(
             });
             match same {
                 Some(at) => leftovers.places[at].count += 1,
-                None if leftovers.places.len() < MAX_LEFTOVER_PLACES => {
-                    leftovers.places.push(LeftoverPlace {
-                        path: path.clone(),
-                        line,
-                        count: 1,
-                        kind: kind.to_string(),
-                        symbol,
-                    })
-                }
-                None => {}
+                None => leftovers.places.push(LeftoverPlace {
+                    path: path.clone(),
+                    line,
+                    count: 1,
+                    kind: kind.to_string(),
+                    symbol,
+                }),
             }
         }
     }
@@ -589,6 +669,17 @@ mod tests {
         assert!(leftovers[0].1.places.iter().all(|place| place.line == 0));
         // (Nor as of a commit the history doesn't have.)
         assert!(rename_leftovers(&history, &at, &"6".repeat(40), &source).is_empty());
+
+        // (On request, all of them, first in the files a grep found the name
+        // in: the file the rename didn't change first.)
+        let all = all_name_leftovers(&history, &at, &at, "BackstagePass", &source, &|name| {
+            assert_eq!(name, "BackstagePass");
+            vec![other_path.to_string()]
+        })
+        .unwrap();
+        assert_eq!((all.count, all.found), (3, 3));
+        assert_eq!(all.places[0].path, other_path);
+        assert_eq!(all.places.len(), 3);
 
         // (All of a renamed name's instances in each file whose tokens of it
         // the rename changed, by class: the shell's comment; and none in a

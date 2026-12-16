@@ -180,11 +180,19 @@ fn commit_evolutions(
             )
             .unwrap_or_default();
             let after = counts.after.map(|count| {
-                crate::hyperblame::leftovers::name_leftovers(history, rev, rev, from, count, source)
-                    .unwrap_or(Leftovers {
-                        count,
-                        ..Default::default()
-                    })
+                crate::hyperblame::leftovers::name_leftovers(
+                    history,
+                    rev,
+                    rev,
+                    from,
+                    count,
+                    source,
+                    &Default::default(),
+                )
+                .unwrap_or(Leftovers {
+                    count,
+                    ..Default::default()
+                })
             });
             TokenEvolution {
                 from: from.clone(),
@@ -773,12 +781,16 @@ fn source_at(repo: &git2::Repository, rev: &str, path: &str) -> Option<String> {
 /// Where the names the commit `renamed_in` renamed are left as of the commit
 /// `at` (see `leftovers::rename_leftovers`), by the tree's history, for a
 /// review's stack's earlier patches' renames after its last patch (see
-/// `add_stack_leftovers`).
+/// `add_stack_leftovers`); or only `all_of`'s, all of them, looking first in
+/// the files a grep of the revision finds it in (see
+/// `leftovers::all_name_leftovers`), for a review's button finding those it
+/// didn't (see `leftovers_html`).
 pub fn rename_leftovers_data(
     cfg: &crate::file_format::config::Config,
     tree_name: &str,
     renamed_in: &str,
     at: &str,
+    all_of: Option<&str>,
 ) -> std::result::Result<Vec<(String, Leftovers)>, &'static str> {
     let tree_config = cfg.trees.get(tree_name).ok_or("Invalid tree")?;
     let git = tree_config.get_git()?;
@@ -793,12 +805,61 @@ pub fn rename_leftovers_data(
             .map_err(|_| "Bad revision")
     };
     let (renamed_in, at) = (resolve(renamed_in)?, resolve(at)?);
+    if let Some(name) = all_of {
+        let git_path = tree_config.get_git_path()?.to_string();
+        let grep = |name: &str| grep_files(&git_path, &at, name);
+        return Ok(crate::hyperblame::leftovers::all_name_leftovers(
+            history,
+            &renamed_in,
+            &at,
+            name,
+            &|path| source_at(&git.repo, &at, path),
+            &grep,
+        )
+        .map(|leftovers| vec![(name.to_string(), leftovers)])
+        .unwrap_or_default());
+    }
     Ok(crate::hyperblame::leftovers::rename_leftovers(
         history,
         &renamed_in,
         &at,
         &|path| source_at(&git.repo, &at, path),
     ))
+}
+
+/// How long a grep of a revision for a name (see `grep_files`) may take, at
+/// most.
+const GREP_SECONDS: &str = "30";
+
+/// The files of the revision `rev` of the git repository at `git_path`
+/// containing `name` as a word (`git grep -l -w -F`), or none if the grep
+/// fails or takes longer than `GREP_SECONDS`.
+fn grep_files(git_path: &str, rev: &str, name: &str) -> Vec<String> {
+    let Ok(output) = std::process::Command::new("timeout")
+        .args([
+            GREP_SECONDS,
+            "git",
+            "grep",
+            "-l",
+            "-z",
+            "-w",
+            "-F",
+            "-e",
+            name,
+            rev,
+            "--",
+        ])
+        .current_dir(git_path)
+        .output()
+    else {
+        return vec![];
+    };
+    let prefix = format!("{}:", rev);
+    String::from_utf8_lossy(&output.stdout)
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(|path| path.strip_prefix(&prefix).unwrap_or(path).to_string())
+        .collect()
 }
 
 /// The most of a commit's files whose changes are those from the files the
@@ -978,7 +1039,7 @@ async fn stack_leftovers(
     let indices: Vec<usize> = renamed.iter().map(|(i, _)| *i).collect();
     let found = concurrently(server, renamed, |server, (_, renamed_in)| {
         let at = at.clone();
-        async move { server.rename_leftovers(&renamed_in, &at).await.ok() }
+        async move { server.rename_leftovers(&renamed_in, &at, None).await.ok() }
     })
     .await;
     indices
@@ -8945,14 +9006,25 @@ fn evolutions_html(tree: &str, view: &ReviewView, i: usize) -> String {
         }
         // (Where they're left: after the stack, else after the patch, ex:
         // where it left some which a later patch renamed.)
+        let shown = |patch: &ReviewPatch| patch.shown.clone().unwrap_or_else(|| patch.rev.clone());
         let places = match after_stack {
-            Some(leftovers) if !leftovers.places.is_empty() => {
-                Some((leftovers, "after its stack", &view.patches[last].rev))
-            }
-            _ => after.map(|leftovers| (leftovers, "after this patch", &patch.rev)),
+            Some(leftovers) if !leftovers.places.is_empty() => Some((
+                leftovers,
+                "after its stack",
+                &view.patches[last].rev,
+                shown(&view.patches[last]),
+            )),
+            _ => after.map(|leftovers| (leftovers, "after this patch", &patch.rev, shown(patch))),
         };
-        if let Some((leftovers, when, rev)) = places {
-            item.push_str(&leftovers_html(tree, &view.push, rev, when, leftovers));
+        if let Some((leftovers, when, rev, at)) = places {
+            item.push_str(&leftovers_html(
+                tree,
+                &view.push,
+                rev,
+                when,
+                leftovers,
+                Some((&evolution.from, &shown(patch), &at)),
+            ));
         }
         items.push(format!("<li>{}</li>", item));
     }
@@ -9288,21 +9360,46 @@ fn renames_file_html(patch: &ReviewPatch, file: &ReviewFile, hunks: &[&ReviewHun
 /// its stack (`when`), as of its commit `rev` (whose code the web-server's
 /// `/try/.../source/` route goes to, as `hunk_lines_html`'s links): each line
 /// (its file's name and line, linked, with what its instances are, code or
-/// comments or strings, and the definition holding them), and how many more
-/// there are; nothing if none were found.
-fn leftovers_html(tree: &str, push: &str, rev: &str, when: &str, leftovers: &Leftovers) -> String {
-    if leftovers.places.is_empty() {
+/// comments or strings, and the definition holding them), the first
+/// `MAX_LEFTOVER_PLACES` of them, and the others found collapsed after them
+/// (kept as the search found them, so that they needn't be found again);
+/// and how many weren't found in the files looked at, with a button finding
+/// them on request (`find`: the name, and the commits of the rename and of
+/// the leftovers as the server has them, for the data API's
+/// `rename-leftovers` route with its `name`; see try-review.js's
+/// `addLeftoversFinding`).  Nothing if none were found and none can be.
+/// (asuth, 2026-12-15: "Having an upsell query for that could be good but I
+/// don't know that we want to pay for that up front (although if we are
+/// already doing most of the work maybe we can do the clever cache
+/// pre-population thing to avoid the re-work when possible)".)
+fn leftovers_html(
+    tree: &str,
+    push: &str,
+    rev: &str,
+    when: &str,
+    leftovers: &Leftovers,
+    find: Option<(&str, &str, &str)>,
+) -> String {
+    use crate::hyperblame::leftovers::MAX_LEFTOVER_PLACES;
+    let unfound = (leftovers.count - leftovers.found as i64).max(0);
+    // (A name with too many instances isn't looked for; see
+    // `leftovers::all_name_leftovers`.)
+    let findable = find.filter(|_| unfound > 0 && leftovers.count <= COMMON_NAME_INSTANCES);
+    if leftovers.places.is_empty() && findable.is_none() {
         return String::new();
     }
     let stack = review_stack_path(push);
-    let mut places = vec![];
-    for place in &leftovers.places {
+    let source = format!(
+        "/{}/{}/source/{}/",
+        escape(tree),
+        escape(&stack),
+        escape(rev)
+    );
+    let place_html = |place: &crate::hyperblame::leftovers::LeftoverPlace| {
         let name = place.path.rsplit('/').next().unwrap_or(&place.path);
         let link = format!(
-            "/{}/{}/source/{}/{}{}",
-            escape(tree),
-            escape(&stack),
-            escape(rev),
+            "{}{}{}",
+            source,
             crate::url_encode_path::url_encode_path(&place.path),
             match place.line {
                 0 => String::new(),
@@ -9320,29 +9417,63 @@ fn leftovers_html(tree: &str, push: &str, rev: &str, when: &str, leftovers: &Lef
         if place.count > 1 {
             about.push_str(&format!(", {} instances", place.count));
         }
-        places.push(format!(
+        format!(
             r#"<a href="{}" title="{}">{}</a> ({})"#,
             link,
             escape(&place.path),
             text,
             about
+        )
+    };
+    let shown = leftovers.places.len().min(MAX_LEFTOVER_PLACES);
+    let (first, rest) = leftovers.places.split_at(shown);
+    let mut html = match first.is_empty() {
+        true => format!(r#"<div class="tr-leftovers">Left {}: none found"#, when),
+        false => format!(
+            r#"<div class="tr-leftovers">Left {}: {}"#,
+            when,
+            first.iter().map(place_html).collect::<Vec<_>>().join("; ")
+        ),
+    };
+    if !rest.is_empty() {
+        let instances: u32 = rest.iter().map(|place| place.count).sum();
+        html.push_str(&format!(
+            r#"; <details class="tr-leftovers-more"><summary>and {} more in {} more place{}</summary>{}</details>"#,
+            thousands(instances),
+            thousands(rest.len() as u32),
+            if rest.len() == 1 { "" } else { "s" },
+            rest.iter().map(place_html).collect::<Vec<_>>().join("; ")
         ));
     }
-    let shown: i64 = leftovers
-        .places
-        .iter()
-        .map(|place| place.count as i64)
-        .sum();
-    let more = match leftovers.count - shown {
-        n if n > 0 => format!("; and {} more", thousands(n.min(u32::MAX as i64) as u32)),
-        _ => String::new(),
-    };
-    format!(
-        r#"<div class="tr-leftovers">Left {}: {}{}</div>"#,
-        when,
-        places.join("; "),
-        more
-    )
+    if unfound > 0 {
+        html.push_str(&format!(
+            "; {}{} not found in the files looked at",
+            match first.is_empty() {
+                true => "",
+                false => "and ",
+            },
+            thousands(unfound.min(u32::MAX as i64) as u32)
+        ));
+    }
+    if let Some((name, renamed_in, at)) = findable {
+        let known: Vec<String> = leftovers
+            .places
+            .iter()
+            .map(|place| format!("{}:{}", place.path, place.line))
+            .collect();
+        html.push_str(&format!(
+            r#" <button type="button" class="tr-leftovers-find" data-url="/{tree}/api/v1/rename-leftovers?commit={renamed_in}&amp;at={at}&amp;name={name}" data-name="{raw_name}" data-source="{source}" data-known="{known}">Find them</button>"#,
+            tree = escape(tree),
+            renamed_in = escape(renamed_in),
+            at = escape(at),
+            name = escape(&urlencoding::encode(name)),
+            raw_name = escape(name),
+            source = source,
+            known = escape(&serde_json::to_string(&known).unwrap_or_default()),
+        ));
+    }
+    html.push_str("</div>");
+    html
 }
 
 fn patch_html(tree: &str, view: &ReviewView, i: usize) -> String {
@@ -12160,8 +12291,46 @@ Binary files img.png and img.png differ
             found: 3,
         };
         assert_eq!(
-            leftovers_html("t", "bug/1", "r2", "after this patch", &leftovers),
-            r##"<div class="tr-leftovers">Left after this patch: <a href="/t/explore/bug/1/source/r2/a/b.cpp#7" title="a/b.cpp">b.cpp:7</a> (string in <code>ns::F</code>, 2 instances); <a href="/t/explore/bug/1/source/r2/c.txt" title="c.txt">c.txt</a> (text); and 2 more</div>"##
+            leftovers_html("t", "bug/1", "r2", "after this patch", &leftovers, None),
+            r##"<div class="tr-leftovers">Left after this patch: <a href="/t/explore/bug/1/source/r2/a/b.cpp#7" title="a/b.cpp">b.cpp:7</a> (string in <code>ns::F</code>, 2 instances); <a href="/t/explore/bug/1/source/r2/c.txt" title="c.txt">c.txt</a> (text); and 2 not found in the files looked at</div>"##
+        );
+        // (With a button finding the others, by the data API.)
+        let html = leftovers_html(
+            "t",
+            "bug/1",
+            "r2",
+            "after this patch",
+            &leftovers,
+            Some(("Old Name", "aa11", "bb22")),
+        );
+        assert!(
+            html.ends_with(&format!(
+                r#"and 2 not found in the files looked at <button type="button" class="tr-leftovers-find" data-url="/t/api/v1/rename-leftovers?commit=aa11&amp;at=bb22&amp;name=Old%20Name" data-name="Old Name" data-source="/t/explore/bug/1/source/r2/" data-known="{}">Find them</button></div>"#,
+                escape(r#"["a/b.cpp:7","c.txt:0"]"#)
+            )),
+            "{}",
+            html
+        );
+        // (Past the first few found, the others found collapsed after them.)
+        let many = Leftovers {
+            count: 14,
+            places: (1..=14)
+                .map(|line| crate::hyperblame::leftovers::LeftoverPlace {
+                    path: "d.cpp".to_string(),
+                    line,
+                    count: 1,
+                    kind: "code".to_string(),
+                    symbol: None,
+                })
+                .collect(),
+            found: 14,
+        };
+        let html = leftovers_html("t", "bug/1", "r2", "after this patch", &many, None);
+        assert!(
+            html.contains(r##"d.cpp:12</a> (code); <details class="tr-leftovers-more"><summary>and 2 more in 2 more places</summary><a href="/t/explore/bug/1/source/r2/d.cpp#13""##)
+                && !html.contains("not found"),
+            "{}",
+            html
         );
         // (None found, nothing said.)
         assert_eq!(
@@ -12173,9 +12342,25 @@ Binary files img.png and img.png differ
                 &Leftovers {
                     count: 3,
                     ..Default::default()
-                }
+                },
+                None
             ),
             ""
+        );
+        // (But for a button finding them, if it can.)
+        assert!(
+            leftovers_html(
+                "t",
+                "bug/1",
+                "r2",
+                "after this patch",
+                &Leftovers {
+                    count: 3,
+                    ..Default::default()
+                },
+                Some(("A", "aa11", "bb22"))
+            )
+            .starts_with(r#"<div class="tr-leftovers">Left after this patch: none found; 3 not found in the files looked at <button"#)
         );
     }
 

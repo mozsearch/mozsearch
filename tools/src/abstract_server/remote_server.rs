@@ -1148,16 +1148,13 @@ impl AbstractServer for RemoteServer {
         &self,
         renamed_in: &str,
         at: &str,
+        all_of: Option<&str>,
     ) -> Result<Vec<(String, crate::hyperblame::leftovers::Leftovers)>> {
-        parse(
-            &self
-                .api(
-                    "rename-leftovers",
-                    None,
-                    &[("commit", renamed_in), ("at", at)],
-                )
-                .await?,
-        )
+        let mut params = vec![("commit", renamed_in), ("at", at)];
+        if let Some(name) = all_of {
+            params.push(("name", name));
+        }
+        parse(&self.api("rename-leftovers", None, &params).await?)
     }
 
     async fn rev_diff(&self, rev: &str, path: &str) -> Result<Option<crate::format::RevDiff>> {

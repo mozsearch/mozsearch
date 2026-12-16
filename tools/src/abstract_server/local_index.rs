@@ -450,9 +450,10 @@ impl AbstractServer for LocalIndex {
         &self,
         renamed_in: &str,
         at: &str,
+        all_of: Option<&str>,
     ) -> Result<Vec<(String, crate::hyperblame::leftovers::Leftovers)>> {
         let cfg = self.tree_config_loaded();
-        crate::try_review::rename_leftovers_data(&cfg, &self.tree_name, renamed_in, at)
+        crate::try_review::rename_leftovers_data(&cfg, &self.tree_name, renamed_in, at, all_of)
             .map_err(|message| bad_input(message.to_string()))
     }
 

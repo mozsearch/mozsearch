@@ -456,12 +456,12 @@ const ROUTES: &[Route] = &[
         host: Host::PipelineServer,
         post: false,
     },
-    // (Where the names a commit renamed are left as of a later commit; see
-    // `try_review::rename_leftovers_data`.)
+    // (Where the names a commit renamed are left as of a later commit, or
+    // only `name`'s, all of them; see `try_review::rename_leftovers_data`.)
     Route {
         name: "rename-leftovers",
         takes_path: false,
-        params: &["commit", "at"],
+        params: &["commit", "at", "name"],
         host: Host::PipelineServer,
         post: false,
     },
@@ -1258,8 +1258,19 @@ async fn route_body(
             Ok(Body::json(&serde_json::to_value(diff).unwrap_or_default()))
         }
         "rename-leftovers" => {
+            // (A name is a token: no whitespace, and not too long.)
+            let name = params.get("name");
+            if let Some(name) = name
+                && (name.is_empty() || name.len() > 200 || name.chars().any(char::is_whitespace))
+            {
+                return Err(bad(format!("Not a name: {:?}", name)));
+            }
             let leftovers = server
-                .rename_leftovers(&commit_param(params)?, &commit_param_named(params, "at")?)
+                .rename_leftovers(
+                    &commit_param(params)?,
+                    &commit_param_named(params, "at")?,
+                    name,
+                )
                 .await
                 .map_err(error)?;
             Ok(Body::json(

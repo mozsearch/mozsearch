@@ -92,6 +92,7 @@ var TryReview = new (class TryReview {
     this.addRenameToggles();
     this.addRevealing();
     this.addReorders();
+    this.addLeftoversFinding();
     this.watchSemanticPhase();
     this.ready = this.start();
   }
@@ -1249,6 +1250,63 @@ var TryReview = new (class TryReview {
         ? `${what}, saving\u2026`
         : `${what}, kept in this browser.`;
     this.undoButton.disabled = !this.review.canUndo();
+  }
+
+  // A renamed name's leftovers' button finding those a review didn't find
+  // in the files it looked at (see the tools' `leftovers_html`): it asks the
+  // data API for all of them (its `rename-leftovers` route with the name,
+  // which greps the revision), on request, and lists those it didn't list,
+  // linked as its others are.
+  addLeftoversFinding() {
+    this.root.addEventListener("click", async event => {
+      const button = event.target.closest(".tr-leftovers-find");
+      if (!button || button.disabled) {
+        return;
+      }
+      const container = button.closest(".tr-leftovers");
+      button.disabled = true;
+      button.textContent = "Finding them\u2026";
+      const known = new Set(JSON.parse(button.dataset.known || "[]"));
+      const found = document.createElement("span");
+      found.className = "tr-leftovers-found";
+      try {
+        const response = await fetch(button.dataset.url);
+        if (!response.ok) {
+          throw new Error(`${response.status}`);
+        }
+        const entries = await response.json();
+        const leftovers = (entries.find(([name]) => name == button.dataset.name) || [])[1];
+        const places = (leftovers?.places || []).filter(place => !known.has(`${place.path}:${place.line || 0}`));
+        found.append(places.length ? "Found: " : "None found elsewhere.");
+        places.forEach((place, i) => {
+          if (i) {
+            found.append("; ");
+          }
+          const link = document.createElement("a");
+          const name = place.path.split("/").pop();
+          link.href = button.dataset.source +
+            place.path.split("/").map(encodeURIComponent).join("/") + (place.line ? `#${place.line}` : "");
+          link.title = place.path;
+          link.textContent = place.line ? `${name}:${place.line}` : name;
+          found.append(link, ` (${place.kind}`);
+          if (place.symbol) {
+            const code = document.createElement("code");
+            code.textContent = place.symbol;
+            found.append(" in ", code);
+          }
+          found.append(place.count > 1 ? `, ${place.count} instances)` : ")");
+        });
+        if (leftovers && leftovers.found < leftovers.count) {
+          found.append(` (${leftovers.count - leftovers.found} still not found)`);
+        }
+        button.remove();
+      } catch (e) {
+        found.append(`Couldn't find them (${e.message}).`);
+        button.disabled = false;
+        button.textContent = "Find them";
+      }
+      container?.append(" ", found);
+    });
   }
 
   // A file's outline's reorder summary (see the tools' `reorder_html`): its
