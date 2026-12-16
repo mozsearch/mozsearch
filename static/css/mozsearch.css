@@ -8527,6 +8527,19 @@ textarea.monospace {
   color: var(--page-subtle-foreground);
 }
 
+/* A review's note of its revisions' other diffs' try pushes (see
+   try-review.js's `addOtherDiffs`). */
+.tr-other-diffs > summary {
+  cursor: pointer;
+}
+.tr-other-diffs p {
+  margin: 0.4em 0 0.2em;
+}
+.tr-other-diffs ul {
+  margin: 0;
+  padding-inline-start: 1.5em;
+}
+
 .tr-patch {
   margin-top: 1.5em;
 }

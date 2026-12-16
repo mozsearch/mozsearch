@@ -355,6 +355,71 @@ impl AbstractServer for LocalIndex {
         Ok(crate::code_review::cached_try_push_of_revision(&base, revision).await)
     }
 
+    async fn phabricator_try_diffs(
+        &self,
+        revision: u64,
+    ) -> Result<Vec<crate::code_review::RevisionDiff>> {
+        // (The tree importing its try pushes, whose imports these are; see
+        // `format::hg_try_importing`.)
+        let (base, importing) = {
+            let cfg = self.tree_config_loaded();
+            let Some(importing) = crate::format::hg_try_importing(&cfg, &self.tree_name) else {
+                return Err(ServerError::Unsupported);
+            };
+            let base = cfg
+                .code_review_url
+                .clone()
+                .unwrap_or_else(|| crate::code_review::CODE_REVIEW_URL.to_string());
+            (base, importing)
+        };
+        let Some(diffs) = crate::code_review::cached_try_diffs(&base, revision).await else {
+            return Err(ServerError::TransientProblem(ErrorDetails {
+                layer: ErrorLayer::ServerLayer,
+                message: "The code review bot's API didn't answer".to_string(),
+            }));
+        };
+        let cfg = self.tree_config_loaded();
+        Ok(diffs
+            .into_iter()
+            .map(|push| {
+                let status = crate::try_import::IMPORTS.status(&cfg, &importing, &push.push);
+                let analyzing = matches!(status, crate::try_import::ImportStatus::Analyzing { .. });
+                let imported =
+                    crate::try_import::imported_head(&cfg, &importing, &push.push).is_some();
+                let commits = match imported {
+                    true => {
+                        let (stack, _) =
+                            crate::try_import::push_commits(&cfg, &importing, &push.push);
+                        let repo = cfg.trees.get(&importing).and_then(|tree| tree.git.as_ref());
+                        stack
+                            .into_iter()
+                            .map(|oid| crate::code_review::DiffCommit {
+                                rev: oid.to_string(),
+                                phab: repo
+                                    .and_then(|git| git.repo.find_commit(oid).ok())
+                                    .and_then(|commit| {
+                                        crate::commit_index::message_phab_revision(
+                                            &String::from_utf8_lossy(commit.message_bytes()),
+                                        )
+                                    }),
+                            })
+                            .collect()
+                    }
+                    false => vec![],
+                };
+                crate::code_review::RevisionDiff {
+                    review: format!("/{}/review/phab/D{}/{}", importing, revision, push.push),
+                    semantic: imported
+                        && !analyzing
+                        && crate::try_import::semantic_head(&cfg, &importing, &push.push).is_some(),
+                    status,
+                    commits,
+                    push,
+                }
+            })
+            .collect())
+    }
+
     async fn spec_prs(&self, spec: Option<&str>) -> Result<Vec<crate::spec_prs::RepoSummary>> {
         let cfg = self.tree_config_loaded();
         Ok(match spec {

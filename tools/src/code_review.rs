@@ -64,16 +64,24 @@ const CACHE_ENTRIES: usize = 10_000;
 /// the last `CACHE_TTL` (ex: for each of a dashboard's refreshes, by each of
 /// its users), so that dashboards don't ask the bot's API for it each time.
 pub async fn cached_try_push_of_revision(base: &str, number: u64) -> Option<RevisionTryPush> {
-    static CACHE: Mutex<Option<HashMap<(String, u64), (Instant, Option<RevisionTryPush>)>>> =
-        Mutex::new(None);
+    cached_try_diffs(base, number).await?.into_iter().next()
+}
+
+/// `try_diffs` of revision `number` (its diffs' try pushes, newest first), by
+/// the API at `base`, as they were in the last `CACHE_TTL` (see
+/// `cached_try_push_of_revision`), or None if the API couldn't be asked
+/// (which isn't kept).
+pub async fn cached_try_diffs(base: &str, number: u64) -> Option<Vec<RevisionTryPush>> {
+    type Cache = HashMap<(String, u64), (Instant, Vec<RevisionTryPush>)>;
+    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
     let key = (base.to_string(), number);
     if let Some(cache) = CACHE.lock().unwrap().as_ref()
         && let Some((at, answer)) = cache.get(&key)
         && at.elapsed() < CACHE_TTL
     {
-        return answer.clone();
+        return Some(answer.clone());
     }
-    let answer = latest_try_diff(&diffs_of_revision(base, number).await?, number);
+    let answer = try_diffs(&diffs_of_revision(base, number).await?, number);
     let mut cache = CACHE.lock().unwrap();
     let cache = cache.get_or_insert_with(HashMap::new);
     if cache.len() >= CACHE_ENTRIES {
@@ -83,7 +91,7 @@ pub async fn cached_try_push_of_revision(base: &str, number: u64) -> Option<Revi
         }
     }
     cache.insert(key, (Instant::now(), answer.clone()));
-    answer
+    Some(answer)
 }
 
 /// The API's search of diffs for revision `number` (by the API at `base`, or
@@ -136,9 +144,18 @@ pub fn latest_try_push(response: &Value, number: u64) -> Option<String> {
 /// The latest diff of Phabricator revision `number` which was pushed to try
 /// (see `RevisionTryPush`), in a response of the API's search of diffs.
 pub fn latest_try_diff(response: &Value, number: u64) -> Option<RevisionTryPush> {
-    response["results"]
-        .as_array()?
-        .iter()
+    try_diffs(response, number).into_iter().next()
+}
+
+/// The diffs of Phabricator revision `number` which were pushed to try (see
+/// `RevisionTryPush`), newest first, in a response of the API's search of
+/// diffs (which also finds other revisions' diffs, and those pushed to other
+/// repositories, ex: comm-central's try).
+pub fn try_diffs(response: &Value, number: u64) -> Vec<RevisionTryPush> {
+    let mut diffs: Vec<RevisionTryPush> = response["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter(|diff| {
             diff["revision"]["provider"] == "phabricator"
                 && diff["revision"]["provider_id"].as_u64() == Some(number)
@@ -154,7 +171,34 @@ pub fn latest_try_diff(response: &Value, number: u64) -> Option<RevisionTryPush>
                 repository: diff["repository"]["slug"].as_str()?.to_string(),
             })
         })
-        .max_by(|a, b| a.created.cmp(&b.created))
+        .collect();
+    diffs.sort_by(|a, b| b.created.cmp(&a.created));
+    diffs
+}
+
+/// One of a Phabricator revision's diffs' try pushes (see `try_diffs`), as
+/// the data API's `phab-try` with `all=1` says of it, for its review's note
+/// of the revision's other diffs (see try-review.js's `addOtherDiffs`): with
+/// its review's URL, which pins it (`/{tree}/review/phab/D{number}/{push}`,
+/// which imports it, if it isn't), its import's status, whether its semantic
+/// analysis is there, and, if it's imported, its stack's commits, oldest
+/// first, each with the Phabricator revision its message names, if any, by
+/// which the review links its patches' inter-diffs to theirs.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RevisionDiff {
+    #[serde(flatten)]
+    pub push: RevisionTryPush,
+    pub review: String,
+    pub status: crate::try_import::ImportStatus,
+    pub semantic: bool,
+    pub commits: Vec<DiffCommit>,
+}
+
+/// A commit of an imported diff's push (see `RevisionDiff`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DiffCommit {
+    pub rev: String,
+    pub phab: Option<u64>,
 }
 
 #[cfg(test)]
@@ -201,6 +245,18 @@ mod tests {
                 repository: "try".to_string(),
             })
         );
+        // (And all of its diffs, newest first, but other revisions'.)
+        assert_eq!(
+            try_diffs(&response, 333833)
+                .iter()
+                .map(|diff| diff.push.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "eb82baaeebe8569e0a6c37fa9f12289a9fe7e850",
+                "6cecd3ef48df0709726721b2ff549a66bb242928"
+            ]
+        );
+        assert!(try_diffs(&response, 1).is_empty());
 
         // (A diff the bot pushed to firefox-crb, the GitHub repository it
         // pushes diffs to as well, after one it pushed to try, as the API

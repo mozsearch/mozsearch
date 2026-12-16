@@ -737,6 +737,18 @@ pub trait AbstractServer {
         Err(ServerError::Unsupported)
     }
 
+    /// All of the try pushes the code review bot made of Phabricator revision
+    /// `revision`'s diffs, newest first, with whether the tree imported them
+    /// and their semantic analyses (see `code_review::RevisionDiff`), for a
+    /// review's note of the revision's other diffs (the data API's
+    /// `phab-try` with `all=1`), if the tree imports its try pushes.
+    async fn phabricator_try_diffs(
+        &self,
+        _revision: u64,
+    ) -> Result<Vec<crate::code_review::RevisionDiff>> {
+        Err(ServerError::Unsupported)
+    }
+
     /// The summaries of the open pull requests of the tree's spec
     /// repositories (see `spec_prs`), all of them or `spec`'s.
     async fn spec_prs(&self, _spec: Option<&str>) -> Result<Vec<crate::spec_prs::RepoSummary>> {

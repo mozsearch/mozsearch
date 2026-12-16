@@ -32,6 +32,18 @@ add_task(async function test_PhabTry() {
   is(`${crb.push} ${crb.repository}`, "git/9012deadbeef9012deadbeef9012deadbeef9012 mozilla-firefox_firefox-crb",
      "A revision's latest push can be the bot's on firefox-crb, a git push");
 
+  // (And with `all=1`, all of its diffs' pushes, newest first, with their
+  // reviews' URLs and their imports' states, for its reviews' notes of its
+  // other diffs; see try-review.js's `addOtherDiffs`.)
+  const all = await (await get("revision=D333833&all=1")).json();
+  is(all.map(diff => diff.push.slice(0, 12)).join(" "), "eb82baaeebe8 6cecd3ef48df 2737271c979f 9ba489d3c204",
+     "All of a revision's diffs' pushes, newest first");
+  is(all[0].review, "/trydelta/review/phab/D333833/eb82baaeebe8569e0a6c37fa9f12289a9fe7e850",
+     "with their reviews' URLs");
+  ok(all.every(diff => typeof diff.status?.state == "string" && Array.isArray(diff.commits)),
+     "their imports' states, and (if they're imported) their commits");
+  is((await get("revision=D333833&all=yes")).status, 422, "(all=1, or nothing)");
+
   is(await (await get("revision=1")).json(), null, "A revision the bot didn't push has none");
   is((await get("revision=D")).status, 422, "and a revision must be a number");
 });

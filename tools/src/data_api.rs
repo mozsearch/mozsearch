@@ -101,6 +101,15 @@
 //!   ask the bot's API (it has no CORS
 //!   headers); served by the web-server, uncached (see
 //!   `code_review::cached_try_push_of_revision`).
+//!   And `phab-try?revision=&all=1`: all of the try pushes the bot made of
+//!   the revision's diffs, newest first, each with its review's URL, its
+//!   import's status, whether its semantic analysis is there, and, if it's
+//!   imported, its stack's commits with their Phabricator revisions (see
+//!   `code_review::RevisionDiff`), for a review's note of the revision's
+//!   other diffs (see try-review.js's `addOtherDiffs`; see
+//!   `code_review::cached_try_diffs`).  (As a parameter of `phab-try`, whose
+//!   URL nginx routes to the web-server, uncached; see
+//!   scripts/nginx-setup.py.)
 //! - `spec-prs[?spec=]`: the summaries of the open pull requests of the
 //!   tree's spec repositories, or of one (see `spec_prs`); and
 //!   `spec-prs-sync-status[?spec=]` and POST `spec-prs-sync[?spec=]`, their
@@ -360,7 +369,7 @@ const ROUTES: &[Route] = &[
     Route {
         name: "phab-try",
         takes_path: false,
-        params: &["revision"],
+        params: &["revision", "all"],
         host: Host::WebServer,
         post: false,
     },
@@ -1147,13 +1156,23 @@ async fn route_body(
             let push = server.try_push(&push_param(params)?).await.map_err(error)?;
             Ok(Body::json(&serde_json::to_value(push).unwrap_or_default()))
         }
-        "phab-try" => {
-            let push = server
-                .phabricator_try_push(revision_param(params)?)
-                .await
-                .map_err(error)?;
-            Ok(Body::json(&serde_json::to_value(push).unwrap_or_default()))
-        }
+        "phab-try" => match params.get("all") {
+            None => {
+                let push = server
+                    .phabricator_try_push(revision_param(params)?)
+                    .await
+                    .map_err(error)?;
+                Ok(Body::json(&serde_json::to_value(push).unwrap_or_default()))
+            }
+            Some("1") => {
+                let diffs = server
+                    .phabricator_try_diffs(revision_param(params)?)
+                    .await
+                    .map_err(error)?;
+                Ok(Body::json(&serde_json::to_value(diffs).unwrap_or_default()))
+            }
+            Some(_) => Err(bad("all must be 1")),
+        },
         "spec-prs" => {
             let summaries = server
                 .spec_prs(spec_param(params)?.as_deref())
@@ -2217,6 +2236,8 @@ mod tests {
             "/fake/api/v1/phab-try?revision=0",
             "/fake/api/v1/phab-try?revision=12a",
             "/fake/api/v1/phab-try",
+            "/fake/api/v1/phab-try?revision=123456&all=2",
+            "/fake/api/v1/phab-try?all=1",
         ] {
             assert_eq!(
                 respond(

@@ -1,5 +1,5 @@
 {
- "count": 1,
+ "count": 2,
  "next": null,
  "previous": null,
  "results": [
@@ -20,6 +20,24 @@
    },
    "mercurial_hash": "abcdef012345",
    "created": "2026-11-20T12:00:00.000000Z"
+  },
+  {
+   "id": 89009,
+   "provider_id": "PHID-DIFF-trydeltameter0000",
+   "revision": {
+    "id": 89011,
+    "provider": "phabricator",
+    "provider_id": 8901,
+    "title": "Bug 4567 - Meter widgets. r=reviewer",
+    "url": "https://phabricator.services.mozilla.com/D8901"
+   },
+   "repository": {
+    "id": 100,
+    "slug": "try",
+    "url": "https://hg.mozilla.org/try"
+   },
+   "mercurial_hash": "1a2b3c4d5e6f",
+   "created": "2026-11-19T09:30:00.000000Z"
   }
  ]
 }

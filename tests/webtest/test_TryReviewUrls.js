@@ -39,6 +39,44 @@ add_task(async function test_TryReviewUrl() {
      "A review URL can pin one of the revision's pushes");
 });
 
+// (A review says which other diffs of its revisions the code review bot
+// pushed to try: D8901's earlier diff's push is 1a2b3c4d5e6f, whose second
+// patch is D8901, by tests/code-review's fixture; see try-review.js's
+// `addOtherDiffs`.)
+add_task(async function test_TryReviewOtherDiffs() {
+  const otherDiffs = async () => {
+    await review("/trydelta/review/phab/D8901");
+    await waitForCondition(() => doc().querySelector(".tr-other-diffs"),
+                           "The review says D8901's other diffs", 100, 50);
+    return doc().querySelector(".tr-other-diffs");
+  };
+  let details = await otherDiffs();
+  ok(!details.open, "in a collapsed note");
+  is(details.querySelector("summary")?.textContent.replace(/ \(.*/, ""), "1 other diff of D8901 pushed to try",
+     `which says how many: ${details.querySelector("summary")?.textContent}`);
+  const link = details.querySelector("li a");
+  is(link?.getAttribute("href"), "/trydelta/review/phab/D8901/1a2b3c4d5e6f",
+     "linking to the other diff's push's review");
+  ok(details.querySelector("li")?.textContent.includes("(1a2b3c4d5e6f, earlier)"),
+     `which is earlier: ${details.querySelector("li")?.textContent}`);
+
+  // (Once it's imported, by its review, with its patches' inter-diffs.)
+  await review("/trydelta/review/phab/D8901/1a2b3c4d5e6f");
+  ok(doc().querySelector("#query")?.value.includes("1a2b3c4d5e6f"), "whose review is the push's");
+  const earlierRev = doc().querySelector('.tr-patch[data-phab="8901"] .tr-patch-rev')
+    ?.getAttribute("href").split("/").pop();
+  details = await otherDiffs();
+  const item = details.querySelector("li");
+  ok(item?.textContent.includes("imported"), `It says it's imported: ${item?.textContent}`);
+  const ourRev = doc().querySelector('.tr-patch[data-phab="8901"] .tr-patch-rev')
+    ?.getAttribute("href").split("/").pop();
+  const interdiff = item?.querySelector(".tr-other-interdiff");
+  is(interdiff?.textContent, "patch 1 (D8901)", "with its patch's inter-diff to this one's");
+  is(interdiff?.getAttribute("href"), `/trydelta/interdiff/${earlierRev}/${ourRev}`,
+     "the earlier on the left");
+  is((await fetch(interdiff.href, { cache: "no-store" })).status, 200, "which is there");
+});
+
 add_task(async function test_TryReviewUrlImports() {
   await TestUtils.loadPath("/trydelta/review/phab/D9010");
   if (!doc().querySelector("#try-review")) {

@@ -104,7 +104,126 @@ var TryReview = new (class TryReview {
       facetsChanged();
     }
     this.watchSemanticPhase();
+    this.addOtherDiffs();
     this.ready = this.start();
+  }
+
+  // A try push's review (but a landed stack's) of Phabricator revisions'
+  // patches says which of their other diffs the code review bot pushed to try
+  // (newest first, by the data API's `phab-try` with `all=1`; see the tools'
+  // `code_review::RevisionDiff`), in a collapsed note after its heading and
+  // its semantic analysis's notes: each diff's push, linked to its review
+  // (which imports it, if it isn't), whether it's imported, and with its
+  // semantic analysis, and its patches' inter-diffs to the page's (by their
+  // revisions; older on the left).  Ex: a revision whose latest diff's
+  // semantic analysis is waiting, whose previous diff's push has its own.
+  // (asuth, 2026-12-16: "Can we also have the current review page mention if
+  // we indexed previous revisions and potentially provide inter-diff links
+  // for any patches?  This could go in a details block.")  As the bot's pushes
+  // come and go, it's asked for once the page has loaded, rather than being
+  // the page's; it says nothing if it can't be asked (ex: the WAF's browser
+  // check answering instead).
+  async addOtherDiffs() {
+    const tree = TRY_REVIEW.tree;
+    // (The review's key is its push's, `{tree}/try/{push}`.)
+    const push = TRY_REVIEW.key.startsWith(`${tree}/try/`) ? TRY_REVIEW.key.slice(tree.length + 5) : "";
+    if (!/^([0-9a-f]{12,40}|git\/[0-9a-f]{40})$/.test(push)) {
+      return;
+    }
+    // (The page's patches' commits, by their revisions.)
+    const ours = new Map();
+    for (const patch of this.root.querySelectorAll(".tr-patch[data-phab]")) {
+      const rev = patch.querySelector(".tr-patch-rev")?.getAttribute("href")?.split("/").pop();
+      const n = Number(patch.dataset.phab);
+      if (rev && !ours.has(n)) {
+        ours.set(n, { rev, n: patch.id.replace("tr-patch-", "") });
+      }
+    }
+    const revisions = [...ours.keys()].slice(0, 8);
+    const answers = await Promise.all(revisions.map(async revision => {
+      try {
+        const response = await fetch(`/${tree}/api/v1/phab-try?revision=${revision}&all=1`);
+        const diffs = response.ok ? await response.json() : null;
+        return Array.isArray(diffs) ? [revision, diffs] : null;
+      } catch (e) {
+        return null;
+      }
+    }));
+    const shown = answers.filter(answer => answer &&
+                                           answer[1].some(diff => diff.push != push));
+    if (!shown.length) {
+      return;
+    }
+    const when = created => created.slice(0, 16).replace("T", " ") + " UTC";
+    const short = name => name.replace(/^git\//, "").slice(0, 12);
+    const plural = (n, word) => `${n} ${word}${n == 1 ? "" : "s"}`;
+    const status = diff => {
+      switch (diff.status?.state) {
+        case "notImported": return "not imported; its review imports it";
+        case "queued":
+        case "running": return "being imported";
+        case "analyzing": return "imported, its semantic analysis waiting or running";
+        case "imported": return diff.semantic ? "imported, with semantic analysis" : "imported, without semantic analysis";
+        default: return "";
+      }
+    };
+    const details = document.createElement("details");
+    details.className = "tr-note tr-other-diffs";
+    const summary = document.createElement("summary");
+    const parts = [];
+    let total = 0;
+    let analyzed = 0;
+    for (const [revision, diffs] of shown) {
+      const self = diffs.find(diff => diff.push == push);
+      const others = diffs.filter(diff => diff != self);
+      total += others.length;
+      analyzed += others.filter(diff => diff.semantic).length;
+      const section = document.createElement("div");
+      const heading = document.createElement("p");
+      heading.append(`D${revision}'s ${plural(others.length, "other diff")} pushed to try` +
+                     (self ? `, besides this one (${when(self.created)}):` : ":"));
+      const list = document.createElement("ul");
+      for (const diff of others) {
+        const item = document.createElement("li");
+        const link = document.createElement("a");
+        link.href = diff.review;
+        link.textContent = `pushed ${when(diff.created)}`;
+        const order = self ? (diff.created < self.created ? "earlier" : "later") : "";
+        item.append(link, ` (${short(diff.push)}${order ? `, ${order}` : ""}): ${status(diff)}`);
+        // (Its patches' inter-diffs to the page's, by their revisions.)
+        const interdiffs = [];
+        for (const commit of diff.commits || []) {
+          const mine = ours.get(commit.phab);
+          if (!mine || mine.rev == commit.rev) {
+            continue;
+          }
+          const [before, after] = order == "later" ? [mine.rev, commit.rev] : [commit.rev, mine.rev];
+          const a = document.createElement("a");
+          a.href = `/${tree}/interdiff/${before}/${after}`;
+          a.className = "tr-other-interdiff";
+          a.textContent = `patch ${mine.n} (D${commit.phab})`;
+          interdiffs.push(a);
+        }
+        if (interdiffs.length) {
+          item.append(". Inter-diffs: ");
+          interdiffs.forEach((a, i) => item.append(...(i ? [", ", a] : [a])));
+        }
+        item.append(".");
+        list.append(item);
+      }
+      section.append(heading, list);
+      parts.push(section);
+    }
+    summary.textContent = `${plural(total, "other diff")} of ${shown.length == 1 ? `D${shown[0][0]}` : "its revisions"} pushed to try` +
+      (analyzed ? ` (${analyzed} with semantic analysis)` : "");
+    details.append(summary, ...parts);
+    const after = [...this.root.querySelectorAll(".tr-head, .tr-semantic-pending, .tr-semantic-head, .tr-semantic-trunk")]
+      .filter(element => !element.closest(".tr-group")).pop();
+    if (after) {
+      after.after(details);
+    } else {
+      this.root.prepend(details);
+    }
   }
 
   // While the push's semantic analysis is waiting or running (see the tools'
