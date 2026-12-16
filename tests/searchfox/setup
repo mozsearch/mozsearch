@@ -84,4 +84,20 @@ echo "$HISTORY_KEY" > "$HISTORY_ROOT/inputs-key"
 
 echo "Performing setup::build-commit-index step for $TREE_NAME : $(date +"%Y-%m-%dT%H:%M:%S%z")"
 
-build-commit-index $GIT_ROOT $HISTORY_ROOT/commit-index
+# Its pushes (as scripts/pushlog/update_pushes.py writes Firefox's; see
+# `tools::commit_index::UpdateOptions::pushes`), made up for landed reviews'
+# notes of their pushes and pushes' reviews (test_LandedReview.js): bug
+# 1975601's 4 parts landed in autoland push 100 with the next commit, bug
+# 1992946's Part 1, and the commit before them in push 99, on its own.
+PUSHES=$HISTORY_ROOT/pushes.tsv
+{
+  for rev in 681ef2a9293f916c9b9f20a58562cf77e3f18b12 b6e5e36927c902778077b4ef3927f1a0ae2d71ac \
+             7d60052d9948c471cfd289d44abf10cc0c3e7556 a44e190718aba0352018c1a3227e7c1fe80c0f6a \
+             3b13457f3f859866336bba63ec4d2455655729e5; do
+    printf '%s\t%s\t2025-07-01T12:34:56Z\tintegration/autoland\t100\tlander@example.com\n' "$rev" "${rev:0:12}"
+  done
+  printf '%s\t%s\t2025-07-01T11:00:00Z\tintegration/autoland\t99\t\n' \
+    e2f833a26832a6f972ed02586a7bb9b09ed817b1 e2f833a26832
+} | sort > "$PUSHES"
+
+build-commit-index $GIT_ROOT $HISTORY_ROOT/commit-index --pushes "$PUSHES"

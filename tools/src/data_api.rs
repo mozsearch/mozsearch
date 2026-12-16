@@ -78,8 +78,9 @@
 //!   `interdiff_file_data`).
 //! - `outline-diff?from=&to=&path=[&all=true]`: a file's outline diff (see
 //!   `format::outline_diff_data`).
-//! - `explore-keys?kind=bug|phab&keys=`: the data of the explore page of bugs
-//!   or Phabricator revisions (see `format::explore_page_data`).
+//! - `explore-keys?kind=bug|phab|push&keys=`: the data of the explore page of bugs
+//!   or Phabricator revisions, or of a push (ex: `kind=push&keys=autoland-172898`;
+//!   see `format::explore_page_data`).
 //! - `landings?[days=][&interesting=true][&pushes=true]`: the tree's recent
 //!   landings (the last `days` days' up to its last landing, 7 by default),
 //!   or with `pushes`, its imported try pushes' commits, and with
@@ -1328,8 +1329,10 @@ async fn route_body(
                 && keys
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b',' || b == b'-');
-            if !matches!(kind, "bug" | "phab") || !valid_keys {
-                return Err(bad("kind must be bug or phab, and keys bugs or revisions"));
+            if !matches!(kind, "bug" | "phab" | "push") || !valid_keys {
+                return Err(bad(
+                    "kind must be bug, phab or push, and keys bugs, revisions or a push",
+                ));
             }
             Ok(Body::json(
                 &server.explore_keys(kind, keys).await.map_err(error)?,

@@ -10194,6 +10194,9 @@ pub fn explore_page_data(
     // the same history), if any.
     let mut other_branches = vec![];
     for (branch, other_index) in index.other_branches() {
+        if kind == "push" {
+            break;
+        }
         let mut found: Vec<CommitRef> = keys
             .iter()
             .flat_map(|key| match kind {
@@ -10231,8 +10234,10 @@ pub fn explore_page_data(
     let title = match kind {
         "bug" if keys.len() == 1 => format!("Bug {}", keys[0]),
         "bug" => format!("Bugs {}", keys.join(", ")),
+        "push" => push_title(&keys[0]),
         _ => keys.join(", "),
     };
+    let pushes = explore_pushes(&git.repo, &index, &refs);
     let explore_url = format!("explore/{}/{}", kind, keys.join(","));
     let explore = explore_data(cfg, tree_name, &refs, None, Some(&explore_url))?;
     Ok(json!({
@@ -10240,9 +10245,85 @@ pub fn explore_page_data(
         "missing": missing,
         "truncated": truncated,
         "other_branches": other_branches,
+        "pushes": pushes,
         "explore_url": explore_url,
         "explore": explore,
     }))
+}
+
+/// A push's name, by its key (see `commit_index::push_key`): ex: "autoland
+/// push 172898".
+pub fn push_title(key: &str) -> String {
+    match crate::commit_index::parse_push_key(key) {
+        Some((repo, id)) => format!("{} push {}", repo, id),
+        None => key.to_string(),
+    }
+}
+
+/// The most commits of a push `explore_pushes` lists (ex: a sync's).
+const MAX_PUSH_COMMITS: usize = 200;
+
+/// The pushes which an explore page's commits first landed in (see
+/// `CommitIndex::push_of`), in the order of their first commits there, each
+/// with its key, repo, ID, date, pusher (if known), its last commit's
+/// revisions (git's and hg's, ex: for Treeherder, whose pushes are hg's), and
+/// its commits in their order (up to `MAX_PUSH_COMMITS`; `more` says how many
+/// others), each with its summary, bugs, Phabricator revision and whether
+/// it's a backout: what landed with a landed stack's commits (ex: other bugs'
+/// patches; see `try_review::LandedPush`).
+fn explore_pushes(
+    repo: &git2::Repository,
+    index: &CommitIndex,
+    refs: &[CommitRef],
+) -> Vec<serde_json::Value> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut pushes = vec![];
+    for commit_ref in refs {
+        let Some(push) = index.push_of(&commit_ref.rev) else {
+            continue;
+        };
+        if !seen.insert(push.key.clone()) {
+            continue;
+        }
+        let revs = index.push_revs(&push.key);
+        let tip = revs
+            .last()
+            .cloned()
+            .unwrap_or_else(|| commit_ref.rev.clone());
+        let hg_tip = match tip == commit_ref.rev {
+            true => push.hg.clone(),
+            false => index.push_of(&tip).map(|p| p.hg).unwrap_or_default(),
+        };
+        let commits: Vec<serde_json::Value> = revs
+            .iter()
+            .take(MAX_PUSH_COMMITS)
+            .filter_map(|rev| {
+                let commit = git2::Oid::from_str(rev)
+                    .ok()
+                    .and_then(|oid| repo.find_commit(oid).ok())?;
+                let message = String::from_utf8_lossy(commit.message_bytes()).to_string();
+                Some(json!({
+                    "rev": rev,
+                    "summary": message.lines().next().unwrap_or_default(),
+                    "bugs": crate::commit_index::message_bugs(&message),
+                    "phab": crate::commit_index::message_phab_revision(&message),
+                    "backout": crate::commit_index::is_backout(&message),
+                }))
+            })
+            .collect();
+        pushes.push(json!({
+            "key": push.key,
+            "repo": push.repo,
+            "id": push.id,
+            "pushed": push.pushed,
+            "user": push.user,
+            "tip": tip,
+            "hg_tip": hg_tip,
+            "commits": commits,
+            "more": revs.len().saturating_sub(MAX_PUSH_COMMITS),
+        }));
+    }
+    pushes
 }
 
 /// How many days of landings the `/explore/` page lists (see
@@ -10502,6 +10583,39 @@ fn explore_refs(
         })
         .ok_or("This tree has no commit index")?;
 
+    // (A push's commits, by its key, ex: "autoland-172898"; see
+    // `commit_index::push_key`.)
+    if kind == "push" {
+        let key = keys.trim();
+        if crate::commit_index::parse_push_key(key).is_none() {
+            return Err("Not a push (ex: autoland-172898)");
+        }
+        let revs = index.push_revs(key);
+        let mut refs: Vec<CommitRef> = revs
+            .iter()
+            .filter_map(|rev| {
+                let commit = git2::Oid::from_str(rev)
+                    .ok()
+                    .and_then(|oid| git.repo.find_commit(oid).ok())?;
+                Some(crate::commit_index::commit_ref(&commit))
+            })
+            .collect();
+        let own_revs: HashSet<String> = refs.iter().map(|r| r.rev.clone()).collect();
+        explore::order_commits(&git.repo, &mut refs, Some(&index));
+        let truncated = refs.len() > explore::MAX_COMMITS;
+        refs.truncate(explore::MAX_COMMITS);
+        return Ok(ExploreRefs {
+            index,
+            keys: vec![key.to_string()],
+            missing: match refs.is_empty() {
+                true => vec![key.to_string()],
+                false => vec![],
+            },
+            refs,
+            own_revs,
+            truncated,
+        });
+    }
     let keys: Vec<String> = keys
         .split(',')
         .map(str::trim)
@@ -13364,6 +13478,7 @@ mod tests {
             bugzilla_url: None,
             code_review_url: None,
             github_api_url: None,
+            lando_url: None,
         };
         let lookup = |tree: &str, kind: &str, captures: &[(&str, &str)]| {
             let capture = |name: &str| {

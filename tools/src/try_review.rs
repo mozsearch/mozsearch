@@ -1330,6 +1330,116 @@ pub struct LandedOf {
     /// as its review shows only its final landing (see `Bounces`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bounces: Option<Bounces>,
+    /// The pushes its (final landing's) commits landed in, if the tree knows
+    /// (see `LandedPush`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pushes: Vec<LandedPush>,
+}
+
+/// A push which a landed stack's commits landed in (see
+/// `format::explore_pushes`), for its review's note saying so, with what else
+/// landed in it (asuth, 2026-12-16: "The one level of hierarchy that is
+/// potentially interesting is when we have multiple bugs referenced for a
+/// single landing that contained them all"), and links to its own review
+/// (`/{tree}/explore/push/{key}`), Treeherder's push (by its last commit's hg
+/// revision) and its pushlog: its key, repo (hg.mozilla.org's path, ex:
+/// "integration/autoland"), ID, date, pusher (if known; since the git
+/// migration, the lander), last commit (git's and hg's), the stack's
+/// commits in it, its other commits (up to `format::MAX_PUSH_COMMITS`, and
+/// how many more), and its Lando landing job, if found (see
+/// `crate::lando`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LandedPush {
+    pub key: String,
+    pub repo: String,
+    pub id: u64,
+    pub pushed: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user: String,
+    pub tip: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hg_tip: String,
+    pub revs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<PushCommit>,
+    #[serde(default)]
+    pub more: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lando: Option<crate::lando::LandoLanding>,
+    /// A Phabricator revision of its commits (the stack's first, if any), for
+    /// finding its Lando job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phab: Option<u64>,
+}
+
+/// One of a push's other commits (see `LandedPush`): its revision, summary,
+/// bugs, Phabricator revision and whether it's a backout.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PushCommit {
+    pub rev: String,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bugs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phab: Option<u64>,
+    #[serde(default)]
+    pub backout: bool,
+}
+
+/// The pushes of an explore page's data (see `format::explore_pushes`) which
+/// `stack`'s commits are in, with those commits and the others.
+fn landed_pushes(data: &Value, stack: &[String]) -> Vec<LandedPush> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+    data["pushes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|push| {
+            let commits: Vec<PushCommit> = push["commits"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|commit| PushCommit {
+                    rev: text(&commit["rev"]),
+                    summary: text(&commit["summary"]),
+                    bugs: commit["bugs"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(text)
+                        .collect(),
+                    phab: commit["phab"].as_u64(),
+                    backout: commit["backout"].as_bool().unwrap_or(false),
+                })
+                .collect();
+            let (revs, others): (Vec<PushCommit>, Vec<PushCommit>) = commits
+                .into_iter()
+                .partition(|commit| stack.contains(&commit.rev));
+            let phab = revs
+                .iter()
+                .chain(others.iter())
+                .find_map(|commit| commit.phab);
+            // (A push of the stack's bounced landings', but not its final
+            // one's.)
+            if revs.is_empty() {
+                return None;
+            }
+            Some(LandedPush {
+                key: text(&push["key"]),
+                repo: text(&push["repo"]),
+                id: push["id"].as_u64().unwrap_or(0),
+                pushed: text(&push["pushed"]),
+                user: text(&push["user"]),
+                tip: text(&push["tip"]),
+                hg_tip: text(&push["hg_tip"]),
+                revs: revs.into_iter().map(|commit| commit.rev).collect(),
+                others,
+                more: push["more"].as_u64().unwrap_or(0) as usize,
+                lando: None,
+                phab,
+            })
+        })
+        .collect()
 }
 
 /// A bounced landed stack's landings (see `landed_stack`), as its review's
@@ -1763,10 +1873,17 @@ const MAX_LANDED_KEYS: usize = 10;
 /// numbers, or `phab/` and Phabricator revisions' (`D` and their numbers),
 /// comma-separated (ex: `bug/1975601`, `phab/D123,D124`), at most
 /// `MAX_LANDED_KEYS` of them, whose commits it has (as their explore page,
-/// `/{tree}/explore/{kind}/{keys}`, has them).  Its keys' case is theirs
-/// (`D`), whatever the name's is (ex: a query's, lowercased).
+/// `/{tree}/explore/{kind}/{keys}`, has them), or `push/` and a push's key
+/// (ex: `push/autoland-172898`; see `commit_index::push_key`), whose commits
+/// it has.  Its keys' case is theirs (`D`), whatever the name's is (ex: a
+/// query's, lowercased).
 pub fn landed_review_name(name: &str) -> Option<String> {
     let (kind, keys) = name.trim().split_once('/')?;
+    if kind.eq_ignore_ascii_case("push") {
+        let key = keys.to_ascii_lowercase();
+        crate::commit_index::parse_push_key(&key)?;
+        return Some(format!("push/{}", key));
+    }
     let number = |key: &str| {
         (1..=9).contains(&key.len())
             && key.bytes().all(|b| b.is_ascii_digit())
@@ -1811,6 +1928,10 @@ pub fn review_label(name: &str) -> (String, String) {
         .as_deref()
         .and_then(|name| name.split_once('/'))
     {
+        Some(("push", key)) => match crate::commit_index::parse_push_key(key) {
+            Some((repo, id)) => (format!("{} push", repo), id.to_string()),
+            None => ("push".to_string(), key.to_string()),
+        },
         Some((kind, keys)) => {
             let many = keys.contains(',');
             let what = match (kind, many) {
@@ -3519,7 +3640,31 @@ pub async fn review_view(
             }
         },
     };
+    // (Its pushes' Lando landing jobs, if the config says where Lando is.)
+    if let Some(of) = landed_of.as_mut() {
+        let lookups: Vec<(u64, Vec<String>)> = of
+            .pushes
+            .iter()
+            .map(|push| {
+                let mut revs = push.revs.clone();
+                revs.extend(push.others.iter().map(|commit| commit.rev.clone()));
+                revs.push(push.tip.clone());
+                (push.phab.unwrap_or(0), revs)
+            })
+            .collect();
+        let found = concurrently(server, lookups, |server, (phab, revs)| async move {
+            match phab {
+                0 => None,
+                phab => server.lando_landing(phab, &revs).await,
+            }
+        })
+        .await;
+        for (push, lando) in of.pushes.iter_mut().zip(found) {
+            push.lando = lando.flatten();
+        }
+    }
     let mut indices: Vec<Value> = match &landed_of {
+        Some(of) if of.kind == "push" => of.keys.iter().map(|key| json!(["push", key])).collect(),
         Some(of) => of
             .keys
             .iter()
@@ -3780,10 +3925,18 @@ async fn landed_stack(
             )
         })
         .collect();
-    let landings = landings(&commits).map(|(finals, landings)| {
-        stack = finals.iter().map(|&i| stack[i].clone()).collect();
-        landings
-    });
+    // (A push's commits are as they landed in it, backouts and all.)
+    let landings = match kind {
+        "push" => None,
+        _ => landings(&commits).map(|(finals, landings)| {
+            stack = finals.iter().map(|&i| stack[i].clone()).collect();
+            landings
+        }),
+    };
+    let pushes = landed_pushes(
+        &data,
+        &stack.iter().map(|c| c.rev.clone()).collect::<Vec<_>>(),
+    );
     let missing: Vec<String> = data["missing"]
         .as_array()
         .into_iter()
@@ -3809,6 +3962,10 @@ async fn landed_stack(
     // lists.)
     if stack.is_empty() {
         let message = match other_branches.as_slice() {
+            [] if kind == "push" => format!(
+                "This tree doesn't know the commits of {}.",
+                crate::format::push_title(keys)
+            ),
             [] => format!("No commit of this tree's mentions {}.", missing.join(", ")),
             branches => format!(
                 "No commit on this tree's branch mentions {}, but some on {} do: see its explore page's outline view (?view=outline).",
@@ -3841,6 +3998,7 @@ async fn landed_stack(
             missing,
             other_branches,
             bounces: None,
+            pushes,
         },
         landings,
     ))
@@ -9861,6 +10019,10 @@ fn landed_notes_html(tree: &str, view: &ReviewView) -> String {
     let Some(of) = &view.landed_of else {
         return String::new();
     };
+    // (A push's review: what it is, and what its commits mention.)
+    if of.kind == "push" {
+        return push_review_note_html(tree, view, of);
+    }
     let links: Vec<String> = of
         .keys
         .iter()
@@ -9897,6 +10059,7 @@ fn landed_notes_html(tree: &str, view: &ReviewView) -> String {
     if let Some(bounces) = &of.bounces {
         html.push_str(&bounces_html(tree, view, bounces));
     }
+    html.push_str(&pushes_html(tree, view, &of.pushes));
     for branch in &of.other_branches {
         html.push_str(&format!(
             r#"<div class="tr-note tr-landed-branch">On {branch}, too:<ul>"#,
@@ -9913,6 +10076,229 @@ fn landed_notes_html(tree: &str, view: &ReviewView) -> String {
         html.push_str("</ul></div>");
     }
     html
+}
+
+/// The most of a push's other commits its note lists (the rest are counted).
+const MAX_PUSH_OTHERS: usize = 12;
+
+/// A push's date and pusher, as its notes say them: ex: "on 2026-12-12 at
+/// 12:43 UTC, by a@example.com".
+fn push_when(push: &LandedPush) -> String {
+    let when = match (push.pushed.get(..10), push.pushed.get(11..16)) {
+        (Some(day), Some(time)) => format!("on {} at {} UTC", day, time),
+        _ => format!("on {}", push.pushed),
+    };
+    match push.user.is_empty() {
+        true => when,
+        false => format!("{}, by {}", when, push.user),
+    }
+}
+
+/// A push's links elsewhere, as its notes have them: Treeherder's push (by
+/// its last commit's hg revision, as Treeherder's pushes are hg's), its
+/// pushlog on hg.mozilla.org, and its Lando landing job, if found (with who
+/// asked for it, and its revision's other jobs, ex: a landing which was
+/// backed out).
+fn push_links_html(push: &LandedPush) -> String {
+    let repo_name = push.repo.rsplit('/').next().unwrap_or(&push.repo);
+    let mut links = vec![];
+    if !push.hg_tip.is_empty() {
+        links.push(format!(
+            r#"<a class="tr-push-treeherder" href="https://treeherder.mozilla.org/jobs?repo={repo}&amp;revision={hg}">Treeherder's push</a>"#,
+            repo = escape(repo_name),
+            hg = escape(&push.hg_tip),
+        ));
+    }
+    links.push(format!(
+        r#"<a class="tr-push-pushlog" href="https://hg.mozilla.org/{repo}/pushloghtml?startID={start}&amp;endID={id}">its pushlog</a>"#,
+        repo = escape(&push.repo),
+        start = push.id.saturating_sub(1),
+        id = push.id,
+    ));
+    if let Some(lando) = &push.lando {
+        let base = lando
+            .url
+            .rsplit_once("/landings/")
+            .map_or(lando.url.as_str(), |(base, _)| base);
+        let others: Vec<String> = lando
+            .others
+            .iter()
+            .map(|(job, status)| {
+                format!(
+                    r#"<a href="{base}/landings/{job}">{job}</a> ({status})"#,
+                    base = escape(base),
+                    job = job,
+                    status = escape(&status.to_lowercase()),
+                )
+            })
+            .collect();
+        links.push(format!(
+            r#"<a class="tr-push-lando" href="{url}">Lando's landing job {job}</a>{requester}{others}"#,
+            url = escape(&lando.url),
+            job = lando.job,
+            requester = match lando.requester.is_empty() {
+                true => String::new(),
+                false => format!(" (asked for by {})", escape(&lando.requester)),
+            },
+            others = match others.as_slice() {
+                [] => String::new(),
+                [one] => format!(", besides its revision's other job, {}", one),
+                _ => format!(", besides its revision's other jobs, {}", and_list(&others)),
+            },
+        ));
+    }
+    and_list(&links)
+}
+
+/// Which of a review's patches `revs` are, as its notes say them, linked:
+/// ex: "patch 2", "patches 1–3", "patches 1, 3 and 4".
+fn patch_list_html(view: &ReviewView, revs: &[String]) -> String {
+    let mut numbers: Vec<usize> = revs
+        .iter()
+        .filter_map(|rev| view.patches.iter().position(|patch| &patch.rev == rev))
+        .map(|i| i + 1)
+        .collect();
+    numbers.sort_unstable();
+    let link = |n: usize| format!(r##"<a href="#tr-patch-{n}">{n}</a>"##, n = n);
+    match numbers.as_slice() {
+        [] => String::new(),
+        [one] => format!("patch {}", link(*one)),
+        [first, .., last] if last - first + 1 == numbers.len() => {
+            format!("patches {}\u{2013}{}", link(*first), link(*last))
+        }
+        _ => format!(
+            "patches {}",
+            and_list(&numbers.iter().map(|n| link(*n)).collect::<Vec<_>>())
+        ),
+    }
+}
+
+/// A landed stack's review's note of the pushes its commits landed in (see
+/// `LandedPush`): each push, linked to its own review, when, by whom, and
+/// its other commits (ex: other bugs' patches, which landed with these), and
+/// its links elsewhere (see `push_links_html`).
+fn pushes_html(tree: &str, view: &ReviewView, pushes: &[LandedPush]) -> String {
+    let push_html = |push: &LandedPush| -> String {
+        let others: Vec<String> = push
+            .others
+            .iter()
+            .take(MAX_PUSH_OTHERS)
+            .map(|commit| {
+                format!(
+                    r#"<li><a href="/{tree}/commit/{rev}">{summary}</a></li>"#,
+                    tree = escape(tree),
+                    rev = escape(&commit.rev),
+                    summary = escape(&commit.summary),
+                )
+            })
+            .collect();
+        let more = push.others.len().saturating_sub(MAX_PUSH_OTHERS) + push.more;
+        let count = push.others.len() + push.more;
+        format!(
+            r#"<a class="tr-push-review" href="/{tree}/explore/push/{key}">{title}</a> {when}{others_intro}.  See also {links}.{others}"#,
+            tree = escape(tree),
+            key = escape(&push.key),
+            title = escape(&crate::format::push_title(&push.key)),
+            when = push_when(push),
+            others_intro = match count {
+                0 => ", on their own".to_string(),
+                1 => ", with 1 other commit (its review has them all)".to_string(),
+                n => format!(
+                    ", with {} other commits (its review has them all)",
+                    thousands(n as u32)
+                ),
+            },
+            links = push_links_html(push),
+            others = match others.is_empty() {
+                true => String::new(),
+                false => format!(
+                    r#"<ul class="tr-push-others">{}{}</ul>"#,
+                    others.join(""),
+                    match more {
+                        0 => String::new(),
+                        n => format!("<li>and {} more</li>", thousands(n as u32)),
+                    }
+                ),
+            },
+        )
+    };
+    let its = match view.patches.len() {
+        1 => "Its patch",
+        _ => "Its patches",
+    };
+    match pushes {
+        [] => String::new(),
+        [push] => format!(
+            r#"<div class="tr-note tr-landed-pushes">{its} landed in {push}</div>"#,
+            its = its,
+            push = push_html(push),
+        ),
+        _ => format!(
+            r#"<div class="tr-note tr-landed-pushes">{its} landed in {n} pushes:<ul>{items}</ul></div>"#,
+            its = its,
+            n = pushes.len(),
+            items = pushes
+                .iter()
+                .map(|push| format!(
+                    "<li>{} in {}</li>",
+                    patch_list_html(view, &push.revs),
+                    push_html(push)
+                ))
+                .collect::<Vec<_>>()
+                .join(""),
+        ),
+    }
+}
+
+/// A push's review's note (see `landed_review_name`): what it is, when it
+/// was pushed and by whom, the bugs its commits mention (by their patches),
+/// and its links elsewhere (see `push_links_html`) and to its overview.
+fn push_review_note_html(tree: &str, view: &ReviewView, of: &LandedOf) -> String {
+    let key = of.keys.first().map(String::as_str).unwrap_or_default();
+    let title = crate::format::push_title(key);
+    if !of.missing.is_empty() {
+        return format!(
+            r#"<p class="tr-note tr-landed-missing">This tree doesn't know {}'s commits.</p>"#,
+            escape(&title)
+        );
+    }
+    // (Each bug, in the order of its first patch, with its patches.)
+    let mut bugs: Vec<(String, Vec<String>)> = vec![];
+    for patch in &view.patches {
+        let bug = crate::commit_index::message_bugs(&patch.summary)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        match bugs.iter_mut().find(|(b, _)| *b == bug) {
+            Some((_, revs)) => revs.push(patch.rev.clone()),
+            None => bugs.push((bug, vec![patch.rev.clone()])),
+        }
+    }
+    let mentions: Vec<String> = bugs
+        .iter()
+        .map(|(bug, revs)| match bug.is_empty() {
+            true => format!("no bug ({})", patch_list_html(view, revs)),
+            false => format!(
+                r#"<a class="tr-landed-key" href="https://bugzilla.mozilla.org/show_bug.cgi?id={bug}">bug {bug}</a> ({patches})"#,
+                bug = escape(bug),
+                patches = patch_list_html(view, revs),
+            ),
+        })
+        .collect();
+    let push = of.pushes.first();
+    format!(
+        r#"<p class="tr-note tr-landed-of">The commits of {title}{when}, in their order, each as it changed the files when it landed.  They mention {mentions}.  See also {links}<a class="tr-outline-view" href="/{tree}/explore/push/{key}?view=outline">their overview</a>: each file's commits, and the definitions they changed.</p>"#,
+        title = escape(&title),
+        when = push
+            .map(|push| format!(" (pushed {})", push_when(push)))
+            .unwrap_or_default(),
+        mentions = and_list(&mentions),
+        links = push
+            .map(|push| format!("{}, and ", push_links_html(push)))
+            .unwrap_or_default(),
+        tree = escape(tree),
+        key = escape(key),
+    )
 }
 
 /// An ordinal number's English (ex: "1st", "2nd", "3rd", "11th", "22nd").
@@ -11500,6 +11886,150 @@ Binary files img.png and img.png differ
         assert_eq!(
             review_label("abcdef0123456789"),
             ("try push".to_string(), "abcdef012345".to_string())
+        );
+        // (A push's, by its key.)
+        assert_eq!(
+            landed_review_name("push/Autoland-172898").as_deref(),
+            Some("push/autoland-172898")
+        );
+        for bad in ["push/autoland", "push/172898", "push/autoland-1,autoland-2"] {
+            assert_eq!(landed_review_name(bad), None, "{}", bad);
+        }
+        assert_eq!(
+            review_stack_path("push/mozilla-central-41"),
+            "explore/push/mozilla-central-41"
+        );
+        assert_eq!(
+            review_label("push/autoland-172898"),
+            ("autoland push".to_string(), "172898".to_string())
+        );
+    }
+
+    /// The pushes a landed stack's commits landed in (see `LandedPush`), and
+    /// its review's notes of them, and a push's review's note.
+    #[test]
+    fn test_landed_pushes() {
+        let data = json!({"pushes": [
+            {"key": "autoland-7", "repo": "integration/autoland", "id": 7,
+             "pushed": "2026-12-12T12:43:54Z", "user": "lander@example.com",
+             "tip": "o1", "hg_tip": "h1", "more": 0,
+             "commits": [
+                {"rev": "r1", "summary": "Bug 100 - Part 1", "bugs": ["100"], "phab": 5, "backout": false},
+                {"rev": "r2", "summary": "Bug 100 - Part 2", "bugs": ["100"], "phab": 6, "backout": false},
+                {"rev": "o1", "summary": "Bug 200 - Something else", "bugs": ["200"], "phab": 9, "backout": false}]},
+            {"key": "autoland-8", "repo": "integration/autoland", "id": 8,
+             "pushed": "2026-12-12T13:00:00Z", "user": "", "tip": "r3", "hg_tip": "", "more": 0,
+             "commits": [{"rev": "r3", "summary": "Bug 100 - Part 3", "bugs": ["100"], "phab": null, "backout": false}]},
+            // (A bounced landing's push, which the final landing isn't in.)
+            {"key": "autoland-6", "repo": "integration/autoland", "id": 6,
+             "pushed": "2026-12-11T12:00:00Z", "user": "", "tip": "x1", "hg_tip": "", "more": 0,
+             "commits": [{"rev": "x1", "summary": "Bug 100 - Part 1", "bugs": ["100"], "phab": 5, "backout": false}]}
+        ]});
+        let stack: Vec<String> = ["r1", "r2", "r3"].map(String::from).to_vec();
+        let mut pushes = landed_pushes(&data, &stack);
+        assert_eq!(pushes.len(), 2);
+        assert_eq!(pushes[0].revs, vec!["r1", "r2"]);
+        assert_eq!(
+            pushes[0]
+                .others
+                .iter()
+                .map(|c| c.rev.as_str())
+                .collect::<Vec<_>>(),
+            vec!["o1"]
+        );
+        assert_eq!((pushes[0].phab, pushes[1].phab), (Some(5), None));
+        pushes[0].lando = Some(crate::lando::LandoLanding {
+            job: 12,
+            url: "https://lando.example.com/landings/12".to_string(),
+            requester: "lander@example.com".to_string(),
+            others: vec![(10, "LANDED".to_string())],
+            ..Default::default()
+        });
+        let mut view = ReviewView {
+            push: "bug/100".to_string(),
+            key: String::new(),
+            indices: vec![],
+            patches: stack
+                .iter()
+                .map(|rev| patch(rev, &["a.cpp"], 100, 1))
+                .collect(),
+            groups: vec![],
+            task_selections: 0,
+            truncated: false,
+            semantic_head: None,
+            semantic_failure: None,
+            semantic_trunk: None,
+            landed: vec![],
+            slicing: None,
+            sym_infos: None,
+            blame_infos: vec![],
+            later: vec![],
+            moved: vec![],
+            moved_to: vec![],
+            block_sym_info: None,
+            landed_of: Some(LandedOf {
+                kind: "bug".to_string(),
+                keys: vec!["100".to_string()],
+                pushes: pushes.clone(),
+                ..Default::default()
+            }),
+            semantic_pending: None,
+        };
+        let html = landed_notes_html("t", &view);
+        assert!(html.contains("Its patches landed in 2 pushes:"), "{}", html);
+        assert!(
+            html.contains("<li>patches <a href=\"#tr-patch-1\">1</a>\u{2013}<a href=\"#tr-patch-2\">2</a> in <a class=\"tr-push-review\" href=\"/t/explore/push/autoland-7\">autoland push 7</a> on 2026-12-12 at 12:43 UTC, by lander@example.com, with 1 other commit (its review has them all)."),
+            "{}",
+            html
+        );
+        assert!(
+            html.contains(r#"<a class="tr-push-treeherder" href="https://treeherder.mozilla.org/jobs?repo=autoland&amp;revision=h1">Treeherder's push</a>"#)
+                && html.contains(r#"<a class="tr-push-pushlog" href="https://hg.mozilla.org/integration/autoland/pushloghtml?startID=6&amp;endID=7">its pushlog</a>"#)
+                && html.contains(r#"<a class="tr-push-lando" href="https://lando.example.com/landings/12">Lando's landing job 12</a> (asked for by lander@example.com), besides its revision's other job, <a href="https://lando.example.com/landings/10">10</a> (landed)"#),
+            "{}",
+            html
+        );
+        assert!(
+            html.contains(r#"<ul class="tr-push-others"><li><a href="/t/commit/o1">Bug 200 - Something else</a></li></ul>"#),
+            "the other bug's patch: {}",
+            html
+        );
+        assert!(
+            html.contains("<li>patch <a href=\"#tr-patch-3\">3</a> in <a class=\"tr-push-review\" href=\"/t/explore/push/autoland-8\">autoland push 8</a> on 2026-12-12 at 13:00 UTC, on their own."),
+            "{}",
+            html
+        );
+        // (One push: said in one sentence.)
+        view.landed_of.as_mut().unwrap().pushes.truncate(1);
+        let one = landed_notes_html("t", &view);
+        assert!(
+            one.contains(r#"<div class="tr-note tr-landed-pushes">Its patches landed in <a class="tr-push-review""#),
+            "{}",
+            one
+        );
+
+        // (A push's review: what it is, and what its commits mention, by
+        // bug.)
+        let mut summaries = ["Bug 100 - Part 1", "Bug 200 - Else", "Bug 100 - Part 2"].iter();
+        for patch in &mut view.patches {
+            patch.summary = summaries.next().unwrap().to_string();
+        }
+        view.landed_of = Some(LandedOf {
+            kind: "push".to_string(),
+            keys: vec!["autoland-7".to_string()],
+            pushes: pushes[..1].to_vec(),
+            ..Default::default()
+        });
+        let note = landed_notes_html("t", &view);
+        assert!(
+            note.contains("The commits of autoland push 7 (pushed on 2026-12-12 at 12:43 UTC, by lander@example.com), in their order, each as it changed the files when it landed.  They mention <a class=\"tr-landed-key\" href=\"https://bugzilla.mozilla.org/show_bug.cgi?id=100\">bug 100</a> (patches <a href=\"#tr-patch-1\">1</a> and <a href=\"#tr-patch-3\">3</a>) and <a class=\"tr-landed-key\" href=\"https://bugzilla.mozilla.org/show_bug.cgi?id=200\">bug 200</a> (patch <a href=\"#tr-patch-2\">2</a>)."),
+            "{}",
+            note
+        );
+        assert!(
+            note.contains(r#"href="/t/explore/push/autoland-7?view=outline">their overview</a>"#),
+            "{}",
+            note
         );
     }
 

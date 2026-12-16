@@ -932,6 +932,17 @@ pub trait AbstractServer {
     /// The crash report `id` (crash-stats' processed crash; see
     /// `crash_stack::crash_report_stack`), from crash-stats, unless the
     /// config says where (`Config::crash_reports_url`).
+    /// The Lando landing job of the push whose commits are `revs`, by one of
+    /// their Phabricator revisions (see `lando::push_landing`), if the config
+    /// says where Lando is (`lando_url`) and it has one.
+    async fn lando_landing(
+        &self,
+        _revision: u64,
+        _revs: &[String],
+    ) -> Option<crate::lando::LandoLanding> {
+        None
+    }
+
     async fn crash_report(&self, id: &str) -> Result<std::sync::Arc<Value>> {
         crate::crash_stack::fetch_crash_report(crate::crash_stack::CRASH_REPORTS_URL, id).await
     }

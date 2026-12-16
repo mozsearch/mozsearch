@@ -160,6 +160,13 @@ pub struct ConfigJson {
     #[serde(default)]
     pub github_api_url: Option<String>,
 
+    /// Where Lando is (ex: "https://lando.moz.tools"), for landed stacks'
+    /// reviews' notes of the pushes they landed in, which name their Lando
+    /// landing jobs (see `lando::push_landing`); none, no lookups.  Ex:
+    /// tests' fixtures, `file://...`.
+    #[serde(default)]
+    pub lando_url: Option<String>,
+
     /// Where the crash sets' store is (see `crash_sets`), if not
     /// `crash-sets/` beside the trees' index directories.
     #[serde(default)]
@@ -674,6 +681,8 @@ pub struct Config {
     pub code_review_url: Option<String>,
     /// See `ConfigJson::github_api_url`.
     pub github_api_url: Option<String>,
+    /// See `ConfigJson::lando_url`.
+    pub lando_url: Option<String>,
     /// See `ConfigJson::crash_sets_path`.
     pub crash_sets_path: Option<String>,
     /// See `ConfigJson::crash_sets_seed`.
@@ -997,6 +1006,7 @@ pub fn load(
         bugzilla_url: config.bugzilla_url,
         code_review_url: config.code_review_url,
         github_api_url: config.github_api_url,
+        lando_url: config.lando_url,
         crash_sets_path: config.crash_sets_path,
         crash_sets_seed: config.crash_sets_seed,
         crash_stats_api: config.crash_stats_api,

@@ -1375,6 +1375,7 @@ pub fn remote_trees_config(
         bugzilla_url: None,
         code_review_url: None,
         github_api_url: None,
+        lando_url: None,
     }
 }
 

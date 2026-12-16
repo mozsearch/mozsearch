@@ -530,6 +530,16 @@ impl AbstractServer for LocalIndex {
             .map_err(|message| bad_input(message.to_string()))
     }
 
+    async fn lando_landing(
+        &self,
+        revision: u64,
+        revs: &[String],
+    ) -> Option<crate::lando::LandoLanding> {
+        // (Not holding the config, which isn't Send, while fetching.)
+        let base = self.tree_config_loaded().lando_url.clone()?;
+        crate::lando::push_landing(&base, revision, revs).await
+    }
+
     async fn crash_report(&self, id: &str) -> Result<std::sync::Arc<Value>> {
         // (A crash set's crash, from the store, even once crash-stats has
         // dropped it; see `crash_sets`.)

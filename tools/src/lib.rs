@@ -117,6 +117,8 @@ pub mod github_pulls;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod html_escape;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod lando;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod glob_helper;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod history_stop;

@@ -57,6 +57,51 @@ add_task(async function test_LandedReview() {
      "A bug no commit mentions says so");
 });
 
+// The pushes a landed stack's commits landed in (the commit index's, from
+// the tree's pushes file; see tests/searchfox/setup, which makes up bug
+// 1975601's parts landing in autoland push 100 with bug 1992946's Part 1),
+// and a push's own review (`/{tree}/explore/push/{key}`; see the tools'
+// try_review.rs's `pushes_html` and `push_review_note_html`).
+add_task(async function test_LandedReviewPushes() {
+  await TestUtils.loadPath("/searchfox/explore/bug/1975601");
+  await waitForCondition(() => doc()?.querySelector("#try-review[data-review-ready]"),
+                         "The bug's review is loaded", 500, 120);
+  const note = doc().querySelector(".tr-landed-pushes");
+  const text = note?.textContent ?? "";
+  ok(text.startsWith("Its patches landed in autoland push 100 on 2025-07-01 at 12:34 UTC, by lander@example.com, with 1 other commit (its review has them all)."),
+     `The review says which push its patches landed in, and what else (${text})`);
+  is(note?.querySelector("a.tr-push-review")?.getAttribute("href"), "/searchfox/explore/push/autoland-100",
+     "linking the push's own review");
+  ok(note?.querySelector(".tr-push-others li a")?.textContent.startsWith("Bug 1992946 - Part 1"),
+     "and listing the other bug's patch");
+  ok(note?.querySelector('a.tr-push-pushlog[href="https://hg.mozilla.org/integration/autoland/pushloghtml?startID=99&endID=100"]'),
+     "and the push's pushlog");
+  is(note?.querySelector("a.tr-push-treeherder")?.getAttribute("href"),
+     "https://treeherder.mozilla.org/jobs?repo=autoland&revision=3b13457f3f85",
+     "and Treeherder's push, by its last commit's hg revision");
+
+  // (The push's review: its 5 commits, of 2 bugs.)
+  TestUtils.click(note.querySelector("a.tr-push-review"));
+  await waitForCondition(() => doc()?.location.pathname == "/searchfox/explore/push/autoland-100" &&
+                               doc().querySelector("#try-review[data-review-ready]"),
+                         "The push's review is loaded", 500, 120);
+  is(doc().querySelector(".tr-head h2")?.textContent, "Review of autoland push 100", "It's the push's");
+  is(doc().querySelector("#query")?.value, "review:push/autoland-100", "which is its query's");
+  is(doc().querySelectorAll(".tr-patch").length, 5, "with its 5 commits");
+  const pushNote = doc().querySelector(".tr-landed-of")?.textContent ?? "";
+  ok(pushNote.startsWith("The commits of autoland push 100 (pushed on 2025-07-01 at 12:34 UTC, by lander@example.com), in their order"),
+     `Its note says what it is (${pushNote})`);
+  ok(pushNote.includes("They mention bug 1975601 (patches 1\u20134) and bug 1992946 (patch 5)."),
+     `and the bugs its commits mention (${pushNote})`);
+  is(doc().querySelector(".breadcrumbs .tr-crumbs a")?.textContent, "autoland push 100", "The breadcrumbs name it");
+  TestUtils.click(doc().querySelector("#tr-patch-picker"));
+  await waitForCondition(() => doc().querySelector("#tr-patch-menu a[data-patch]"),
+                         "Its picker lists the patches");
+  const labels = [...doc().querySelectorAll("#tr-patch-menu .context-menu-group-label")]
+    .map(label => label.textContent);
+  is(labels.join(", "), "Bug 1975601, Bug 1992946", "by their bugs");
+});
+
 // A heading's `#` (see the tools' try_review.rs's `anchor_html`), shown on
 // hovering over the heading: a link to its part (its hunk's, definition's or
 // file's), to copy, or to go to, a history entry, after which the page's URL
