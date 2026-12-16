@@ -7602,7 +7602,7 @@ fn moved_html(
                                 if *skipped == 1 { "" } else { "s" },
                                 match (&change, e) {
                                     (Some(_), _) => "changed as most of them are",
-                                    (None, _) => "with no change but blank lines",
+                                    (None, _) => "unchanged",
                                 }
                             ));
                         }
@@ -7638,6 +7638,19 @@ fn moved_html(
                         (None, 1.., _) => format!(
                             "with only whitespace changes{} ({} among them), as it was there and as it is here (where they're in its lines):",
                             summary.blank, rewrapped
+                        ),
+                        // (Most of its lines unchanged: how many of them
+                        // aren't, and how, if they're changed alike.)
+                        (None, 0, others) if others < summary.lines => format!(
+                            "with whitespace changes to only {} of its {} non-blank lines{}{}, as it was there and as it is here:",
+                            others,
+                            summary.lines,
+                            summary
+                                .others_change
+                                .as_ref()
+                                .map(|change| format!(" ({})", change))
+                                .unwrap_or_default(),
+                            summary.blank
                         ),
                         (None, 0, _) => format!(
                             "with only whitespace changes{}, as it was there and as it is here (where they're in its lines):",
@@ -7723,6 +7736,12 @@ impl IndentChange {
 
     /// Its description, ex: "indenting its non-blank lines by 4 more spaces".
     fn describe(&self) -> Option<String> {
+        self.describe_lines("its non-blank lines", "its")
+    }
+
+    /// Its description, of some lines (ex: "them", "their"): ex, "indenting
+    /// them by 4 more spaces".
+    fn describe_lines(&self, lines: &str, their: &str) -> Option<String> {
         let whitespace = |text: &str, more: &str| {
             let n = text.chars().count();
             let what = match (
@@ -7737,22 +7756,26 @@ impl IndentChange {
         };
         match self {
             IndentChange::Added(added) => Some(format!(
-                "indenting its non-blank lines by {}",
+                "indenting {} by {}",
+                lines,
                 whitespace(added, "more ")
             )),
             IndentChange::Removed(removed) => Some(format!(
-                "unindenting its non-blank lines by {}",
+                "unindenting {} by {}",
+                lines,
                 whitespace(removed, "")
             )),
             IndentChange::TabsToSpaces(n) => Some(format!(
-                "replacing its indentation's tabs by {} space{} each",
+                "replacing {} indentation's tabs by {} space{} each",
+                their,
                 n,
                 if *n == 1 { "" } else { "s" }
             )),
             IndentChange::SpacesToTabs(n) => Some(format!(
-                "replacing each {} space{} of its indentation by a tab",
+                "replacing each {} space{} of {} indentation by a tab",
                 n,
-                if *n == 1 { "" } else { "s" }
+                if *n == 1 { "" } else { "s" },
+                their
             )),
             IndentChange::Same | IndentChange::Other => None,
         }
@@ -7767,8 +7790,13 @@ const WHITESPACE_EXCERPT_CONTEXT: usize = 8;
 /// `whitespace_move`).
 struct WhitespaceMove {
     /// The change most of its non-blank lines have, described, if it's a
-    /// change of their indentation.
+    /// change of their indentation (and not as many of them are unchanged).
     change: Option<String>,
+    /// Its non-blank lines (as they are), and, if most of them are
+    /// unchanged, the change all of the others have, described, if they
+    /// have one, ex: "indenting it by 1 more space".
+    lines: usize,
+    others_change: Option<String>,
     /// How many blank lines it adds or removes, described (ex: ", and 2
     /// blank lines removed"), if any.
     blank: String,
@@ -7906,11 +7934,29 @@ fn whitespace_move(lines: &[HunkLine]) -> Option<WhitespaceMove> {
     for change in changes.iter().flatten() {
         *counts.entry(change).or_default() += 1;
     }
+    // (The change of their indentation which most of them have, as lines
+    // fit it, unless as many of them are unchanged: ex, not a line's 1 more
+    // space among 12 unchanged lines, bug 1416384's
+    // GetInnerWindowWithId's moved `MOZ_ASSERT` (#tr-ef9d3789fb92); asuth,
+    // 2026-12-16: "I think there is literally only one change with an
+    // indent of 1, and there are something like 13 lines that don't get
+    // indented, so that seems wrong.")
+    let fitting = |most: &IndentChange| {
+        (0..units.len())
+            .filter(|&k| match &changes[k] {
+                Some(change) => most.fits(change, &lines[was[units[k].first().0]].text),
+                None => false,
+            })
+            .count()
+    };
+    let same = counts.get(&IndentChange::Same).copied().unwrap_or(0);
     let most = counts
-        .into_iter()
-        .filter(|(change, _)| change.describe().is_some())
-        .max_by_key(|&(change, n)| (n, format!("{:?}", change)))
-        .map(|(change, _)| change.clone());
+        .keys()
+        .filter(|change| change.describe().is_some())
+        .map(|&change| (fitting(change), format!("{:?}", change), change.clone()))
+        .max_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)))
+        .filter(|&(n, ..)| n > same)
+        .map(|(.., change)| change);
     let diverging: Vec<usize> = (0..units.len())
         .filter(|&k| match (&changes[k], &most) {
             (None, _) => true,
@@ -7920,6 +7966,30 @@ fn whitespace_move(lines: &[HunkLine]) -> Option<WhitespaceMove> {
         .collect();
     let rewrapped = changes.iter().filter(|change| change.is_none()).count();
     let others = diverging.len() - rewrapped;
+    // (The others' one change, if most of them are unchanged.)
+    let others_change = match &most {
+        Some(_) => None,
+        None => {
+            let theirs: HashSet<&IndentChange> = changes
+                .iter()
+                .flatten()
+                .filter(|&change| *change != IndentChange::Same)
+                .collect();
+            match (theirs.len(), others) {
+                (1, 1) => theirs
+                    .into_iter()
+                    .next()
+                    .unwrap()
+                    .describe_lines("it", "its"),
+                (1, _) => theirs
+                    .into_iter()
+                    .next()
+                    .unwrap()
+                    .describe_lines("them", "their"),
+                _ => None,
+            }
+        }
+    };
     // (Their windows of context, merged where they touch.)
     let mut windows: Vec<(usize, usize)> = vec![];
     for k in diverging {
@@ -7944,6 +8014,8 @@ fn whitespace_move(lines: &[HunkLine]) -> Option<WhitespaceMove> {
     }
     Some(WhitespaceMove {
         change: most.as_ref().and_then(IndentChange::describe),
+        lines: is.len(),
+        others_change,
         blank,
         rewrapped,
         others,
@@ -14272,7 +14344,7 @@ Binary files img.png and img.png differ
         );
         assert!(
             spaced.contains(
-                "b.cpp lines 1&ndash;3</a>, with only whitespace changes, and 1 blank line added, as it was there"
+                "b.cpp lines 1&ndash;3</a>, with whitespace changes to only 1 of its 3 non-blank lines, and 1 blank line added, as it was there"
             ),
             "{}",
             spaced
@@ -14363,6 +14435,61 @@ Binary files img.png and img.png differ
             ),
             "{}",
             both
+        );
+        // (Most of its lines unchanged: not "most of them" the few lines'
+        // change, as bug 1416384's GetInnerWindowWithId, whose `MOZ_ASSERT`'s
+        // second line moved with 1 more space, its 12 other lines unchanged.)
+        let assertion = [
+            "  static nsGlobalWindowInner*",
+            "  GetInnerWindowWithId(uint64_t aInnerWindowID)",
+            "  {",
+            "    AssertIsOnMainThread();",
+            "",
+            "    if (!sInnerWindowsById) {",
+            "      return nullptr;",
+            "    }",
+            "",
+            "    nsGlobalWindowInner* innerWindow =",
+            "      sInnerWindowsById->Get(aInnerWindowID);",
+            "    MOZ_ASSERT(!innerWindow || innerWindow->IsInnerWindow(),",
+            "               \"Outer window in sInnerWindowsById?\");",
+            "    return innerWindow;",
+            "  }",
+        ];
+        let mut realigned: Vec<String> = assertion.iter().map(|line| line.to_string()).collect();
+        realigned[12] = format!(" {}", realigned[12]);
+        let mostly_same = group(
+            &assertion,
+            &realigned.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        assert!(
+            mostly_same.contains(
+                "b.cpp lines 1&ndash;15</a>, with whitespace changes to only 1 of its 13 non-blank lines (indenting it by 1 more space), as it was there and as it is here:"
+            ) && !mostly_same.contains("most of them")
+                && mostly_same.matches(r#"class="then-now""#).count() == 1
+                && mostly_same.contains("&#x22EF; 2 lines unchanged &#x22EF;"),
+            "{}",
+            mostly_same
+        );
+        // (And as many unchanged as changed alike: neither is most of them.)
+        let half: Vec<String> = body[..10]
+            .iter()
+            .enumerate()
+            .map(|(i, line)| match i < 5 {
+                true => line.clone(),
+                false => format!("  {}", line),
+            })
+            .collect();
+        let halved = group(
+            &was[..10],
+            &half.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        assert!(
+            halved.contains(
+                "with whitespace changes to only 5 of its 10 non-blank lines (indenting them by 2 more spaces), as it was there"
+            ),
+            "{}",
+            halved
         );
         let changed = group(&["int F() {", "}"], &["int G() {", "}"]);
         assert!(
