@@ -998,3 +998,29 @@ add_task(async function test_TryReviewRenameOnlyHunks() {
   ok(!gadget.hidden && !kind.classList.contains("facet-excluded"),
      "and showing them shows the kind again");
 });
+
+// (A review loaded with facets in its URL, which facets.js applies before
+// try-review.js runs, is as choosing them makes it: what has only hunks they
+// hide is hidden too, not left as headings without hunks.)
+add_task(async function test_TryReviewFacetsFromURL() {
+  const path = "/trydelta/try/hg/0ddba11c0ffe?-facet-rename=name";
+  await TestUtils.loadPath(path);
+  if (!doc().querySelector("#try-review")) {
+    doc().querySelector(".try-import-button").click();
+    await waitForCondition(() => doc()?.querySelector("#try-review"),
+                           "The push is imported", 500, 240);
+    await TestUtils.loadPath(path);
+  }
+  await waitForCondition(() => doc().querySelector("#try-review[data-review-ready]"),
+                         "The review is loaded");
+  const kind = doc().querySelector('.facet[data-facet="rename"] .facet-value[data-value="name"]');
+  ok(kind?.classList.contains("facet-excluded"), "The URL's facets leave the rename-only hunks out");
+  const patch = doc().querySelector("#tr-patch-1");
+  const gadget = patch.querySelector('.tr-file[data-path="gadget.h"]');
+  ok(gadget.hidden, "which hides the file whose only hunk only renames");
+  ok(!patch.querySelector('.tr-file[data-path="user.cpp"]').hidden,
+     "but not the one whose hunk has other changes");
+  ok(doc().querySelector("#tr-patch-2").hidden, "and the second patch, whose only hunk only renames");
+  is(patch.querySelector(".tr-renames-toggle")?.textContent,
+     "Show this hunk (and 1 more hunk in patch 2)", "and the patch's button says it shows them");
+});

@@ -76,7 +76,7 @@ var TryReview = new (class TryReview {
     this.addJumpPicker();
     this.addThenNowCrumb();
     this.addPanelSection();
-    this.root.addEventListener("facetschange", () => {
+    const facetsChanged = () => {
       // (The facets decide anew, so what going somewhere showed is theirs
       // again; but hunks only moving lines stay hidden if their files' reorder
       // summaries hide them.)
@@ -88,11 +88,21 @@ var TryReview = new (class TryReview {
         this.revealedHash = true;
         this.revealHashTarget();
       }
-    });
+    };
+    this.root.addEventListener("facetschange", facetsChanged);
     this.addRenameToggles();
     this.addRevealing();
     this.addReorders();
     this.addLeftoversFinding();
+    // (If the facets applied theirs before this script ran, as facets.js,
+    // deferred as this script is, does on a review, whose facet bar comes
+    // first, their first "facetschange" came before this listener; so what it
+    // does is done now: ex: hiding the definitions all of whose hunks the
+    // URL's facets hide (ex: `?-facet-rename=scope`), which a page loaded so
+    // showed, as headings without hunks, until the facets changed.)
+    if (window.ResultFacets) {
+      facetsChanged();
+    }
     this.watchSemanticPhase();
     this.ready = this.start();
   }
@@ -1493,12 +1503,9 @@ var TryReview = new (class TryReview {
       }
     });
     window.addEventListener("hashchange", () => this.revealHashTarget());
-    // (If the facets applied theirs before this script ran; else after they
-    // do, on their first "facetschange".)
-    if (window.ResultFacets) {
-      this.revealedHash = true;
-      this.revealHashTarget();
-    }
+    // (The URL's fragment's part is shown once the facets have applied
+    // theirs: on their first "facetschange", or as this script starts if
+    // they had; see the constructor.)
   }
 
   // The element a fragment (ex: "#tr-71c68edb1179") names in the review.
