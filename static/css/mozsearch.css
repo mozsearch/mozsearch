@@ -4844,8 +4844,27 @@ html:not(.lens-overview) .panel-overview {
   border-radius: 0;
   background: none;
 }
+/* (Its header is a band across the panel, in bigger type, as it heads the
+   region of the panel it collapses, rather than one more facet, whose
+   labels are bold too, and collapsed ones' have the same arrow; asuth,
+   2026-12-16: "it needs to have some visual styling that makes it clear
+   that it is a top-tier control for an entire region of the navigation";
+   without the band's border while it's collapsed, over the box's own.) */
 #panel-content .facet-header {
   flex-wrap: wrap;
+  margin: -0.5rem -0.5rem 0;
+  padding: 0.45rem 0.5rem;
+  background-color: var(--table-header-background);
+  border-bottom: 1px solid var(--blame-light-gray);
+}
+#panel-content .facet-toggle {
+  font-size: 1.15em;
+}
+#panel-content .facet-box:has(> .facet-bar[hidden]) {
+  padding-bottom: 0;
+}
+#panel-content .facet-box:has(> .facet-bar[hidden]) > .facet-header {
+  border-bottom: 0;
 }
 /* (On a row of its own, so that saying that files are hidden doesn't move the
    button showing them onto another row, which moved the header.) */
@@ -4856,6 +4875,7 @@ html:not(.lens-overview) .panel-overview {
 #panel-content .facet-bar {
   flex-direction: column;
   gap: 0.6em;
+  margin-top: 0.6rem;
 }
 #panel-content .facet-filters {
   gap: 0.5em;
