@@ -128,6 +128,20 @@ add_task(async function test_ReviewAnchors() {
     is(element?.querySelector(`:scope > .${head} > a.tr-hash`)?.getAttribute("href"), `#${element?.id}`,
        `and so does a .${part}'s heading`);
   }
+  // (A patch's heading's, as it starts at the page's margin, is right after
+  // its "Patch N of M", in its line, faintly shown until it's hovered over.)
+  const patch = doc().querySelector(".tr-patch");
+  const patchAnchor = patch?.querySelector(":scope > .tr-patch-head > a.tr-hash");
+  is(patchAnchor?.getAttribute("href"), `#${patch?.id}`, "A patch's heading has a link to the patch");
+  const number = patchAnchor?.previousElementSibling;
+  is(number?.className, "tr-patch-n", "after its number");
+  const numberAt = number.getBoundingClientRect();
+  const patchAt = patchAnchor.getBoundingClientRect();
+  ok(patchAt.left >= numberAt.right && patchAt.left - numberAt.right < 20 &&
+     Math.abs(patchAt.top - numberAt.top) < numberAt.height,
+     `beside it (${patchAt.left} after ${numberAt.right})`);
+  const opacity = parseFloat(frame.contentWindow.getComputedStyle(patchAnchor).opacity);
+  ok(opacity > 0 && opacity < 1, `faintly shown (${opacity})`);
   // (A folded hunk's heading is its definition's.)
   const folded = doc().querySelector(".tr-hunk-folded");
   const def = folded?.closest(".tr-def");

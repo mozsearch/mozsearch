@@ -9508,22 +9508,19 @@ mark.tr-indent-added {
   text-decoration: none;
 }
 
-/* (A patch's and a group's, which start at the page's margin, at their
-   line's right end; see try_review.rs's `end_anchor_html`.  Faintly shown
-   even when not hovered over (asuth, 2026-12-15: "Didn't we intend to add "#"
-   anchor affordances for patches and groups?  I'm not finding that"), as
-   there are a few of them; the definitions' and hunks' only on hover, as
-   there are hundreds.) */
-.tr-hash.tr-hash-end {
-  right: 0.5em;
-  top: 50%;
-  transform: translateY(-50%);
-  padding: 0 0.3em;
-  background: var(--page-background);
+/* (A patch's and a group's, which start at the page's margin, right after
+   their "Patch N of M" or "Group N of M", in their line, rather than at its
+   right end, far from the rest on a wide window (asuth, 2026-12-16: "Having
+   them on the far right of the screen doesn't really work."); see
+   try_review.rs's `label_anchor_html`.  Faintly shown even when not hovered
+   over (asuth, 2026-12-15: "Didn't we intend to add "#" anchor affordances for
+   patches and groups?  I'm not finding that"), as there are a few of them;
+   the definitions' and hunks' only on hover, as there are hundreds.) */
+.tr-hash.tr-hash-label {
+  position: static;
+  transform: none;
+  padding: 0;
   opacity: 0.4;
-}
-.tr-group-head {
-  position: relative;
 }
 
 .tr-hunk-head:hover > .tr-hash,

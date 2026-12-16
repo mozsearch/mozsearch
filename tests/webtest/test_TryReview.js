@@ -348,7 +348,12 @@ add_task(async function test_TryReviewPatches() {
   is(doc().querySelectorAll(".tr-patch").length, 2, "It has both patches");
   const heads = [...doc().querySelectorAll(".tr-group-head")].map(h => h.textContent);
   is(heads.length, 2, "in two groups");
-  ok(heads[0].startsWith("Group 1 of 2: patch 1"), "each saying its patches");
+  ok(heads[0].startsWith("Group 1 of 2 # patch 1"), `each saying its patches (${heads[0]})`);
+  // (Its link, after its "Group N of M", faintly shown until it's hovered
+  // over; as a patch's is; see test_ReviewAnchors.)
+  const groupAnchor = doc().querySelector(".tr-group-head > a.tr-hash");
+  is(groupAnchor?.previousElementSibling?.className, "tr-group-n", "with its link after its number");
+  is(groupAnchor?.getAttribute("href"), "#tr-group-1", "to the group");
 
   const link = doc().querySelector(".breadcrumbs .tr-crumb-patch-link");
   is(link?.textContent, "Patch 1 of 2", "The breadcrumbs have the patch scrolled to");

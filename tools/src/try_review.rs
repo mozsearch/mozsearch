@@ -6696,11 +6696,14 @@ fn element_id(part: &str, section: Section) -> String {
 /// or to go to it, a history entry, after which the page's URL is the
 /// link's (for Back and Forward, or to copy it from the URL bar).
 /// `anchor_html`'s link, for a heading without room on its left (a patch's
-/// or a group's, which start at the page's margin): at its line's right end
-/// (see mozsearch.css's `.tr-hash-end`).
-fn end_anchor_html(element: &str, what: &str) -> String {
+/// or a group's, which start at the page's margin): right after its label
+/// ("Patch 2 of 5 #", "Group 1 of 3 #"), in its line (see mozsearch.css's
+/// `.tr-hash-label`), rather than at its line's right end, where, on a wide
+/// window, it was far from the rest (asuth, 2026-12-16: "Having them on the
+/// far right of the screen doesn't really work.").
+fn label_anchor_html(element: &str, what: &str) -> String {
     format!(
-        r##"<a class="tr-hash tr-hash-end" href="#{element}" title="A link to this {what}" aria-label="Link to this {what}">#</a>"##,
+        r##"<a class="tr-hash tr-hash-label" href="#{element}" title="A link to this {what}" aria-label="Link to this {what}">#</a>"##,
         element = escape(element),
         what = what,
     )
@@ -9756,8 +9759,8 @@ fn patch_html(tree: &str, view: &ReviewView, i: usize) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     html.push_str(&format!(
-        r#"<section class="tr-patch{backout}" id="tr-patch-{n}" data-part="{id}"{phab}><h3 class="tr-patch-head">{strip} <span class="tr-patch-n">Patch {n} of {count}</span> <a class="tr-patch-rev" href="/{tree}/commit/{rev}">{short}</a> <span class="tr-patch-summary">{summary}</span><span class="tr-patch-meta">{author}{refs}</span>{anchor}</h3>"#,
-        anchor = end_anchor_html(&format!("tr-patch-{}", i + 1), "patch"),
+        r#"<section class="tr-patch{backout}" id="tr-patch-{n}" data-part="{id}"{phab}><h3 class="tr-patch-head">{strip} <span class="tr-patch-n">Patch {n} of {count}</span> {anchor} <a class="tr-patch-rev" href="/{tree}/commit/{rev}">{short}</a> <span class="tr-patch-summary">{summary}</span><span class="tr-patch-meta">{author}{refs}</span></h3>"#,
+        anchor = label_anchor_html(&format!("tr-patch-{}", i + 1), "patch"),
         backout = if patch.backout { " tr-backout" } else { "" },
         phab = patch
             .phab
@@ -10006,8 +10009,8 @@ fn group_head_html(view: &ReviewView, g: usize) -> String {
         ),
     };
     format!(
-        r#"<div class="tr-group-head"><span class="tr-group-n">Group {n} of {count}</span>: {patches}{shared}{honorary}{anchor}</div>"#,
-        anchor = end_anchor_html(&format!("tr-group-{}", g + 1), "group"),
+        r#"<div class="tr-group-head"><span class="tr-group-n">Group {n} of {count}</span> {anchor} {patches}{shared}{honorary}</div>"#,
+        anchor = label_anchor_html(&format!("tr-group-{}", g + 1), "group"),
         n = g + 1,
         count = view.groups.len(),
         patches = numbers(&group.patches),
@@ -11539,7 +11542,8 @@ Binary files img.png and img.png differ
             r#"<span class="tr-evolutions-head">Commit message</span><div class="tr-patch-message">No changes to file contents are made &lt;b&gt;</div>"#
         ));
         assert!(
-            html.contains(r##"<a class="tr-hash tr-hash-end" href="#tr-patch-1" title="A link to this patch""##),
+            html.contains(r##"</span> <a class="tr-hash tr-hash-label" href="#tr-patch-1" title="A link to this patch""##)
+                && html.contains(r#"<span class="tr-patch-n">Patch 1 of "#),
             "{}",
             html
         );
