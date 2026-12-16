@@ -807,12 +807,22 @@ var TryReview = new (class TryReview {
   // in"/"Removed in" groups of a line a later patch changes (`data-later`),
   // with its rows there and in the later patch's hunk (its key there,
   // `data-later-line`), and what they became there (the rows with their
-  // words in the group); and from those rows, the line they were.
+  // words in the group); and from those rows, the line they were.  And a
+  // "Removed in"/"Changed in" group, hovered over elsewhere than on its rows
+  // (ex: its heading, all an "as shown above" one has), lights its hunk's
+  // lines it's of (`data-later`) and their counterparts on the other side, as
+  // hovering over them does (asuth, 2026-12-16, of bug 1416384's
+  // #tr-71c68edb1179, whose patch 8's group comes before patch 10's, though
+  // patch 10's lines come before patch 8's: "activate the gray line
+  // backgrounds for the affected lines like we do when the lines are
+  // directly hovered (and then also the other column's corresponding
+  // lines)"); and so does a "Moved from" group, its hunk's moved lines.
   addLineHover() {
     let index = null;
     let laterIndex = null;
-    // (The row hovered over, and the rows lit with it.)
+    // (The row hovered over, or group, and the rows lit with it.)
     let hovered = null;
+    let hoveredGroup = null;
     let shown = [];
     let lit = [];
     let ribbon = null;
@@ -847,6 +857,7 @@ var TryReview = new (class TryReview {
       }
       shown = [];
       hovered = null;
+      hoveredGroup = null;
       for (const [element, className] of lit) {
         element.classList.remove(className);
       }
@@ -854,10 +865,63 @@ var TryReview = new (class TryReview {
       ribbon?.remove();
       ribbon = null;
     };
+    // (A row's counterparts on the other side of its hunk: its kept line's
+    // rows there, or the rows with its words.)
+    const counterparts = row => {
+      const pair = row.closest(".then-now");
+      if (!pair) {
+        return [];
+      }
+      if (row.dataset.pair) {
+        return rowsOf(row.dataset.pair);
+      }
+      if (row.dataset.pairBlock) {
+        const column = row.closest(".then-code, .now-code");
+        const other = [...pair.children].find(child =>
+          child !== column && child.matches(".then-code, .now-code"));
+        return other ? this.pairRows(row, other, rowsOf) : [];
+      }
+      return [];
+    };
+    // (A group's hunk's lines it's of, outside its groups: a later change's,
+    // by their `data-later` indices, or a move's, by its index.)
+    const groupRows = group => {
+      const hunk = group.closest(".tr-hunk");
+      if (!hunk) {
+        return [];
+      }
+      const selectors = group.matches(".tr-later-group")
+        ? (group.dataset.later ?? "").split(" ").filter(Boolean)
+            .map(index => `.tr-line[data-later="${CSS.escape(index)}"]`)
+        : group.dataset.movedGroup !== undefined
+          ? [`.tr-line[data-moved="${CSS.escape(group.dataset.movedGroup)}"]`]
+          : [];
+      if (!selectors.length) {
+        return [];
+      }
+      return [...hunk.querySelectorAll(selectors.join(", "))]
+        .filter(row => !row.closest(".tr-later-groups, .tr-moved-groups"));
+    };
     this.root.addEventListener("mouseover", event => {
       const row = event.target.closest?.(".tr-line[data-line]");
       if (!row) {
+        const group = event.target.closest?.(".tr-later-group, .tr-moved-group");
+        if (!group) {
+          clear();
+          return;
+        }
+        if (group === hoveredGroup) {
+          return;
+        }
         clear();
+        hoveredGroup = group;
+        for (const mine of groupRows(group)) {
+          for (const other of [...rowsOf(mine.dataset.line, mine), ...counterparts(mine)]) {
+            if (!other.classList.contains("tr-hover")) {
+              light(other, "tr-hover");
+            }
+          }
+        }
         return;
       }
       // (Its line's other rows light the same, but its counterparts don't:

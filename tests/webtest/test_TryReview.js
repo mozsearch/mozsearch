@@ -635,6 +635,11 @@ add_task(async function test_TryReviewMovedLines() {
   was.querySelector(".tr-text").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
   ok(doc().querySelector('.tr-file[data-path="user.cpp"] .then-code .tr-line.tr-hover'),
      "whose row in user.cpp's hunk is highlighted with it");
+  // (Hovering over the group's heading lights its hunk's moved lines.)
+  doc().querySelector("#try-review").dispatchEvent(new MouseEvent("mouseleave"));
+  group.querySelector(".tr-moved-head").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  ok(moved.classList.contains("tr-hover"), "Hovering over the group's heading lights its moved lines");
+  doc().querySelector("#try-review").dispatchEvent(new MouseEvent("mouseleave"));
 
   // (And where they moved from, as they were there: marked, a note in their
   // blame popups of where to, and below their hunk, a link to each place.)
@@ -746,6 +751,26 @@ add_task(async function test_TryReviewRemovedFileSummary() {
      `with patch 3's label, and its summary on hover (${label?.title})`);
   ok(added?.querySelector(".now-code .tr-line.tr-later.tr-later-removed"), "and its lines' bars say so");
   ok(!added?.querySelector(".tr-later-group:not(.tr-later-removed)"), "rather than that it changes them");
+
+  // (Hovering over the group, which has no lines of its own, lights the
+  // lines it's of, as hovering over them does; and hovering over one of them
+  // still lights the group; see try-review.js's `addLineHover`.)
+  const root = doc().querySelector("#try-review");
+  const theirs = (removal.dataset.later ?? "").split(" ").filter(Boolean);
+  const removed = [...added.querySelectorAll(".now-code .tr-line.tr-later-removed[data-later]")]
+    .filter(line => theirs.includes(line.dataset.later));
+  ok(removed.length > 0, `The group names its lines (${removal.dataset.later})`);
+  root.dispatchEvent(new MouseEvent("mouseleave"));
+  removal.querySelector(".tr-later-head").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  ok(removed.every(line => line.classList.contains("tr-hover")),
+     `Hovering over the group lights its ${removed.length} lines`);
+  ok(![...added.querySelectorAll(".tr-line.tr-hover")].some(line => !theirs.includes(line.dataset.later ?? "")),
+     "and only those");
+  root.dispatchEvent(new MouseEvent("mouseleave"));
+  ok(!removed.some(line => line.classList.contains("tr-hover")), "until the mouse leaves");
+  removed[0].querySelector(".tr-text").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  ok(removal.classList.contains("tr-group-lit"), "Hovering over one of the lines lights the group");
+  root.dispatchEvent(new MouseEvent("mouseleave"));
 });
 
 // (Hunks whose lines are one after the other, with other parts of the page
