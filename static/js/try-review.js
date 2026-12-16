@@ -1519,8 +1519,10 @@ var TryReview = new (class TryReview {
 
   // A patch's button hiding its rename-only hunks (see the tools'
   // `renames_only_html`): it leaves out their renames' values of the
-  // Rename-only hunks facet (see `view_facets`), or shows them again, if
-  // they're all left out (or values they're in are, ex: all classes').
+  // Rename-only hunks facet (see `view_facets`), or a kind of renames' value
+  // if they're all of its renames (ex: "Classes and namespaces"), as a
+  // shift-click of it does; or shows them again, if they're all left out
+  // (or values they're in are), keeping the kind's others left out.
   addRenameToggles() {
     this.root.addEventListener("click", event => {
       const button = event.target.closest(".tr-renames-toggle");
@@ -1528,20 +1530,40 @@ var TryReview = new (class TryReview {
         return;
       }
       const values = JSON.parse(button.dataset.renames);
-      const hide = !values.every(value => this.renameHidden(value));
-      for (const value of values) {
-        if (hide) {
-          ResultFacets.setExcluded("rename", value, true);
-          continue;
-        }
-        // (And the values it's in, ex: its kind's.)
-        const parts = value.split("/");
-        for (let i = 1; i <= parts.length; i++) {
-          const at = parts.slice(0, i).join("/");
-          if (ResultFacets.isExcluded("rename", at)) {
-            ResultFacets.setExcluded("rename", at, false);
+      const all = [...document.querySelectorAll('.facet[data-facet="rename"] .facet-value')]
+        .map(value => value.dataset.value);
+      const kindOf = value => value.split("/")[0];
+      const kinds = new Set(values.map(kindOf));
+      const facets = window.ResultFacets;
+      if (!values.every(value => this.renameHidden(value))) {
+        for (const kind of kinds) {
+          const theirs = all.filter(value => value.startsWith(`${kind}/`));
+          const mine = values.filter(value => kindOf(value) == kind);
+          if (theirs.length && theirs.every(value => mine.includes(value))) {
+            for (const value of theirs) {
+              facets.setExcluded("rename", value, false);
+            }
+            facets.setExcluded("rename", kind, true);
+          } else {
+            for (const value of mine) {
+              facets.setExcluded("rename", value, true);
+            }
           }
         }
+        return;
+      }
+      for (const kind of kinds) {
+        if (facets.isExcluded("rename", kind)) {
+          facets.setExcluded("rename", kind, false);
+          for (const other of all) {
+            if (other.startsWith(`${kind}/`) && !values.includes(other)) {
+              facets.setExcluded("rename", other, true);
+            }
+          }
+        }
+      }
+      for (const value of values) {
+        facets.setExcluded("rename", value, false);
       }
     });
     this.updateRenameToggles();

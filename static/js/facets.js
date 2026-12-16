@@ -47,15 +47,19 @@
  * files) if all of those are; a value with some members left out is "mixed",
  * which a click shows all of.
  *
- * A facet of checkboxes can be of the items' parts (`data-parts`, ex: a
- * review's Rename-only hunks facet, whose values are its files' hunks'; see
+ * A facet can be of the items' parts (`data-parts`, ex: a review's
+ * Rename-only hunks facet, whose values are its files' hunks'; see
  * `try_review::view_facets`), which are items in them: its counts are of
  * parts, rather than of paths, and a part is left out only once all of its
  * deepest values are (themselves, or a value they're in, by their "/"-
  * separated paths), ex: a hunk renaming two names, once both of its renames
  * are.  An item with parts (`data-hide-empty`, ex: a review's file, whose
- * hunks are its parts) is hidden once all of them are, and only counts for a
- * facet's value if some of them would show.
+ * hunks are its parts) isn't itself in such a facet's values: it's hidden
+ * once all of its parts are (or, with none, while such a facet has values
+ * selected), and only counts for a facet's value if some of them would
+ * show.  Such a facet's value shows as left out if all of the values in it
+ * are (or values they're in), and as partly left out if some are; leaving
+ * it out, or showing it, does so for the values in it too.
  *
  * The selections, the left out values and members, the grouping and the
  * sorting go in the URL's query (`facet-KEY=VALUE` and `-facet-KEY=VALUE`, as
@@ -105,9 +109,11 @@
       element,
       facets,
       members,
-      // (The items of symbols' results in it, and its parts.)
+      // (The items of symbols' results in it, and its parts, and whether
+      // it's their container, which they decide; see above.)
       inner: [],
       parts: [],
+      container: element.hasAttribute("data-hide-empty"),
       groups: JSON.parse(element.dataset.groups || "{}"),
       path: element.dataset.path || outer?.dataset.path || "",
       size: Number(element.dataset.size || 0),
@@ -242,13 +248,17 @@
 
   function matches(item, exceptFacet) {
     for (const [facet, values] of selected) {
+      // (A facet of parts' choices are its containers' parts'.)
+      if (partFacets.has(facet) && item.container) {
+        continue;
+      }
       if (facet != exceptFacet && values.size &&
           !(item.facets[facet] || []).some(value => values.has(value))) {
         return false;
       }
     }
     for (const [facet, values] of excluded) {
-      if (facet == exceptFacet || !values.size) {
+      if (facet == exceptFacet || !values.size || (partFacets.has(facet) && item.container)) {
         continue;
       }
       const its = item.facets[facet] || [];
@@ -268,10 +278,47 @@
   }
 
   // Whether an item would show but for a facet's choices: an item with parts
-  // only if some of them would.
+  // only if some of them would (and a container without any not while a
+  // facet of parts has values selected).
   function countable(item, exceptFacet) {
-    return matches(item, exceptFacet) &&
-      (!item.parts.length || item.parts.some(part => matches(part, exceptFacet)));
+    if (!matches(item, exceptFacet)) {
+      return false;
+    }
+    if (item.parts.length) {
+      return item.parts.some(part => matches(part, exceptFacet));
+    }
+    return !item.container || !partsSelected(exceptFacet);
+  }
+
+  // Whether a facet of parts (but `exceptFacet`) has values selected.
+  function partsSelected(exceptFacet) {
+    return [...partFacets].some(facet => facet != exceptFacet && selected.get(facet)?.size);
+  }
+
+  // A facet of parts' value's values in it (by their "/"-separated paths),
+  // of its buttons.
+  function valuesIn(facet, value) {
+    return buttons
+      .filter(b => b.facet == facet && b.value.startsWith(`${value}/`))
+      .map(b => b.value);
+  }
+
+  // Whether a facet of parts' value is left out, or a value it's in.
+  function partValueLeftOut(facet, value) {
+    const left = excluded.get(facet);
+    return !!left && [...left].some(out => value == out || value.startsWith(`${out}/`));
+  }
+
+  // A facet of parts' value's state: "left" (it's left out, or a value it's
+  // in is, or all of the values in it are), "partly" (some of those are),
+  // or "".
+  function partValueState(facet, value) {
+    if (partValueLeftOut(facet, value)) {
+      return "left";
+    }
+    const inner = valuesIn(facet, value).filter(v => !valuesIn(facet, v).length);
+    const out = inner.filter(v => partValueLeftOut(facet, v)).length;
+    return !inner.length || !out ? "" : out == inner.length ? "left" : "partly";
   }
 
   // A value's click: selecting it, or unselecting it if it's selected (or
@@ -287,6 +334,32 @@
         left.add(value);
       }
       showMembers(facet, value);
+      return;
+    }
+    // (A facet of parts' value: left out with the values in it, or shown
+    // with them, if it shows as left out; see `partValueState`.)
+    if (shift && partFacets.has(facet)) {
+      included.delete(value);
+      const leftOut = partValueState(facet, value) == "left";
+      for (const v of [value, ...valuesIn(facet, value)]) {
+        left.delete(v);
+      }
+      if (!leftOut) {
+        left.add(value);
+      } else {
+        // (And if a value it's in is left out, the others in that value stay
+        // left out.)
+        for (const out of [...left]) {
+          if (value.startsWith(`${out}/`)) {
+            left.delete(out);
+            for (const v of valuesIn(facet, out)) {
+              if (v != value && !v.startsWith(`${value}/`) && !value.startsWith(`${v}/`) && !valuesIn(facet, v).length) {
+                left.add(v);
+              }
+            }
+          }
+        }
+      }
       return;
     }
     if (shift) {
@@ -306,10 +379,13 @@
       item.element.hidden = !matches(item) || membersHidden(item);
     }
     // (Items of symbols' results hide the items containing them, if they're
-    // all hidden, as parts do.)
+    // all hidden, as parts do; and a container without parts is hidden while
+    // a facet of parts has values selected.)
+    const partSelection = partsSelected(null);
     for (const item of items) {
       if ((item.inner.length && item.inner.every(inner => inner.element.hidden)) ||
-          (item.parts.length && item.parts.every(part => part.element.hidden))) {
+          (item.parts.length && item.parts.every(part => part.element.hidden)) ||
+          (item.container && !item.parts.length && partSelection)) {
         item.element.hidden = true;
       }
     }
@@ -319,8 +395,10 @@
       const n = partFacets.has(facet) ? counted.length : paths(counted);
       count.textContent = n;
       button.classList.toggle("facet-empty", n == 0);
-      const left = excluded.get(facet)?.has(value);
+      const partState = partFacets.has(facet) ? partValueState(facet, value) : "";
+      const left = excluded.get(facet)?.has(value) || partState == "left";
       button.classList.toggle("facet-excluded", !!left);
+      button.classList.toggle("facet-partly-excluded", partState == "partly");
       if (toggles.has(facet)) {
         const mixed = valueState(facet, value) == "mixed";
         button.classList.toggle("facet-mixed", mixed);

@@ -4632,6 +4632,12 @@ html:not(.lens-changes) .query-recency {
   text-decoration: line-through;
   opacity: 0.75;
 }
+/* A facet of parts' value with some of the values in it left out (see
+   facets.js's `partValueState`): with a dashed border. */
+.facet-value.facet-partly-excluded {
+  border-style: dashed;
+  border-color: currentColor;
+}
 /* A checkbox value with some of its symbols' results left out (see
    facets.js's members): highlighted, with a dashed border. */
 .facet-value.facet-mixed,

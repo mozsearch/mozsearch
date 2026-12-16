@@ -5956,7 +5956,10 @@ pub fn view_facets(view: &ReviewView) -> Value {
         let mut values = views(renames, true);
         values.sort_by_key(|value| value.value != "scope");
         let mut view = FacetView::new("rename", "Rename-only hunks".to_string(), values);
-        view.toggles = true;
+        // (As the other facets are: a click shows only those hunks, a
+        // shift-click leaves them out; not checkboxes, whose shown values
+        // look selected; asuth, 2026-12-16: "why do the rename-only hunks
+        // start out with a yellow highlight while no others do?")
         view.parts = true;
         facets.push(view);
     }
@@ -9153,18 +9156,25 @@ fn renames_only_html(view: &ReviewView, i: usize) -> String {
         .iter()
         .flat_map(|(_, _, files)| files.iter().copied())
         .collect();
+    // (Each rename, and in how many of the hunks, with their units; asuth,
+    // 2026-12-16: "there should be units making it clear what's going on".)
     let renames: Vec<String> = by
         .iter()
         .map(|(rename, n, _)| {
             format!(
-                "{} <code>{}</code> to <code>{}</code>{}",
-                thousands(*n as u32),
+                "<code>{}</code> to <code>{}</code>{}{}",
                 escape(&rename.from),
                 escape(&rename.to),
                 if rename.scope {
                     " (a class or namespace)"
                 } else {
                     ""
+                },
+                // (One rename is all of them's.)
+                match (*n, by.len()) {
+                    (_, 1) => String::new(),
+                    (1, _) => " in 1 of them".to_string(),
+                    (n, _) => format!(" in {} of them", thousands(n as u32)),
                 }
             )
         })
@@ -9271,24 +9281,34 @@ fn renames_only_html(view: &ReviewView, i: usize) -> String {
         })
         .filter(|(_, n)| *n > 0)
         .collect();
+    // (What it hides, with units: these hunks, and the others' like them.)
+    let hunks_text = |n: usize| match n {
+        1 => "1 more hunk".to_string(),
+        n => format!("{} more hunks", thousands(n as u32)),
+    };
     let also = match others.as_slice() {
         [] => String::new(),
-        [(j, n)] => format!(" (and {} in patch {})", thousands(*n as u32), j + 1),
+        [(j, n)] => format!(" (and {} in patch {})", hunks_text(*n), j + 1),
         _ => format!(
-            " (and {} in patches {})",
-            thousands(others.iter().map(|(_, n)| *n as u32).sum()),
+            " (and {}: {})",
+            hunks_text(others.iter().map(|(_, n)| *n).sum()),
             and_list(
                 &others
                     .iter()
-                    .map(|(j, _)| (j + 1).to_string())
+                    .map(|(j, n)| format!("{} in patch {}", thousands(*n as u32), j + 1))
                     .collect::<Vec<_>>()
             )
         ),
     };
+    let these = match only {
+        1 => "this hunk".to_string(),
+        n => format!("these {} hunks", thousands(n as u32)),
+    };
     format!(
-        r#"<p class="tr-renames-only">{} <button type="button" class="tr-renames-toggle" data-renames="{}" data-hide="Hide these hunks{also}" data-show="Show these hunks{also}" hidden>Hide these hunks{also}</button></p>"#,
-        html,
-        escape(&serde_json::to_string(&values).unwrap_or_default()),
+        r#"<p class="tr-renames-only">{html} <button type="button" class="tr-renames-toggle" data-renames="{values}" data-hide="Hide {these}{also}" data-show="Show {these}{also}" hidden>Hide {these}{also}</button></p>"#,
+        html = html,
+        values = escape(&serde_json::to_string(&values).unwrap_or_default()),
+        these = these,
         also = escape(&also)
     )
 }
@@ -14640,9 +14660,11 @@ Binary files img.png and img.png differ
             .find(|facet| facet["key"] == "rename")
             .unwrap();
         assert_eq!(facet["label"], "Rename-only hunks");
+        // (Not checkboxes, whose shown values look selected: as the other
+        // facets are.)
         assert_eq!(
             (facet["toggles"].clone(), facet["parts"].clone()),
-            (json!(true), json!(true))
+            (json!(false), json!(true))
         );
         let shape: Vec<(String, u64, Vec<(String, u64)>)> = facet["values"]
             .as_array()
@@ -14708,7 +14730,7 @@ Binary files img.png and img.png differ
         let prose = renames_only_html(&view, 0);
         assert!(
             prose.contains(
-                "1 of its 2 hunks only renames (whitespace aside), in 1 file: 1 <code>nsGlobalWindow</code> to <code>nsGlobalWindowInner</code> (a class or namespace). None of <code>nsGlobalWindow</code> is left in the code of its file right after this patch (2 in comments)."
+                "1 of its 2 hunks only renames (whitespace aside), in 1 file: <code>nsGlobalWindow</code> to <code>nsGlobalWindowInner</code> (a class or namespace). None of <code>nsGlobalWindow</code> is left in the code of its file right after this patch (2 in comments)."
             ) && prose.contains(&format!(
                 r#"data-renames="{}""#,
                 escape(r#"["scope/nsGlobalWindow>nsGlobalWindowInner"]"#)
@@ -14727,7 +14749,7 @@ Binary files img.png and img.png differ
         // (A patch's button says which other patches' hunks only making its
         // renames it hides too: not the first patch's, which has another
         // rename, but a third's only renaming GetFoo.)
-        assert!(prose.contains(r#">Hide these hunks</button>"#), "{}", prose);
+        assert!(prose.contains(r#">Hide this hunk</button>"#), "{}", prose);
         let mut more = view.clone();
         let mut get_only = hunk("h4", &[("-", "GetFoo();"), ("+", "GetBar();")]);
         get_only.renames_only = vec![get.clone()];
@@ -14745,7 +14767,7 @@ Binary files img.png and img.png differ
         });
         let prose = renames_only_html(&more, 1);
         assert!(
-            prose.contains(r#"data-show="Show these hunks (and 1 in patch 3)" hidden>Hide these hunks (and 1 in patch 3)</button>"#),
+            prose.contains(r#"data-show="Show this hunk (and 1 more hunk in patch 3)" hidden>Hide this hunk (and 1 more hunk in patch 3)</button>"#),
             "{}",
             prose
         );
