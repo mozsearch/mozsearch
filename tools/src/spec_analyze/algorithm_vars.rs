@@ -1609,6 +1609,20 @@ fn return_steps(src: &str, atoms: &[Atom]) -> Vec<TypeFrom> {
 /// nodes'; and the HTML Standard's "html-global", its global attributes'.
 const NAMESPACE_FORS: &[&str] = &["tree", "html-global"];
 
+/// The type ReSpec's `|x:Type|` gives a variable (by its name's range), if
+/// it's written so.
+fn respec_var_type(src: &str, range: &Range<usize>) -> Option<String> {
+    if range.is_empty() {
+        return None;
+    }
+    let rest = src.get(range.end..)?.strip_prefix(':')?;
+    let end = rest.find(['|', '\n'])?;
+    rest[..end]
+        .starts_with(|c: char| !c.is_whitespace())
+        .then(|| rest[..end].trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
 /// The type's identity: its symbol, or else its text.
 fn type_key(var_type: &VarType) -> &str {
     var_type.1.as_deref().unwrap_or(&var_type.0)
@@ -2171,6 +2185,11 @@ pub fn algorithm_vars(
         for (j, atom) in all.iter().enumerate() {
             if let AtomKind::Var(name) = &atom.kind {
                 occurrences.insert(atom.range.start, (atom.range.clone(), name.clone()));
+                // (ReSpec's `|x:Type|`.)
+                if let Some(type_name) = respec_var_type(src, &atom.range) {
+                    let type_sym = known.terms.get(&type_name.to_lowercase()).cloned();
+                    declare_type(&mut typed[index], name, (type_name, type_sym));
+                }
                 // ("|x|'s [=f=]")
                 if word_at(&all, j + 1).is_some_and(|w| matches!(w, "'s" | "’s"))
                     && let Some(Atom {
@@ -2264,6 +2283,14 @@ pub fn algorithm_vars(
         }
         for (p, param) in signature.params.iter_mut().enumerate() {
             param.sym = var_symbol(&context.sym, &param.name);
+            // (ReSpec's `|x:Type|`, ex: the Push API's "The <dfn>getKey</dfn>
+            // <code>(|name:PushEncryptionKeyName|)</code> method steps".)
+            if param.type_pretty.is_empty()
+                && let Some(type_name) = respec_var_type(src, &param.range)
+            {
+                param.type_sym = known.terms.get(&type_name.to_lowercase()).cloned();
+                param.type_pretty = type_name;
+            }
             params[index].entry(param.name.clone()).or_insert(p);
             let starts = declared[index].entry(param.name.clone()).or_default();
             if !member {
@@ -3390,7 +3417,7 @@ mod tests {
     /// arguments.
     #[test]
     fn test_more_forms() {
-        let src = "To <dfn>run</dfn> with the |source| object, an |operation| to perform on a database, and an optional |request|:\n1. Let |p| be [=a new promise=].\n1. Let |r:Response| be |p|.\n";
+        let src = "To <dfn>run</dfn> with the |source| object, an |operation| to perform on a database, and an optional |request:IDBRequest|:\n1. Let |p| be [=a new promise=].\n1. Let |r:Response| be |p|.\n";
         let refs = refs(src);
         let refs = ref_slices(&refs);
         let known = KnownTypes {
@@ -3409,14 +3436,15 @@ mod tests {
             vec![
                 ("source", "", false),
                 ("operation", "", false),
-                ("request", "", true)
+                ("request", "IDBRequest", true)
             ]
         );
+        // (r's own type, `|r:Response|`, rather than p's.)
         assert_eq!(
             types_of(&vars),
             vec![
                 typed("p", "promise", Some("SPEC_webidl_promise")),
-                typed("r", "promise", Some("SPEC_webidl_promise")),
+                typed("r", "Response", None),
             ]
         );
 
