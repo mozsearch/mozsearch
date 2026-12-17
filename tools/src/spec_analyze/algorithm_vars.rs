@@ -682,6 +682,37 @@ fn declarations(atoms: &[Atom]) -> Vec<usize> {
     out
 }
 
+/// The variables a run of step atoms declares with a type: "Let
+/// <var>x</var> be a new <a>Foo</a>" (or without the article; one variable):
+/// each variable's atom's index, and its type's reference's (the one right
+/// after "new"), whose text and symbol are the variable's type, as a
+/// parameter's are its signature's (see `AlgorithmVars::types`).
+fn typed_declarations(atoms: &[Atom]) -> Vec<(usize, usize)> {
+    let word = |j: usize| match atoms.get(j).map(|a| &a.kind) {
+        Some(AtomKind::Word(w)) => Some(w.as_str()),
+        _ => None,
+    };
+    let mut out = vec![];
+    for j in 0..atoms.len() {
+        if word(j) != Some("let")
+            || !matches!(atoms.get(j + 1).map(|a| &a.kind), Some(AtomKind::Var(_)))
+            || word(j + 2) != Some("be")
+        {
+            continue;
+        }
+        let mut k = j + 3;
+        if matches!(word(k), Some("a" | "an")) {
+            k += 1;
+        }
+        if word(k) == Some("new")
+            && matches!(atoms.get(k + 1).map(|a| &a.kind), Some(AtomKind::Link(_)))
+        {
+            out.push((j + 1, k + 1));
+        }
+    }
+    out
+}
+
 /// A variable's occurrence, as a definition or a use of its symbol.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VarRecord {
@@ -711,6 +742,10 @@ pub struct AlgorithmVars {
     /// The references in algorithms' steps which may be calls with
     /// arguments (see `RawCall`).
     pub calls: Vec<RawCall>,
+    /// The types of the variables (by their symbols) which their algorithms'
+    /// steps declare with one (see `typed_declarations`), but parameters:
+    /// their texts (ex: "list") and their references' symbols.
+    pub types: HashMap<String, (String, Option<String>)>,
 }
 
 /// A piece of a call's text after its callee (see `match_call`).
@@ -1044,6 +1079,9 @@ pub fn algorithm_vars(
     let mut occurrences: BTreeMap<usize, (Range<usize>, String)> = BTreeMap::new();
     let mut declared: Vec<HashMap<String, HashSet<usize>>> = vec![HashMap::new(); algorithms.len()];
     let mut params: Vec<HashMap<String, usize>> = vec![HashMap::new(); algorithms.len()];
+    // (And the types its steps declare its variables with.)
+    let mut typed: Vec<HashMap<String, (String, Option<String>)>> =
+        vec![HashMap::new(); algorithms.len()];
     for (index, (range, context)) in algorithms.iter().enumerate() {
         if context.sym.is_empty() {
             continue;
@@ -1101,6 +1139,15 @@ pub fn algorithm_vars(
                     .insert(atom.range.start);
             }
         }
+        for (v, t) in typed_declarations(&all[steps_from..]) {
+            let (var, link) = (&all[steps_from + v], &all[steps_from + t]);
+            if let (AtomKind::Var(name), AtomKind::Link(r)) = (&var.kind, &link.kind) {
+                typed[index].entry(name.clone()).or_insert((
+                    link_text(&src[link.range.clone()]),
+                    Some(refs[*r].1.to_string()),
+                ));
+            }
+        }
         if !signature.params.is_empty() {
             out.signatures.insert(index, signature);
         }
@@ -1147,6 +1194,11 @@ pub fn algorithm_vars(
         }
         let sym = var_symbol(&algorithms[algorithm].1.sym, &name);
         let param = params[algorithm].get(&name).copied();
+        if param.is_none()
+            && let Some(typed) = typed[algorithm].get(&name)
+        {
+            out.types.insert(sym.clone(), typed.clone());
+        }
         for (range, def) in uses {
             out.records.push(VarRecord {
                 range,
@@ -1228,11 +1280,18 @@ pub fn var_pendings(
                 .param
                 .and_then(|p| vars.signatures.get(&record.algorithm)?.params.get(p));
             let mut pretty = format!("{} {}/{}", shortname, algorithm.name, record.name);
+            // (A variable's type is its parameter's, or else its declaration's.)
+            let var_type = match param {
+                Some(_) => None,
+                None => vars.types.get(&record.sym),
+            };
             if let Some(param) = param.filter(|p| !p.type_pretty.is_empty()) {
                 pretty.push_str(&format!(" ({})", param.type_pretty));
+            } else if let Some((type_pretty, _)) = var_type {
+                pretty.push_str(&format!(" ({})", type_pretty));
             }
             let structured = (record.def && structured_done.insert(record.sym.as_str()))
-                .then(|| structured_fields(record, param, &algorithm.sym));
+                .then(|| structured_fields(record, param, var_type, &algorithm.sym));
             VarPending {
                 range: record.range.clone(),
                 def: record.def,
@@ -1252,11 +1311,14 @@ pub fn var_pendings(
 /// A variable's structured record's fields, but for those every spec
 /// definition has (see `spec_structured`): its kind (`specParameter` or
 /// `specVariable`), its algorithm (`parentsym`), and for a parameter, its type
-/// (`type`, `typesym`), `default`, and whether it's `optional`; and for one
-/// its algorithm doesn't declare, `undeclared`.
+/// (`type`, `typesym`), `default`, and whether it's `optional`; for a
+/// variable its steps declare with a type (`var_type`; see
+/// `typed_declarations`), that type; and for one its algorithm doesn't
+/// declare, `undeclared`.
 fn structured_fields(
     record: &VarRecord,
     param: Option<&Param>,
+    var_type: Option<&(String, Option<String>)>,
     algorithm_sym: &str,
 ) -> serde_json::Map<String, serde_json::Value> {
     let mut fields = serde_json::Map::new();
@@ -1279,6 +1341,12 @@ fn structured_fields(
         }
         if param.optional {
             fields.insert("optional".into(), true.into());
+        }
+    }
+    if let Some((type_pretty, type_sym)) = var_type {
+        fields.insert("type".into(), type_pretty.clone().into());
+        if let Some(type_sym) = type_sym {
+            fields.insert("typesym".into(), type_sym.clone().into());
         }
     }
     if !record.declared {
@@ -1486,6 +1554,52 @@ mod tests {
         assert_eq!(vars.undeclared, 1);
         assert_eq!(vars.records[0].sym, "SPECVAR_x_conv@@modifier");
         assert_eq!(vars.records[0].param, Some(0));
+    }
+
+    /// A variable declared as "a new" something (a reference) has that
+    /// type, in its structured record and its pretty name, as a parameter
+    /// has its signature's; but not one declared otherwise, nor a parameter.
+    #[test]
+    fn test_typed_declarations() {
+        let src = "To <dfn>gather</dfn> given |input| (a [=string=]):\n1. Let |items| be a new [=list=].\n1. Let |seen| be new [=ordered set=] whose items are strings.\n1. Let |result| be the empty string.\n1. Let |copy| be a new copy of |items|.\n1. Append |input| to |items|.\n";
+        let refs = refs(src);
+        let refs: Vec<(Range<usize>, &str)> =
+            refs.iter().map(|(r, s)| (r.clone(), s.as_str())).collect();
+        let algorithms = [(0..src.len(), context("SPEC_x_gather", "gather"))];
+        let vars = algorithm_vars(src, true, &algorithms, &refs);
+        let mut types: Vec<(&str, &str, Option<&str>)> = vars
+            .types
+            .iter()
+            .map(|(sym, (text, type_sym))| (sym.as_str(), text.as_str(), type_sym.as_deref()))
+            .collect();
+        types.sort();
+        assert_eq!(
+            types,
+            vec![
+                ("SPECVAR_x_gather@@items", "list", Some("SPEC_x_list")),
+                (
+                    "SPECVAR_x_gather@@seen",
+                    "ordered set",
+                    Some("SPEC_x_ordered set")
+                ),
+            ]
+        );
+        let pendings = var_pendings(&vars, &algorithms, "x");
+        let items = pendings
+            .iter()
+            .find(|p| p.sym == "SPECVAR_x_gather@@items" && p.def)
+            .unwrap();
+        assert_eq!(items.pretty, "x gather/items (list)");
+        let fields = items.structured.as_ref().unwrap();
+        assert_eq!(fields["kind"], "specVariable");
+        assert_eq!(fields["type"], "list");
+        assert_eq!(fields["typesym"], "SPEC_x_list");
+        let copy = pendings
+            .iter()
+            .find(|p| p.sym == "SPECVAR_x_gather@@copy" && p.def)
+            .unwrap();
+        assert_eq!(copy.pretty, "x gather/copy");
+        assert!(!copy.structured.as_ref().unwrap().contains_key("type"));
     }
 
     #[test]

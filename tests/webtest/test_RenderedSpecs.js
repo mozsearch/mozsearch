@@ -582,4 +582,10 @@ add_task(async function test_RenderedSpecVariables() {
      `with the algorithms taking poke's widget's type: ${inferred?.textContent.trim()}`);
   ok(inferred?.title.startsWith("Its type, as it's given to example poke/widget"),
      `saying so: ${inferred?.title}`);
+
+  // (A variable its algorithm declares as "a new" something has that type,
+  // by the spec's analysis: assemble's node, "a new node", the DOM's.)
+  const node = frame.contentWindow.SYM_INFO["SPECVAR_example_assemble@@node"]?.meta;
+  is(`${node?.type} ${node?.typesym}`, "node SPEC_dom_concept@2Dnode",
+     "A variable declared as \"a new\" something has that type");
 });

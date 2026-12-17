@@ -490,14 +490,14 @@ input_file: inputs/analysis/specs/wattsi__json
     "loc": "00037:17-21",
     "source": 1,
     "syntax": "def",
-    "pretty": "variable example assemble/node",
+    "pretty": "variable example assemble/node (node)",
     "sym": "SPECVAR_example_assemble@@node"
   },
   {
     "loc": "00037:17-21",
     "target": 1,
     "kind": "def",
-    "pretty": "example assemble/node",
+    "pretty": "example assemble/node (node)",
     "sym": "SPECVAR_example_assemble@@node",
     "context": "assemble step 1",
     "contextsym": "SPEC_example_assemble"
@@ -505,11 +505,13 @@ input_file: inputs/analysis/specs/wattsi__json
   {
     "loc": "00037:17-21",
     "structured": 1,
-    "pretty": "example assemble/node",
+    "pretty": "example assemble/node (node)",
     "sym": "SPECVAR_example_assemble@@node",
     "implKind": "spec",
     "kind": "specVariable",
-    "parentsym": "SPEC_example_assemble"
+    "parentsym": "SPEC_example_assemble",
+    "type": "node",
+    "typesym": "SPEC_dom_concept@2Dnode"
   },
   {
     "loc": "00037:43-47",
