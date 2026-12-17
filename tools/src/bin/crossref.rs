@@ -2241,6 +2241,40 @@ fn process_class_fields(
         }
     }
 
+    // ### Specs' algorithms' return types (their structured records'
+    // `returns`, from their outputs; see `algorithm_vars::signature_returns`)
+    // and definitions' types (ex: a field's, "<dfn for=request>method</dfn>
+    // (a method)"; see `algorithm_vars::field_types`), by their types'
+    // definitions' symbols, for `return-type-sym:` and `field-type-sym:`.
+    for meta in meta_table.values() {
+        if !meta.sym.starts_with("SPEC_") {
+            continue;
+        }
+        let type_sym = |value: Option<&Value>| {
+            value
+                .and_then(|type_sym| type_sym.as_str())
+                .filter(|type_sym| !type_sym.is_empty())
+                .map(ustr)
+        };
+        let returns = meta.extra.get("returns");
+        if let Some(type_sym) = type_sym(returns.and_then(|returns| returns.get("typesym"))) {
+            field_member_use_table
+                .type_returners
+                .entry(type_sym)
+                .or_default()
+                .push(meta.sym);
+        }
+        if meta.kind != "specAlgorithm"
+            && let Some(type_sym) = type_sym(meta.extra.get("typesym"))
+        {
+            field_member_use_table
+                .type_fields
+                .entry(type_sym)
+                .or_default()
+                .push(meta.sym);
+        }
+    }
+
     // ### Functions' parameters' types (see `type_symbols`), and their
     // typesyms, which are exact (a canonical TagDecl's, through a pointer);
     // and specs' algorithms' parameters' typesyms (their types' definitions'

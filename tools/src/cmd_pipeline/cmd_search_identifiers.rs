@@ -98,7 +98,9 @@ impl PipelineCommand for SearchIdentifiersCommand {
                 )
                 .await?
             {
-                if self.args.types_only && !sym.starts_with("T_") {
+                // (Specs' terms are their types, ex: `return-type:job` for
+                // the algorithms returning a job, as their outputs say.)
+                if self.args.types_only && !sym.starts_with("T_") && !sym.starts_with("SPEC_") {
                     continue;
                 }
 

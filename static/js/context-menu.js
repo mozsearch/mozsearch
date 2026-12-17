@@ -2032,8 +2032,11 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
           }));
         }
         if (symInfo.return_type_uses > 0) {
+          // (A spec's type's are algorithms, whose outputs say so; see
+          // algorithm_vars.rs's `IoLists`.)
+          const returners = sym.startsWith("SPEC_") ? "Algorithms" : "Functions";
           jumpMenuItems.push(new MenuItem({
-            html: this.fmt("Functions returning <strong>_</strong>", symInfo.pretty) +
+            html: this.fmt(`${returners} returning <strong>_</strong>`, symInfo.pretty) +
               ` (${symInfo.return_type_uses})`,
             href: queryUrl(tree, `return-type-sym:${sym}`),
             icon: "search",

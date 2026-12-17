@@ -1,0 +1,44 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(frb).unwrap()"
+input_file: inputs/web/query/execution/field-type/query__field_type__gadget__json
+---
+{
+  "path_kind_results": [
+    {
+      "path_kind": "normal",
+      "file_names": [],
+      "kind_groups": [
+        {
+          "kind": "Definitions",
+          "pretty": "examplebs job/gadget",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "specs/example.bs",
+              "line_spans": [
+                {
+                  "key_line": 58,
+                  "line_range": [
+                    58,
+                    58
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-58\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"58\"></div>\n  <code role=\"cell\" class=\"source-line\">A &lt;dfn><span class=\"syn_def\" data-symbols=\"SPEC_examplebs_job\" data-confidences=\"[&quot;concrete&quot;]\">job</span>&lt;/dfn> has a &lt;dfn for=job><span class=\"syn_def\" data-symbols=\"SPEC_examplebs_job@2Dgadget\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">gadget</mark></span>&lt;/dfn> (a <span data-symbols=\"SPEC_examplebs_gadget\" data-confidences=\"[&quot;concrete&quot;]\">{{Gadget}}</span>).\n</code>\n</div>\n",
+                  "context": "Jobs",
+                  "contextsym": "SPEC_examplebs_jobs",
+                  "hits": [
+                    [
+                      36,
+                      42
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "content_type": "text/html"
+}

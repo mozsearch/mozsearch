@@ -165,7 +165,18 @@ pub fn atoms(src: &str, range: Range<usize>, bikeshed: bool, refs: &[Range<usize
                     ..content.start + text.trim_end().len();
                 let name = plain(text);
                 let next = i + open_end + close + "</var>".len();
-                if !name.is_empty() {
+                // (`<var ignore>` is a word, not a variable, ex: a callee's
+                // named argument, "with <var ignore>header_type</var> set to
+                // ...", which Bikeshed doesn't check as one.)
+                let ignore = rest[..open_end]
+                    .split(|c: char| c.is_ascii_whitespace() || c == '=')
+                    .any(|attr| attr.eq_ignore_ascii_case("ignore"));
+                if ignore && !name.is_empty() {
+                    out.push(Atom {
+                        kind: AtomKind::Word(name.to_lowercase()),
+                        range: name_range,
+                    });
+                } else if !name.is_empty() {
                     out.push(Atom {
                         kind: AtomKind::Var(name),
                         range: name_range,
@@ -321,8 +332,78 @@ const PREPOSITIONS: &[&str] = &[
 /// "method steps are to return ...").
 const END_WORDS: &[&str] = &[
     "steps", "is", "are", "returns", "return", "runs", "run", "if", "then", "whose", "means",
-    "must", "should", "which",
+    "must", "should", "which", "let",
 ];
+
+/// Where the paragraph (or list item, or definition) containing `at` starts,
+/// from `from`: after a blank line, or a block's start tag.
+fn paragraph_start(src: &str, from: usize, at: usize) -> usize {
+    let before = &src[from..at];
+    let blank = before.rfind("\n\n").map(|i| from + i + 2);
+    let tag = ["<p", "<li", "<dt", "<dd", "<div"]
+        .iter()
+        .filter_map(|tag| {
+            let start = before.rfind(tag)?;
+            let end = before[start..].find('>')?;
+            Some(from + start + end + 1)
+        })
+        .max();
+    blank.into_iter().chain(tag).max().unwrap_or(from)
+}
+
+/// The parameters an algorithm's intro declares before its definition (ex:
+/// "To check if the <a>environment settings object</a> <var>environment</var>
+/// <dfn>is offline</dfn>", "A <a>header list</a> <var>list</var>
+/// <dfn>contains</dfn> a <a>header name</a> <var>name</var> if ...", "To get
+/// <var>bytes</var> (a byte sequence) <dfn>as a body</dfn>"): its variables
+/// (but possessives'), with the types in parentheses after them, or the
+/// references right before them.
+fn leading_params(src: &str, atoms: &[Atom], refs: &[(Range<usize>, &str)]) -> Vec<Param> {
+    let mut out: Vec<Param> = vec![];
+    for (j, atom) in atoms.iter().enumerate() {
+        let AtomKind::Var(name) = &atom.kind else {
+            continue;
+        };
+        if word_at(atoms, j + 1).is_some_and(|w| w.starts_with(['\'', '’']))
+            || out.iter().any(|p| &p.name == name)
+        {
+            continue;
+        }
+        let mut param = Param {
+            name: name.clone(),
+            range: atom.range.clone(),
+            ..Param::default()
+        };
+        let paren = (atoms.get(j + 1).map(|a| &a.kind) == Some(&AtomKind::Punct('(')))
+            .then(|| matching_paren(atoms, j + 1))
+            .flatten();
+        let ty = match paren {
+            Some(close) => {
+                let inner = &atoms[j + 2..close];
+                let typed = match inner.first().map(|a| &a.kind) {
+                    Some(AtomKind::Link(_)) => true,
+                    Some(AtomKind::Word(w)) => {
+                        matches!(w.as_str(), "a" | "an" | "null" | "either" | "optional")
+                    }
+                    _ => false,
+                };
+                typed.then_some(inner)
+            }
+            None => {
+                (j > 0 && matches!(atoms[j - 1].kind, AtomKind::Link(_))).then(|| &atoms[j - 1..j])
+            }
+        };
+        if let Some(ty) = ty {
+            let (text, sym) = phrase_text(src, ty, refs);
+            let (text, optional) = type_words(&text);
+            param.type_pretty = text;
+            param.type_sym = sym;
+            param.optional = optional;
+        }
+        out.push(param);
+    }
+    out
+}
 
 /// The text of a phrase's atoms, with references as they show (see
 /// `link_text`), and the symbol of its first reference.
@@ -467,6 +548,16 @@ pub fn parse_signature(src: &str, atoms: &[Atom], refs: &[(Range<usize>, &str)])
                 connector = w.clone();
                 phrase.clear();
                 j += 1;
+            }
+            // (A variable which is used, not declared, ends it: a possessive,
+            // or one already declared, ex: an algorithm of one sentence, "To
+            // <dfn>terminate</dfn> <var>controller</var> (a fetch
+            // controller), set <var>controller</var>'s state to ...".)
+            AtomKind::Var(name)
+                if word(j + 1).is_some_and(|w| w.starts_with(['\'', '’']))
+                    || params.iter().any(|p| &p.name == name) =>
+            {
+                break;
             }
             AtomKind::Var(name) => {
                 let mut param = Param {
@@ -645,34 +736,457 @@ fn member_args(name: &str) -> Option<Vec<String>> {
     (!args.is_empty()).then_some(args)
 }
 
-/// The variables a run of step atoms declares: "Let <var>x</var> (and
-/// <var>y</var>) be", "For each <var>x</var> (→ <var>y</var>) of".
-fn declarations(atoms: &[Atom]) -> Vec<usize> {
-    let word = |j: usize| match atoms.get(j).map(|a| &a.kind) {
-        Some(AtomKind::Word(w)) => Some(w.as_str()),
+/// A type: its text, as written but for its article (ex: "list", "null or a
+/// node"), and the symbol of the first term it references, if any.
+pub type VarType = (String, Option<String>);
+
+/// An algorithm's "Input" and "Output" definition lists, the Service Workers
+/// spec's form of signatures, between its heading and its steps:
+///
+/// ```text
+/// : Input
+/// :: |jobType|, a <a>job type</a>
+/// :: |promise|, a <a>promise</a> or null
+/// :: |force|, an optional boolean, false by default
+/// : Output
+/// :: |job|, a <a>job</a>
+/// ```
+#[derive(Debug, Default)]
+struct IoLists {
+    inputs: Vec<Param>,
+    /// Its output's type, if it says one (not "none"), and its variable, if
+    /// it names one (by its name and where it is).
+    output: Option<VarType>,
+    output_var: Option<(String, usize)>,
+}
+
+lazy_static::lazy_static! {
+    /// An algorithm's first step.
+    static ref FIRST_STEP: regex::Regex =
+        regex::Regex::new(r"(?m)^[ \t]*\d+\.[ \t]|<ol\b").unwrap();
+}
+
+/// The parts of a definition list's item (see `IoLists`), split by its commas
+/// (but those in parentheses): its name (a variable, or a word, ex:
+/// "jobQueue, a [=job queue=]"), by its text and range, its type's atoms, and
+/// the rest's (ex: "optional", "false by default").
+fn io_item(src: &str, atoms: &[Atom]) -> (Option<(String, Range<usize>)>, Vec<Atom>, Vec<Atom>) {
+    let mut parts: Vec<Vec<Atom>> = vec![vec![]];
+    let mut depth = 0;
+    for atom in atoms {
+        match atom.kind {
+            AtomKind::Punct('(') => depth += 1,
+            AtomKind::Punct(')') => depth -= 1,
+            AtomKind::Punct(',') if depth == 0 => {
+                parts.push(vec![]);
+                continue;
+            }
+            _ => {}
+        }
+        if let Some(part) = parts.last_mut() {
+            part.push(atom.clone());
+        }
+    }
+    let name = match parts[0].as_slice() {
+        [
+            Atom {
+                kind: AtomKind::Var(name),
+                range,
+            },
+        ] if parts.len() > 1 => Some((name.clone(), range.clone())),
+        [
+            Atom {
+                kind: AtomKind::Word(_),
+                range,
+            },
+        ] if parts.len() > 1 => Some((src[range.clone()].to_string(), range.clone())),
         _ => None,
     };
+    let starts_with_article = |part: &[Atom]| {
+        part.first()
+            .is_some_and(|a| matches!(&a.kind, AtomKind::Word(w) if w == "a" || w == "an"))
+    };
+    let (ty, rest) = if name.is_some() {
+        (1, 2)
+    } else if parts.len() > 1 && starts_with_article(&parts[1]) {
+        // (Ex: "True or false, a boolean".)
+        (1, 2)
+    } else {
+        (0, 1)
+    };
+    let rest: Vec<Atom> = parts.iter().skip(rest).flatten().cloned().collect();
+    (name, parts[ty].clone(), rest)
+}
+
+/// An algorithm's "Input" and "Output" definition lists (see `IoLists`), if
+/// it has them, in `src[range]`, before its steps.
+fn io_lists(
+    src: &str,
+    range: &Range<usize>,
+    bikeshed: bool,
+    ref_ranges: &[Range<usize>],
+    refs: &[(Range<usize>, &str)],
+) -> Option<IoLists> {
+    let text = &src[range.clone()];
+    let head = &text[..FIRST_STEP.find(text).map_or(text.len(), |m| m.start())];
+    let mut out = IoLists::default();
+    let mut section: Option<bool> = None;
+    let mut found = false;
+    let mut offset = range.start;
+    for line in head.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        let trimmed = line.trim();
+        if let Some(item) = trimmed.strip_prefix("::") {
+            let Some(input) = section else {
+                continue;
+            };
+            let item_start = start + line.find("::").unwrap_or(0) + 2;
+            let item_range = item_start..item_start + item.len();
+            let item_atoms = atoms(src, item_range, bikeshed, ref_ranges);
+            let (name, mut ty, rest) = io_item(src, &item_atoms);
+            while ty
+                .last()
+                .is_some_and(|a| matches!(a.kind, AtomKind::Punct('.' | ';')))
+            {
+                ty.pop();
+            }
+            let (type_text, type_sym) = phrase_text(src, &ty, refs);
+            let (type_text, optional) = type_words(&type_text);
+            // (Its type's symbol is its first reference's if the type starts
+            // with it, not if it's a description's, ex: "steps to run on the
+            // [=active worker=]'s event loop".)
+            let leads = ty
+                .iter()
+                .take_while(|a| !matches!(a.kind, AtomKind::Link(_)))
+                .all(|a| {
+                    matches!(&a.kind, AtomKind::Word(w) if matches!(w.as_str(),
+                        "a" | "an" | "the" | "optional" | "null" | "or" | "either"))
+                });
+            let type_sym = type_sym.filter(|_| leads);
+            if input {
+                let Some((name, range)) = name else {
+                    continue;
+                };
+                let rest_text = phrase_text(src, &rest, refs).0;
+                let rest_words: Vec<&str> = rest_text.split_whitespace().collect();
+                // ("false by default", "defaulting to null")
+                let default = if let Some(i) = rest_words.iter().position(|w| *w == "by")
+                    && rest_words.get(i + 1) == Some(&"default")
+                    && i > 0
+                {
+                    Some(rest_words[..i].join(" "))
+                } else {
+                    rest_words
+                        .windows(2)
+                        .position(|w| w == ["defaulting", "to"])
+                        .map(|i| rest_words[i + 2..].join(" "))
+                        .filter(|d| !d.is_empty())
+                };
+                out.inputs.push(Param {
+                    name,
+                    type_pretty: type_text,
+                    type_sym,
+                    default,
+                    optional: optional || rest_words.contains(&"optional"),
+                    range,
+                    ..Param::default()
+                });
+            } else if out.output.is_none() && !type_text.eq_ignore_ascii_case("none") {
+                if let Some((name, range)) = name
+                    && matches!(item_atoms.first().map(|a| &a.kind), Some(AtomKind::Var(_)))
+                {
+                    out.output_var = Some((name, range.start));
+                }
+                if !type_text.is_empty() {
+                    out.output = Some((type_text, type_sym));
+                }
+            }
+        } else if let Some(term) = trimmed.strip_prefix(':') {
+            section = match term.trim().to_lowercase().as_str() {
+                "input" | "inputs" => {
+                    found = true;
+                    Some(true)
+                }
+                "output" | "outputs" => Some(false),
+                _ => None,
+            };
+        } else if !trimmed.is_empty() {
+            section = None;
+        }
+    }
+    found.then_some(out)
+}
+
+/// What a spec says of its terms' types outside its algorithms, for its
+/// algorithms' variables' and parameters' types (see `algorithm_vars`).
+#[derive(Debug, Default)]
+pub struct KnownTypes {
+    /// Definitions' types, by their symbols (see `field_types`), for "Let
+    /// <var>x</var> be <var>y</var>'s <a>f</a>.".
+    pub fields: HashMap<String, VarType>,
+    /// IDL members' arguments, with their WebIDL types, by the members'
+    /// symbols, for their steps' (ex: "The <dfn>match(request,
+    /// options)</dfn> method steps are ...").
+    pub member_args: HashMap<String, Vec<Param>>,
+}
+
+/// The types of the definitions (by their ranges, their contents', or their
+/// elements', and symbols) of `src` which say theirs right after them, in
+/// parentheses, as Infra's form of signatures does a parameter's (ex: "A
+/// <a>request</a> has an associated <dfn for=request>method</dfn> (a
+/// <a>method</a>).", "<dfn>policy container</dfn> (a <span>policy
+/// container</span>)"), with the references in it (`refs`).  (Not IDL's, ex:
+/// "<dfn>postMessage</dfn>(any message)".)
+pub fn field_types(
+    src: &str,
+    bikeshed: bool,
+    defs: &[(Range<usize>, &str)],
+    refs: &[(Range<usize>, &str)],
+) -> HashMap<String, VarType> {
+    let mut refs: Vec<(Range<usize>, &str)> = refs.to_vec();
+    refs.sort_by_key(|(range, _)| (range.start, range.end));
+    let ref_ranges: Vec<Range<usize>> = refs.iter().map(|(range, _)| range.clone()).collect();
+    let mut out = HashMap::new();
+    for (range, sym) in defs {
+        // (After its end tags, and whitespace.)
+        let mut at = range.end;
+        while src[at..].starts_with("</") {
+            match src[at..].find('>') {
+                Some(e) => at += e + 1,
+                None => break,
+            }
+        }
+        // (After whitespace: IDL's has none, ex: "<dfn>foo</dfn>(DOMString
+        // x)".)
+        let rest = &src[at..];
+        let space = rest.len() - rest.trim_start().len();
+        let at = at + space;
+        if space == 0 || !src[at..].starts_with('(') {
+            continue;
+        }
+        let end = src.floor_char_boundary((at + 400).min(src.len()));
+        let paren = atoms(src, at..end, bikeshed, &ref_ranges);
+        let Some(close) = matching_paren(&paren, 0) else {
+            continue;
+        };
+        let inner = &paren[1..close];
+        let typed = match inner.first().map(|a| &a.kind) {
+            Some(AtomKind::Link(_)) => true,
+            Some(AtomKind::Word(w)) => matches!(w.as_str(), "a" | "an" | "null" | "either"),
+            _ => false,
+        };
+        if !typed {
+            continue;
+        }
+        let (text, type_sym) = phrase_text(src, inner, &refs);
+        let (text, _) = type_words(&text);
+        if !text.is_empty() {
+            out.insert(sym.to_string(), (text, type_sym));
+        }
+    }
+    out
+}
+
+/// WebIDL's types which are containers of others, whose arguments' types'
+/// symbols are those of what they contain (ex: `sequence<RequestInfo>`'s
+/// RequestInfo's).
+const IDL_CONTAINERS: &[&str] = &[
+    "sequence",
+    "FrozenArray",
+    "ObservableArray",
+    "record",
+    "Promise",
+];
+
+/// An IDL argument, by where its name is in a block of WebIDL in `src` (which
+/// may be HTML-escaped, ex: `sequence&lt;object&gt;`): its type (the text
+/// before it, back to its operation's "(" or the previous argument's ",",
+/// without its extended attributes and "optional"), whether it's optional,
+/// and its default; with the references in the block (`refs`, by their
+/// ranges, texts and symbols), its type's symbol (the first reference in it,
+/// but for containers', see `IDL_CONTAINERS`).
+pub fn idl_argument(
+    src: &str,
+    name: &str,
+    name_range: Range<usize>,
+    refs: &[(Range<usize>, String, String)],
+) -> Option<Param> {
+    // (Back to its separator, at the same depth.)
+    let before = &src[..name_range.start];
+    let bytes = before.as_bytes();
+    let mut depth = 0i32;
+    let mut start = None;
+    let mut i = bytes.len();
+    while i > 0 {
+        i -= 1;
+        match bytes[i] {
+            b')' | b'>' | b']' => depth += 1,
+            b'<' | b'[' => depth -= 1,
+            b';' if before[..=i].ends_with("&gt;") => depth += 1,
+            b';' if before[..=i].ends_with("&lt;") => depth -= 1,
+            b';' if before[..=i].ends_with("&amp;") => {}
+            b'(' | b',' if depth == 0 => {
+                start = Some(i + 1);
+                break;
+            }
+            b'(' => depth -= 1,
+            // (Another member's end, or its interface's start: not an
+            // argument.)
+            b';' | b'{' | b'}' if depth == 0 => return None,
+            _ => {}
+        }
+        if name_range.start - i > 300 {
+            return None;
+        }
+    }
+    let start = start?;
+    let unescape = |text: &str| {
+        text.replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+    };
+    let mut ty = unescape(&src[start..name_range.start]);
+    // (Without extended attributes, ex: "[EnforceRange] unsigned long".)
+    while let Some(open) = ty.find('[') {
+        let Some(close) = ty[open..].find(']') else {
+            break;
+        };
+        ty.replace_range(open..open + close + 1, "");
+    }
+    let mut ty = ty.split_whitespace().collect::<Vec<_>>().join(" ");
+    let optional = ty.starts_with("optional ");
+    if optional {
+        ty = ty["optional ".len()..].to_string();
+    }
+    if ty.is_empty() {
+        return None;
+    }
+    let in_type: Vec<&(Range<usize>, String, String)> = refs
+        .iter()
+        .filter(|(range, _, _)| range.start >= start && range.end <= name_range.start)
+        .collect();
+    let type_sym = in_type
+        .iter()
+        .find(|(_, text, _)| !IDL_CONTAINERS.contains(&text.as_str()))
+        .or(in_type.first())
+        .map(|(_, _, sym)| sym.clone());
+    // (Its default: "= {}".)
+    let after = &src[name_range.end..];
+    let default = after.trim_start().strip_prefix('=').map(|value| {
+        let end = value.find([',', ')']).unwrap_or(value.len());
+        unescape(value[..end].trim())
+    });
+    Some(Param {
+        name: name.to_string(),
+        type_pretty: ty,
+        type_sym,
+        default: default.filter(|d| !d.is_empty()),
+        optional,
+        ..Param::default()
+    })
+}
+
+/// The word at `atoms[j]`, if it's one.
+fn word_at(atoms: &[Atom], j: usize) -> Option<&str> {
+    match atoms.get(j).map(|a| &a.kind) {
+        Some(AtomKind::Word(w)) => Some(w.as_str()),
+        _ => None,
+    }
+}
+
+/// How many atoms at `atoms[j]` say `phrase` (lowercase words): its words, or
+/// a reference which shows it (ex: `[=list/For each=]`, `<a>queue a
+/// task</a>`).
+fn phrase_at(src: &str, atoms: &[Atom], j: usize, phrase: &str) -> Option<usize> {
+    if let Some(Atom {
+        kind: AtomKind::Link(_),
+        range,
+    }) = atoms.get(j)
+    {
+        return link_text(&src[range.clone()])
+            .eq_ignore_ascii_case(phrase)
+            .then_some(1);
+    }
+    let words: Vec<&str> = phrase.split(' ').collect();
+    words
+        .iter()
+        .enumerate()
+        .all(|(k, w)| word_at(atoms, j + k) == Some(w))
+        .then_some(words.len())
+}
+
+/// Whether `atoms[j]` is a variable.
+fn is_var(atoms: &[Atom], j: usize) -> bool {
+    matches!(atoms.get(j).map(|a| &a.kind), Some(AtomKind::Var(_)))
+}
+
+/// The variables a run of step atoms declares: "Let <var>x</var> (and
+/// <var>y</var>) be" (or "Let « <var>x</var>, <var>y</var> » be"), "For
+/// each <var>x</var> (→ <var>y</var>) of" (or "For each (<var>x</var>,
+/// <var>y</var>) of", or with a type, "For each <a>T</a> <var>x</var> of";
+/// "For each" may be a reference, ex: `[=list/For each=]`), "[=Queue a
+/// task=] <var>task</var>", "[=Upon fulfillment=] of <var>p</var> with
+/// <var>v</var>", and "called with argument <var>v</var>".
+fn declarations(src: &str, atoms: &[Atom]) -> Vec<usize> {
+    let word = |j: usize| word_at(atoms, j);
     let mut out = vec![];
     let mut j = 0;
     while j < atoms.len() {
-        let start = match word(j) {
-            Some("let") => Some(j + 1),
-            Some("for") if matches!(word(j + 1), Some("each" | "every")) => Some(j + 2),
-            _ => None,
+        let for_each =
+            phrase_at(src, atoms, j, "for each").or_else(|| phrase_at(src, atoms, j, "for every"));
+        let start = if word(j) == Some("let") {
+            Some(j + 1)
+        } else if let Some(n) = for_each {
+            // (And its type, a reference or a word, ex: "For each
+            // [=/service worker client=] |client|", "For each string |s|".)
+            let typed = match atoms.get(j + n).map(|a| &a.kind) {
+                Some(AtomKind::Link(_)) => true,
+                Some(AtomKind::Word(w)) => !matches!(w.as_str(), "of" | "in" | "«"),
+                _ => false,
+            };
+            Some(if typed && is_var(atoms, j + n + 1) {
+                j + n + 1
+            } else {
+                j + n
+            })
+        } else if let Some(n) = phrase_at(src, atoms, j, "queue a task") {
+            Some(j + n).filter(|&k| is_var(atoms, k))
+        } else if let Some(n) = phrase_at(src, atoms, j, "upon fulfillment")
+            .or_else(|| phrase_at(src, atoms, j, "upon rejection"))
+        {
+            // (The promise's value, after the promise.)
+            let k = j + n;
+            (word(k) == Some("of")
+                && is_var(atoms, k + 1)
+                && matches!(word(k + 2), Some("with" | "given")))
+            .then_some(k + 3)
+        } else if word(j) == Some("called")
+            && word(j + 1) == Some("with")
+            && matches!(word(j + 2), Some("argument" | "arguments"))
+        {
+            Some(j + 3)
+        } else {
+            None
         };
         let Some(mut k) = start else {
             j += 1;
             continue;
         };
         let mut found = false;
+        // (A tuple's words too, ex: "(|key|, <var ignore>scope</var>)".)
+        let mut depth = 0;
         while k < atoms.len() {
             match &atoms[k].kind {
                 AtomKind::Var(_) => {
                     out.push(k);
                     found = true;
                 }
+                AtomKind::Punct('(') => depth += 1,
+                AtomKind::Punct(')') => depth -= 1,
                 AtomKind::Punct(',') => {}
-                AtomKind::Word(w) if matches!(w.as_str(), "and" | "→" | "->") => {}
+                AtomKind::Word(w) if matches!(w.as_str(), "and" | "→" | "->" | "«" | "»") => {}
+                AtomKind::Word(_) if depth > 0 => {}
                 _ => break,
             }
             k += 1;
@@ -682,32 +1196,223 @@ fn declarations(atoms: &[Atom]) -> Vec<usize> {
     out
 }
 
-/// The variables a run of step atoms declares with a type: "Let
-/// <var>x</var> be a new <a>Foo</a>" (or without the article; one variable):
-/// each variable's atom's index, and its type's reference's (the one right
-/// after "new"), whose text and symbol are the variable's type, as a
-/// parameter's are its signature's (see `AlgorithmVars::types`).
-fn typed_declarations(atoms: &[Atom]) -> Vec<(usize, usize)> {
-    let word = |j: usize| match atoms.get(j).map(|a| &a.kind) {
-        Some(AtomKind::Word(w)) => Some(w.as_str()),
-        _ => None,
+lazy_static::lazy_static! {
+    /// What separates blocks: a block's tag, a blank line, or a Markdown
+    /// list's item.
+    static ref BLOCK_BREAK: regex::Regex = regex::Regex::new(
+        r"(?i)<(?:dd|dt|li|p|ol|ul|dl|div|pre|table)\b|\n[ \t]*\n|\n[ \t]*(?:\d+\.|[*+-]|:{1,2})[ \t]"
+    )
+    .unwrap();
+}
+
+/// Whether text between atoms separates blocks (see `BLOCK_BREAK`).
+fn block_break(gap: &str) -> bool {
+    BLOCK_BREAK.is_match(gap)
+}
+
+/// The parameters of steps a run of step atoms declares with a signature
+/// (see `parse_signature`): "Let <var>processBody</var> given
+/// <var>bytes</var> (a byte sequence) be these steps", and "the following
+/// steps given a <a>response</a> <var>response</var>:" (or "<a>chunk
+/// steps</a>, given <var>chunk</var>").
+fn local_signatures(src: &str, atoms: &[Atom], refs: &[(Range<usize>, &str)]) -> Vec<Param> {
+    let word = |j: usize| word_at(atoms, j);
+    let mut out = vec![];
+    for j in 0..atoms.len() {
+        let given =
+            if word(j) == Some("let") && is_var(atoms, j + 1) && word(j + 2) == Some("given") {
+                j + 2
+            } else if word(j) == Some("steps")
+                && j > 0
+                && matches!(word(j - 1), Some("following" | "these" | "those"))
+                && word(j + 1) == Some("given")
+            {
+                j + 1
+            } else if word(j) == Some("to")
+                && &src[atoms[j].range.clone()] == "To"
+                && matches!(atoms.get(j + 1).map(|a| &a.kind), Some(AtomKind::Link(_)))
+                && word(j + 2) == Some("given")
+            {
+                // (Steps defining another's, ex: "To [=fetching scripts/perform
+                // the fetch hook=] given |request|, run the following steps:".)
+                j + 2
+            } else if word(j) == Some("which")
+                && j > 0
+                && word(j - 1) == Some("algorithm")
+                && atoms
+                    .get(j + 1)
+                    .is_some_and(|a| a.kind == AtomKind::Punct(','))
+                && word(j + 2) == Some("given")
+            {
+                // ("an algorithm which, given <var>chunk</var>, ...")
+                j + 2
+            } else if atoms[j].kind != AtomKind::Punct(',')
+                && atoms
+                    .get(j + 1)
+                    .is_some_and(|a| a.kind == AtomKind::Punct(','))
+                && word(j + 2) == Some("given")
+                && matches!(atoms[j].kind, AtomKind::Link(_))
+                && link_text(&src[atoms[j].range.clone()])
+                    .to_lowercase()
+                    .ends_with(" steps")
+            {
+                // (A definition list's term, ex: "<a>chunk steps</a>, given
+                // <var>chunk</var>", but not a call's, ex: "run the <a>fetch
+                // steps</a> given <var>request</var>".)
+                j + 2
+            } else {
+                continue;
+            };
+        // (Up to "be" in a "Let", or else the end of its sentence or clause,
+        // or of its block, ex: a definition list's term, before its
+        // definition's steps.)
+        let end = (given..atoms.len().min(given + MAX_CALL_ATOMS))
+            .find(|&k| {
+                k > given && block_break(&src[atoms[k - 1].range.end..atoms[k].range.start])
+                    || match &atoms[k].kind {
+                        AtomKind::Word(w) => w == "be",
+                        AtomKind::Punct(c) => matches!(c, ':' | ';' | '.'),
+                        _ => false,
+                    }
+            })
+            .unwrap_or((given + MAX_CALL_ATOMS).min(atoms.len()));
+        out.extend(parse_signature(src, &atoms[given..end], refs));
+    }
+    out
+}
+
+/// Where a variable's type is from (see `typed_declarations`), by its atoms'
+/// indexes.
+#[derive(Clone, Debug, PartialEq)]
+enum TypeFrom {
+    /// A reference's text and symbol: "be a new <a>Foo</a>".
+    Link(usize),
+    /// A word's: "For each string <var>s</var> of".
+    Word(usize),
+    /// Another variable's: "be <var>y</var>.", "be a copy of <var>y</var>".
+    Var(usize),
+    /// A field's (by its reference): "be <var>y</var>'s <a>f</a>.".
+    Field(usize),
+    /// What an algorithm returns (by its reference): "be the result of
+    /// running <a>X</a>".
+    Result(usize),
+}
+
+/// References which, after "Let <var>x</var> be a", aren't its type, but an
+/// operation on another value (ex: "a <a for=request>clone</a> of", "a
+/// <a>copy of</a> the buffer source").
+const NOT_TYPES: &[&str] = &["clone", "copy", "copy of", "new"];
+
+/// The variables a run of step atoms declares with a type (one variable
+/// each), by their atoms' indexes, and where their types are from (see
+/// `TypeFrom`): "Let <var>x</var> be a new <a>Foo</a>" (or "a <a>new</a>
+/// <a>Foo</a>", "an empty <a>list</a>", "the empty <a>list</a>", or "a
+/// <a>list</a>", but for operations, see `NOT_TYPES`), "be <var>y</var>."
+/// and "be a copy of <var>y</var>" (or "a <a>clone</a> of"), "be
+/// <var>y</var>'s <a>f</a>." (the field's type; and "'s <a>g</a>" after
+/// it, the last's), "be the result of (running) <a>X</a>" (what X returns),
+/// and "For each <a>T</a> <var>x</var>" (or a word, ex: "For each string
+/// <var>s</var>").  A reference's text and symbol are the variable's type, as
+/// a parameter's are its signature's (see `AlgorithmVars::types`).
+fn typed_declarations(src: &str, atoms: &[Atom]) -> Vec<(usize, TypeFrom)> {
+    let word = |j: usize| word_at(atoms, j);
+    let link = |j: usize| matches!(atoms.get(j).map(|a| &a.kind), Some(AtomKind::Link(_)));
+    let link_is = |j: usize, texts: &[&str]| {
+        link(j) && {
+            let text = link_text(&src[atoms[j].range.clone()]).to_lowercase();
+            texts.contains(&text.as_str())
+        }
+    };
+    let ends = |j: usize| {
+        atoms
+            .get(j)
+            .is_none_or(|a| matches!(a.kind, AtomKind::Punct('.' | ';')))
     };
     let mut out = vec![];
     for j in 0..atoms.len() {
-        if word(j) != Some("let")
-            || !matches!(atoms.get(j + 1).map(|a| &a.kind), Some(AtomKind::Var(_)))
-            || word(j + 2) != Some("be")
-        {
+        // (For each, with a type.)
+        let for_each =
+            phrase_at(src, atoms, j, "for each").or_else(|| phrase_at(src, atoms, j, "for every"));
+        if let Some(n) = for_each {
+            let t = j + n;
+            if is_var(atoms, t + 1) {
+                if link(t) {
+                    out.push((t + 1, TypeFrom::Link(t)));
+                } else if word(t).is_some_and(|w| !matches!(w, "of" | "in" | "«")) {
+                    out.push((t + 1, TypeFrom::Word(t)));
+                }
+            }
             continue;
         }
+        if word(j) != Some("let") || !is_var(atoms, j + 1) || word(j + 2) != Some("be") {
+            continue;
+        }
+        let var = j + 1;
         let mut k = j + 3;
-        if matches!(word(k), Some("a" | "an")) {
+        // ("be y.", "be y's f.")
+        if is_var(atoms, k) {
+            if ends(k + 1) {
+                out.push((var, TypeFrom::Var(k)));
+                continue;
+            }
+            let mut field = None;
+            let mut m = k + 1;
+            while word(m).is_some_and(|w| matches!(w, "'s" | "’s")) && link(m + 1) {
+                field = Some(m + 1);
+                m += 2;
+            }
+            if let Some(field) = field
+                && ends(m)
+            {
+                out.push((var, TypeFrom::Field(field)));
+            }
+            continue;
+        }
+        // ("be the result of running X")
+        if word(k) == Some("the") && word(k + 1) == Some("result") && word(k + 2) == Some("of") {
+            let mut m = k + 3;
+            if matches!(
+                word(m),
+                Some("running" | "invoking" | "calling" | "performing")
+            ) {
+                m += 1;
+            }
+            if word(m) == Some("the") {
+                m += 1;
+            }
+            if link(m) {
+                out.push((var, TypeFrom::Result(m)));
+            }
+            continue;
+        }
+        let article = word(k);
+        if matches!(article, Some("a" | "an" | "the")) {
             k += 1;
         }
-        if word(k) == Some("new")
-            && matches!(atoms.get(k + 1).map(|a| &a.kind), Some(AtomKind::Link(_)))
+        // ("be a copy of y", "be a clone of y")
+        let mut c = k;
+        if word(c) == Some("new") {
+            c += 1;
+        }
+        // (Of the variable itself, not "a copy of |y|'s [=f=]".)
+        if (word(c) == Some("copy") || link_is(c, &["clone", "copy"]))
+            && word(c + 1) == Some("of")
+            && is_var(atoms, c + 2)
+            && ends(c + 3)
         {
-            out.push((j + 1, k + 1));
+            out.push((var, TypeFrom::Var(c + 2)));
+            continue;
+        }
+        // ("be a new T", "be an empty T", "be a T")
+        let new = word(k) == Some("new") || link_is(k, &["new"]);
+        let empty = word(k) == Some("empty");
+        if new || empty {
+            k += 1;
+        } else if article == Some("the") || article.is_none() {
+            continue;
+        }
+        if link(k) && (new || empty || !link_is(k, NOT_TYPES)) {
+            out.push((var, TypeFrom::Link(k)));
         }
     }
     out
@@ -743,9 +1448,14 @@ pub struct AlgorithmVars {
     /// arguments (see `RawCall`).
     pub calls: Vec<RawCall>,
     /// The types of the variables (by their symbols) which their algorithms'
-    /// steps declare with one (see `typed_declarations`), but parameters:
-    /// their texts (ex: "list") and their references' symbols.
-    pub types: HashMap<String, (String, Option<String>)>,
+    /// steps declare with one (see `typed_declarations` and
+    /// `local_signatures`), or whose algorithms' outputs name them (see
+    /// `IoLists`), but parameters: their texts (ex: "list") and their
+    /// references' symbols.
+    pub types: HashMap<String, VarType>,
+    /// The types of what algorithms return (by their indexes), as their
+    /// outputs say (see `IoLists`).
+    pub returns: HashMap<usize, VarType>,
 }
 
 /// A piece of a call's text after its callee (see `match_call`).
@@ -801,7 +1511,7 @@ fn raw_calls(
         };
         let likely = all[j + 1..].iter().take(3).any(|a| match &a.kind {
             AtomKind::Var(_) => true,
-            AtomKind::Word(w) => matches!(w.as_str(), "given" | "with"),
+            AtomKind::Word(w) => matches!(w.as_str(), "given" | "with" | "passing"),
             _ => false,
         });
         if !likely {
@@ -951,7 +1661,7 @@ pub fn match_call(params: &[Param], atoms: &[CallAtomKind]) -> Vec<(usize, usize
     let is_separator = |atom: &CallAtomKind| match atom {
         CallAtomKind::Punct(_) => true,
         CallAtomKind::Word(w) => {
-            matches!(w.as_str(), "and" | "given" | "with" | "using")
+            matches!(w.as_str(), "and" | "given" | "with" | "using" | "passing")
                 || CALL_END_WORDS.contains(&w.as_str())
                 || (0..params.len()).any(|i| connector_of(i) == Some(w.as_str()))
         }
@@ -1001,7 +1711,21 @@ pub fn match_call(params: &[Param], atoms: &[CallAtomKind]) -> Vec<(usize, usize
             CallAtomKind::Punct(_) => break,
             CallAtomKind::Word(w) if CALL_END_WORDS.contains(&w.as_str()) => break,
             CallAtomKind::Word(w) if w == "and" => {}
-            CallAtomKind::Word(w) if matches!(w.as_str(), "given" | "with" | "using") => {
+            // (What the callee is, before its arguments, ex: "running [=Get
+            // Newest Worker=] algorithm passing |registration| as its
+            // argument".)
+            CallAtomKind::Word(w) if j == 0 && matches!(w.as_str(), "algorithm" | "steps") => {}
+            // (After its arguments: "as its argument", "as the arguments".)
+            CallAtomKind::Word(w)
+                if w == "as"
+                    && matches!(word(j + 1), Some("its" | "the"))
+                    && word(j + 2).is_some_and(|w| w.starts_with("argument")) =>
+            {
+                break;
+            }
+            CallAtomKind::Word(w)
+                if matches!(w.as_str(), "given" | "with" | "using" | "passing") =>
+            {
                 // (The next parameter not yet given, from the first whose
                 // connector this is, or else the first not yet given.)
                 next = (0..params.len())
@@ -1062,12 +1786,14 @@ pub fn var_symbol(algorithm_sym: &str, name: &str) -> String {
 /// The variables of the `algorithms` (by their ranges and contexts; those
 /// without symbols have none) of `src` (Bikeshed's, with `bikeshed`, whose
 /// `|x|`s are variables too), with the references in it (`refs`, by their
-/// ranges and symbols), and the algorithms' signatures.
+/// ranges and symbols), and the algorithms' signatures; with what the spec
+/// says of its terms' types elsewhere (`known`).
 pub fn algorithm_vars(
     src: &str,
     bikeshed: bool,
     algorithms: &[(Range<usize>, InContext)],
     refs: &[(Range<usize>, &str)],
+    known: &KnownTypes,
 ) -> AlgorithmVars {
     let mut refs: Vec<(Range<usize>, &str)> = refs.to_vec();
     refs.sort_by_key(|(range, _)| (range.start, range.end));
@@ -1079,9 +1805,12 @@ pub fn algorithm_vars(
     let mut occurrences: BTreeMap<usize, (Range<usize>, String)> = BTreeMap::new();
     let mut declared: Vec<HashMap<String, HashSet<usize>>> = vec![HashMap::new(); algorithms.len()];
     let mut params: Vec<HashMap<String, usize>> = vec![HashMap::new(); algorithms.len()];
-    // (And the types its steps declare its variables with.)
-    let mut typed: Vec<HashMap<String, (String, Option<String>)>> =
-        vec![HashMap::new(); algorithms.len()];
+    // (And the types its steps declare its variables with; and those
+    // declared as others, by where they are, and as calls' results, by their
+    // callees, whose types are known later.)
+    let mut typed: Vec<HashMap<String, VarType>> = vec![HashMap::new(); algorithms.len()];
+    let mut aliases: Vec<(usize, usize)> = vec![];
+    let mut results: Vec<(usize, String, String)> = vec![];
     for (index, (range, context)) in algorithms.iter().enumerate() {
         if context.sym.is_empty() {
             continue;
@@ -1104,17 +1833,59 @@ pub fn algorithm_vars(
         if let (Some(intro), Some(dfn_end)) = (&intro, dfn_end) {
             let intro_atoms = atoms(src, dfn_end..intro.end, bikeshed, &ref_ranges);
             signature.params = parse_signature(src, &intro_atoms, &refs);
+            // (And those before its definition in its paragraph, see
+            // `leading_params`, but not a note's before it, ex: the Service
+            // Workers spec's "Note: Developers can set the argument |r| ...",
+            // before "<dfn>respondWith(|r|)</dfn> method steps are:".)
+            if let Some(dfn_start) = src[intro.clone()].find("<dfn") {
+                let dfn_start = intro.start + dfn_start;
+                let before = atoms(
+                    src,
+                    paragraph_start(src, intro.start, dfn_start)..dfn_start,
+                    bikeshed,
+                    &ref_ranges,
+                );
+                let mut params = leading_params(src, &before, &refs);
+                params.retain(|p| !signature.params.iter().any(|q| q.name == p.name));
+                params.append(&mut signature.params);
+                signature.params = params;
+            }
+        }
+        // (Or its "Input" and "Output" definition lists, see `IoLists`.)
+        let io = bikeshed
+            .then(|| io_lists(src, range, bikeshed, &ref_ranges, &refs))
+            .flatten();
+        if let Some(io) = &io {
+            if signature.params.is_empty() {
+                signature.params = io.inputs.clone();
+            }
+            if let Some(output) = &io.output {
+                out.returns.insert(index, output.clone());
+            }
         }
         // (An IDL member's steps, ex: "The <dfn method>insertBefore(node,
-        // child)</dfn> method steps are ...": its arguments, without types,
-        // which are the IDL's, declared where they're first used.)
+        // child)</dfn> method steps are ...": its arguments, with the IDL's
+        // types, if known (see `KnownTypes::member_args`), declared where
+        // they're first used; or the IDL's, if its name doesn't have them,
+        // ex: the Service Workers spec's `<section algorithm="cache-match">`.)
         let member = signature.params.is_empty();
-        if member && let Some(args) = member_args(&context.name) {
+        let idl_args = known.member_args.get(&context.sym);
+        let names = member_args(&context.name)
+            .or_else(|| idl_args.map(|args| args.iter().map(|arg| arg.name.clone()).collect()));
+        if member && let Some(args) = names {
             signature.params = args
                 .into_iter()
-                .map(|name| Param {
-                    name,
-                    ..Param::default()
+                .map(|name| {
+                    idl_args
+                        .and_then(|idl_args| idl_args.iter().find(|arg| arg.name == name))
+                        .map(|arg| Param {
+                            range: 0..0,
+                            ..arg.clone()
+                        })
+                        .unwrap_or(Param {
+                            name,
+                            ..Param::default()
+                        })
                 })
                 .collect();
         }
@@ -1130,8 +1901,12 @@ pub fn algorithm_vars(
         let steps_from = intro.as_ref().map_or(0, |intro| {
             all.partition_point(|atom| atom.range.start < intro.end)
         });
-        for k in declarations(&all[steps_from..]) {
-            let atom = &all[steps_from + k];
+        let steps = &all[steps_from..];
+        // (Its intro's too, ex: "To <dfn>record connection timing info</dfn>
+        // given ..., let <var>timingInfo</var> be ... and observe these
+        // requirements:".)
+        for k in declarations(src, &all) {
+            let atom = &all[k];
             if let AtomKind::Var(name) = &atom.kind {
                 declared[index]
                     .entry(name.clone())
@@ -1139,17 +1914,78 @@ pub fn algorithm_vars(
                     .insert(atom.range.start);
             }
         }
-        for (v, t) in typed_declarations(&all[steps_from..]) {
-            let (var, link) = (&all[steps_from + v], &all[steps_from + t]);
-            if let (AtomKind::Var(name), AtomKind::Link(r)) = (&var.kind, &link.kind) {
-                typed[index].entry(name.clone()).or_insert((
-                    link_text(&src[link.range.clone()]),
-                    Some(refs[*r].1.to_string()),
-                ));
+        for param in local_signatures(src, steps, &refs) {
+            declared[index]
+                .entry(param.name.clone())
+                .or_default()
+                .insert(param.range.start);
+            if !param.type_pretty.is_empty() {
+                typed[index]
+                    .entry(param.name)
+                    .or_insert((param.type_pretty, param.type_sym));
             }
+        }
+        let link_sym = |atom: &Atom| match atom.kind {
+            AtomKind::Link(r) => Some(refs[r].1),
+            _ => None,
+        };
+        for (v, from) in typed_declarations(src, steps) {
+            let var = &steps[v];
+            let AtomKind::Var(name) = &var.kind else {
+                continue;
+            };
+            let var_type = match from {
+                TypeFrom::Link(t) => link_sym(&steps[t]).map(|sym| {
+                    (
+                        link_text(&src[steps[t].range.clone()]),
+                        Some(sym.to_string()),
+                    )
+                }),
+                TypeFrom::Word(t) => Some((src[steps[t].range.clone()].to_string(), None)),
+                TypeFrom::Field(t) => link_sym(&steps[t])
+                    .and_then(|sym| known.fields.get(sym))
+                    .cloned(),
+                TypeFrom::Var(t) => {
+                    aliases.push((var.range.start, steps[t].range.start));
+                    None
+                }
+                TypeFrom::Result(t) => {
+                    if let Some(sym) = link_sym(&steps[t]) {
+                        results.push((index, name.clone(), sym.to_string()));
+                    }
+                    None
+                }
+            };
+            if let Some(var_type) = var_type {
+                typed[index].entry(name.clone()).or_insert(var_type);
+            }
+        }
+        // (Its output's variable, ex: "|job|, a <a>job</a>": declared there,
+        // if its steps don't, with its type.)
+        if let Some(io) = &io
+            && let Some((name, start)) = &io.output_var
+        {
+            if let Some(output) = &io.output {
+                typed[index].entry(name.clone()).or_insert(output.clone());
+            }
+            declared[index]
+                .entry(name.clone())
+                .or_insert_with(|| HashSet::from([*start]));
         }
         if !signature.params.is_empty() {
             out.signatures.insert(index, signature);
+        }
+    }
+    // (Variables declared as calls' results, of algorithms which say what
+    // they return.)
+    let returns_by_sym: HashMap<&str, &VarType> = out
+        .returns
+        .iter()
+        .map(|(&index, returns)| (algorithms[index].1.sym.as_str(), returns))
+        .collect();
+    for (index, name, callee) in results {
+        if let Some(returns) = returns_by_sym.get(callee.as_str()) {
+            typed[index].entry(name).or_insert((*returns).clone());
         }
     }
 
@@ -1180,6 +2016,8 @@ pub fn algorithm_vars(
             .or_default()
             .push((range.clone(), is_decl));
     }
+    // (Each occurrence's symbol, by where it starts.)
+    let mut sym_at: HashMap<usize, String> = HashMap::new();
     for ((algorithm, name), mut uses) in groups {
         let is_declared = declared[algorithm].contains_key(&name);
         if !is_declared {
@@ -1200,6 +2038,7 @@ pub fn algorithm_vars(
             out.types.insert(sym.clone(), typed.clone());
         }
         for (range, def) in uses {
+            sym_at.insert(range.start, sym.clone());
             out.records.push(VarRecord {
                 range,
                 def,
@@ -1209,6 +2048,34 @@ pub fn algorithm_vars(
                 param,
                 declared: is_declared,
             });
+        }
+    }
+    // (Variables declared as others, "be <var>y</var>." or "be a copy of
+    // <var>y</var>": their types, once theirs are known, theirs perhaps
+    // others'.)
+    let all_params = || out.signatures.values().flat_map(|s| s.params.iter());
+    let param_types: HashMap<String, VarType> = all_params()
+        .filter(|p| !p.type_pretty.is_empty())
+        .map(|p| (p.sym.clone(), (p.type_pretty.clone(), p.type_sym.clone())))
+        .collect();
+    let param_syms: HashSet<String> = all_params().map(|p| p.sym.clone()).collect();
+    for _ in 0..4 {
+        let mut changed = false;
+        for (target, source) in &aliases {
+            let (Some(t), Some(s)) = (sym_at.get(target), sym_at.get(source)) else {
+                continue;
+            };
+            if t == s || out.types.contains_key(t) || param_syms.contains(t) {
+                continue;
+            }
+            let var_type = out.types.get(s).or_else(|| param_types.get(s)).cloned();
+            if let Some(var_type) = var_type {
+                out.types.insert(t.clone(), var_type);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
         }
     }
     out.records.sort_by_key(|r| r.range.start);
@@ -1241,7 +2108,7 @@ pub fn source_signatures(src: &str, bikeshed: bool) -> Vec<(String, Vec<Param>)>
             ))
         })
         .collect();
-    let vars = algorithm_vars(src, bikeshed, &algorithms, &[]);
+    let vars = algorithm_vars(src, bikeshed, &algorithms, &[], &KnownTypes::default());
     let mut signatures: Vec<(usize, Signature)> = vars.signatures.into_iter().collect();
     signatures.sort_by_key(|(index, _)| *index);
     signatures
@@ -1392,6 +2259,25 @@ pub fn signature_params(
         .collect()
 }
 
+/// What the `algorithms` return (see `AlgorithmVars::returns`), by their
+/// symbols, for their structured records' `returns`: its type (`type`) and
+/// its type's symbol (`typesym`), as a parameter's, for `return-type-sym:`.
+pub fn signature_returns(
+    vars: &AlgorithmVars,
+    algorithms: &[(Range<usize>, InContext)],
+) -> HashMap<String, serde_json::Value> {
+    vars.returns
+        .iter()
+        .map(|(&index, (type_pretty, type_sym))| {
+            let mut value = serde_json::json!({ "type": type_pretty });
+            if let Some(type_sym) = type_sym {
+                value["typesym"] = type_sym.clone().into();
+            }
+            (algorithms[index].1.sym.clone(), value)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1421,6 +2307,7 @@ mod tests {
             bikeshed,
             &[(0..src.len(), context("SPEC_x_insert", "insert"))],
             &refs,
+            &KnownTypes::default(),
         );
         vars.signatures.get(&0).cloned().unwrap_or_default().params
     }
@@ -1520,6 +2407,7 @@ mod tests {
             true,
             &[(0..src.len(), context("SPEC_x_conv", "conv"))],
             &refs,
+            &KnownTypes::default(),
         );
         let params = &vars.signatures[&0].params;
         assert_eq!(params.len(), 2);
@@ -1556,32 +2444,70 @@ mod tests {
         assert_eq!(vars.records[0].param, Some(0));
     }
 
-    /// A variable declared as "a new" something (a reference) has that
-    /// type, in its structured record and its pretty name, as a parameter
-    /// has its signature's; but not one declared otherwise, nor a parameter.
-    #[test]
-    fn test_typed_declarations() {
-        let src = "To <dfn>gather</dfn> given |input| (a [=string=]):\n1. Let |items| be a new [=list=].\n1. Let |seen| be new [=ordered set=] whose items are strings.\n1. Let |result| be the empty string.\n1. Let |copy| be a new copy of |items|.\n1. Append |input| to |items|.\n";
-        let refs = refs(src);
-        let refs: Vec<(Range<usize>, &str)> =
-            refs.iter().map(|(r, s)| (r.clone(), s.as_str())).collect();
-        let algorithms = [(0..src.len(), context("SPEC_x_gather", "gather"))];
-        let vars = algorithm_vars(src, true, &algorithms, &refs);
-        let mut types: Vec<(&str, &str, Option<&str>)> = vars
+    /// The references in `src` (see `refs`), as `algorithm_vars` takes them.
+    fn ref_slices(refs: &[(Range<usize>, String)]) -> Vec<(Range<usize>, &str)> {
+        refs.iter().map(|(r, s)| (r.clone(), s.as_str())).collect()
+    }
+
+    /// The variables' types (see `AlgorithmVars::types`), by their names, in
+    /// order.
+    fn types_of(vars: &AlgorithmVars) -> Vec<(String, String, Option<String>)> {
+        let mut types: Vec<(String, String, Option<String>)> = vars
             .types
             .iter()
-            .map(|(sym, (text, type_sym))| (sym.as_str(), text.as_str(), type_sym.as_deref()))
+            .map(|(sym, (text, type_sym))| {
+                let name = sym.rsplit("@@").next().unwrap_or(sym);
+                (name.to_string(), text.clone(), type_sym.clone())
+            })
             .collect();
         types.sort();
+        types
+    }
+
+    fn typed(name: &str, text: &str, type_sym: Option<&str>) -> (String, String, Option<String>) {
+        (
+            name.to_string(),
+            text.to_string(),
+            type_sym.map(str::to_string),
+        )
+    }
+
+    /// A variable declared as "a new" something (a reference) has that
+    /// type, in its structured record and its pretty name, as a parameter
+    /// has its signature's; and as "an empty" or "a" something (but an
+    /// operation, ex: "a [=request/clone=] of"), as another variable or a
+    /// copy of one (its type), or as a field of one (the field's, see
+    /// `field_types`); but not one declared otherwise, nor a parameter.
+    #[test]
+    fn test_typed_declarations() {
+        let src = "To <dfn>gather</dfn> given |input| (a [=string=]):\n1. Let |items| be a new [=list=].\n1. Let |seen| be new [=ordered set=] whose items are strings.\n1. Let |result| be the empty string.\n1. Let |copy| be a new copy of |items|.\n1. Let |queue| be an empty [=queue=].\n1. Let |op| be a [=cache batch operation=].\n1. Let |response| be a [=new=] {{Response}} object.\n1. Let |clone| be a [=request/clone=] of |input|.\n1. Let |same| be |copy|.\n1. Let |method| be |request|'s [=request/method=].\n1. Let |current| be the [=current global object=].\n1. Let |input| be a new [=list=].\n1. Let |url| be a copy of |input|'s [=list/first item=].\n1. Append |input| to |items|.\n";
+        let refs = refs(src);
+        let refs = ref_slices(&refs);
+        let algorithms = [(0..src.len(), context("SPEC_x_gather", "gather"))];
+        let known = KnownTypes {
+            fields: HashMap::from([(
+                "SPEC_x_method".to_string(),
+                ("byte sequence".to_string(), Some("SPEC_x_byte".to_string())),
+            )]),
+            ..KnownTypes::default()
+        };
+        let vars = algorithm_vars(src, true, &algorithms, &refs, &known);
         assert_eq!(
-            types,
+            types_of(&vars),
             vec![
-                ("SPECVAR_x_gather@@items", "list", Some("SPEC_x_list")),
-                (
-                    "SPECVAR_x_gather@@seen",
-                    "ordered set",
-                    Some("SPEC_x_ordered set")
+                typed("clone", "string", Some("SPEC_x_string")),
+                typed("copy", "list", Some("SPEC_x_list")),
+                typed("items", "list", Some("SPEC_x_list")),
+                typed("method", "byte sequence", Some("SPEC_x_byte")),
+                typed(
+                    "op",
+                    "cache batch operation",
+                    Some("SPEC_x_cache batch operation")
                 ),
+                typed("queue", "queue", Some("SPEC_x_queue")),
+                typed("response", "Response", Some("SPEC_x_Response")),
+                typed("same", "list", Some("SPEC_x_list")),
+                typed("seen", "ordered set", Some("SPEC_x_ordered set")),
             ]
         );
         let pendings = var_pendings(&vars, &algorithms, "x");
@@ -1594,12 +2520,402 @@ mod tests {
         assert_eq!(fields["kind"], "specVariable");
         assert_eq!(fields["type"], "list");
         assert_eq!(fields["typesym"], "SPEC_x_list");
-        let copy = pendings
+        let result = pendings
             .iter()
-            .find(|p| p.sym == "SPECVAR_x_gather@@copy" && p.def)
+            .find(|p| p.sym == "SPECVAR_x_gather@@result" && p.def)
             .unwrap();
-        assert_eq!(copy.pretty, "x gather/copy");
-        assert!(!copy.structured.as_ref().unwrap().contains_key("type"));
+        assert_eq!(result.pretty, "x gather/result");
+        assert!(!result.structured.as_ref().unwrap().contains_key("type"));
+    }
+
+    /// The Service Workers spec's signatures: an algorithm's "Input" and
+    /// "Output" definition lists, its parameters and what it returns, which
+    /// types what its callers declare as its result.
+    #[test]
+    fn test_io_lists() {
+        let src = "<section algorithm>\n<h3><dfn>Create Job</dfn></h3>\n\n  : Input\n  :: |jobType|, a <a>job type</a>\n  :: |promise|, a <a>promise</a> or null\n  :: jobQueue, a [=job queue=]\n  :: |force|, an optional boolean, false by default\n  :: |options|, a {{CacheQueryOptions}} object, optional\n  : Output\n  :: |job|, a <a>job</a>\n\n  1. Let |job| be a new <a>job</a>.\n  1. Return |job|.\n</section>\n<section algorithm>\n<h3><dfn>Schedule Job</dfn></h3>\n\n  : Input\n  :: |url|, a [=/URL=]\n  : Output\n  :: none\n\n  1. Let |job| be the result of running [=Create Job=] with *register*, null, |queue|, false.\n  1. Let |other| be |job|.\n</section>\n";
+        let second = src.find("<section algorithm>\n<h3><dfn>Schedule").unwrap();
+        let refs = refs(src);
+        let refs = ref_slices(&refs);
+        let algorithms = [
+            (0..second, context("SPEC_x_Create Job", "Create Job")),
+            (
+                second..src.len(),
+                context("SPEC_x_Schedule Job", "Schedule Job"),
+            ),
+        ];
+        let vars = algorithm_vars(src, true, &algorithms, &refs, &KnownTypes::default());
+        let params: Vec<(&str, &str, Option<&str>, bool, Option<&str>)> = vars.signatures[&0]
+            .params
+            .iter()
+            .map(|p| {
+                (
+                    p.name.as_str(),
+                    p.type_pretty.as_str(),
+                    p.type_sym.as_deref(),
+                    p.optional,
+                    p.default.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            params,
+            vec![
+                ("jobType", "job type", Some("SPEC_x_job type"), false, None),
+                (
+                    "promise",
+                    "promise or null",
+                    Some("SPEC_x_promise"),
+                    false,
+                    None
+                ),
+                (
+                    "jobQueue",
+                    "job queue",
+                    Some("SPEC_x_job queue"),
+                    false,
+                    None
+                ),
+                ("force", "boolean", None, true, Some("false")),
+                (
+                    "options",
+                    "CacheQueryOptions object",
+                    Some("SPEC_x_CacheQueryOptions"),
+                    true,
+                    None
+                ),
+            ]
+        );
+        assert_eq!(vars.signatures[&1].params.len(), 1);
+        assert_eq!(
+            vars.returns.get(&0),
+            Some(&("job".to_string(), Some("SPEC_x_job".to_string())))
+        );
+        assert_eq!(vars.returns.get(&1), None);
+        let returns = signature_returns(&vars, &algorithms);
+        assert_eq!(returns["SPEC_x_Create Job"]["typesym"], "SPEC_x_job");
+        // (Create Job's job, its steps declare; Schedule Job's, the result of
+        // running Create Job, and other, as job.)
+        assert_eq!(
+            types_of(&vars),
+            vec![
+                typed("job", "job", Some("SPEC_x_job")),
+                typed("job", "job", Some("SPEC_x_job")),
+                typed("other", "job", Some("SPEC_x_job")),
+            ]
+        );
+        let job_defs: Vec<(usize, bool)> = vars
+            .records
+            .iter()
+            .filter(|r| r.name == "job")
+            .map(|r| (r.algorithm, r.def))
+            .collect();
+        assert_eq!(
+            job_defs,
+            vec![(0, false), (0, true), (0, false), (1, true), (1, false)]
+        );
+        // (Its callers' arguments, after "with".)
+        let call = vars
+            .calls
+            .iter()
+            .find(|c| c.callee == "SPEC_x_Create Job")
+            .unwrap();
+        let atoms: Vec<CallAtomKind> = call.atoms.iter().map(|(a, _)| a.clone()).collect();
+        let matched: Vec<usize> = match_call(&vars.signatures[&0].params, &atoms)
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect();
+        assert_eq!(matched, vec![1, 2, 3]);
+    }
+
+    /// Signatures in intros which aren't right before their steps: a note
+    /// between them, or an algorithm of one sentence.
+    #[test]
+    fn test_intro_forms() {
+        let summary = |params: Vec<Param>| -> Vec<(String, String)> {
+            params
+                .into_iter()
+                .map(|p| (p.name, p.type_pretty))
+                .collect()
+        };
+        let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            list.iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect()
+        };
+        let noted = "<div algorithm>\n<p>To <dfn>reserve quota</dfn> for <var>container</var> (a <a>navigable container</a>) given <var>origin</var> (an <a for=/>origin</a>):\n\n<p class=note>This is called on navigation, when the source document of the navigation is the parent document.\n\n<ol>\n <li><p>Let <var>x</var> be <var>origin</var>.\n</ol>\n</div>\n";
+        assert_eq!(
+            summary(signature(noted, false)),
+            pairs(&[("container", "navigable container"), ("origin", "origin")])
+        );
+        let sentence = "<div algorithm>\n<p>To <dfn export for=\"fetch controller\">terminate</dfn> <var>controller</var> (a\n<a for=/>fetch controller</a>), set <var>controller</var>'s <a for=\"fetch controller\">state</a> to\n\"<code>terminated</code>\".\n</div>\n";
+        assert_eq!(
+            summary(signature(sentence, false)),
+            pairs(&[("controller", "fetch controller")])
+        );
+        let older = "<div algorithm>\n<p>To <dfn>normalize</dfn> a <a>byte sequence</a> <var>potentialValue</var>, remove any leading and trailing <a>HTTP whitespace bytes</a> from <var>potentialValue</var>.\n</div>\n";
+        assert_eq!(
+            summary(signature(older, false)),
+            pairs(&[("potentialValue", "byte sequence")])
+        );
+        // (But not a sentence which isn't an algorithm's.)
+        let prose =
+            "<div algorithm>\n<p>A <dfn>fetch controller</dfn> has a <var>state</var>.\n</div>\n";
+        assert!(signature(prose, false).is_empty());
+        // (Parameters before the definition: a predicate's, and an
+        // algorithm's.)
+        let predicate = "<div algorithm>\n<p>A <a for=/>header list</a> <var>list</var>\n<dfn export for=\"header list\">contains</dfn> a\n<a for=/>header name</a> <var>name</var> if <var>list</var> <a for=list>contains</a> a\n<a for=/>header</a> whose <a for=header>name</a> is <var>name</var>.\n</div>\n";
+        assert_eq!(
+            summary(signature(predicate, false)),
+            pairs(&[("list", "header list"), ("name", "header name")])
+        );
+        let offline = "<div algorithm>\n<p>To check if the <a>environment settings object</a> <var>environment</var>\n<dfn export>is offline</dfn>:\n\n<ul>\n <li><p>Return <var>environment</var>.\n</ul>\n</div>\n";
+        assert_eq!(
+            summary(signature(offline, false)),
+            pairs(&[("environment", "environment settings object")])
+        );
+        let blocked = "<div algorithm>\n<p>To determine whether fetching <var>request</var> (a <a for=/>request</a>)\n<dfn export>should be blocked due to a bad port</dfn>:\n\n<ol>\n <li><p>Let <var>url</var> be <var>request</var>'s URL.\n</ol>\n</div>\n";
+        assert_eq!(
+            summary(signature(blocked, false)),
+            pairs(&[("request", "request")])
+        );
+        // ("let" ends a signature, its algorithm's description begun.)
+        let requirements = "<div algorithm>\n<p>To <dfn>record connection timing info</dfn> given <var>connection</var> (a\n<a for=/>connection</a>), let <var>timingInfo</var> be <var>connection</var>'s\n<a for=connection>timing info</a> and observe these requirements:\n\n<ul>\n <li><p>Do it.\n</ul>\n</div>\n";
+        assert_eq!(
+            summary(signature(requirements, false)),
+            pairs(&[("connection", "connection")])
+        );
+    }
+
+    /// Variables steps declare besides "Let": "For each" (a reference,
+    /// typed, of tuples), local steps' parameters, tasks, and promises'
+    /// values; and `<var ignore>`, which isn't a variable.
+    #[test]
+    fn test_step_declarations() {
+        let src = "To <dfn>run</dfn> given |map| (an [=ordered map=]):\n1. [=list/For each=] |item| of |map|:\n    1. Append |item|.\n1. For each [=/service worker client=] |client| of |map|:\n    1. Do it.\n1. [=map/For each=] (|key|, <var ignore>scope</var>) → |value| of |map|, do it.\n1. Let « |a|, |b| » be the result of [=teeing=] |map|.\n1. Let |processBody| given |bytes| (a [=byte sequence=]) be these steps:\n    1. Do it with |bytes|.\n1. [=fetch=] |map| with processResponse set to the following steps given a [=/response=] |response|:\n    1. Do it with |response|.\n1. [=Queue a task=] |task| to run these steps.\n1. [=Upon fulfillment=] of |p| with |v|, do it.\n1. React to |p| with a fulfillment handler that, when called with argument |r|, does it.\n1. For each string |s| of |map|, do it.\n1. Let |identity| be an algorithm which, given |chunk|, enqueues |chunk|.\n1. To [=perform the fetch hook=] given |request|, run the following steps:\n    1. Fetch |request|.\n1. Let |readRequest| be the following [=read request=]:\n    : [=read request/chunk steps=], given |piece|\n    :: 1. Let |continueAlgorithm| be null.\n";
+        let refs = refs(src);
+        let refs = ref_slices(&refs);
+        let algorithms = [(0..src.len(), context("SPEC_x_run", "run"))];
+        let vars = algorithm_vars(src, true, &algorithms, &refs, &KnownTypes::default());
+        let undeclared: HashSet<&str> = vars
+            .records
+            .iter()
+            .filter(|r| !r.declared)
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(undeclared, HashSet::from(["p"]));
+        assert!(!vars.records.iter().any(|r| r.name == "scope"));
+        let defs: Vec<&str> = vars
+            .records
+            .iter()
+            .filter(|r| r.def)
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(
+            defs,
+            vec![
+                "map",
+                "item",
+                "client",
+                "key",
+                "value",
+                "a",
+                "b",
+                "processBody",
+                "bytes",
+                "response",
+                "task",
+                "p",
+                "v",
+                "r",
+                "s",
+                "identity",
+                "chunk",
+                "request",
+                "readRequest",
+                "piece",
+                "continueAlgorithm"
+            ]
+        );
+        // (A definition list's term's parameters end with it.)
+        assert!(
+            !vars
+                .records
+                .iter()
+                .any(|r| r.name == "continueAlgorithm" && r.param.is_some())
+        );
+        assert_eq!(
+            types_of(&vars),
+            vec![
+                typed("bytes", "byte sequence", Some("SPEC_x_byte sequence")),
+                typed(
+                    "client",
+                    "service worker client",
+                    Some("SPEC_x_service worker client")
+                ),
+                typed("response", "response", Some("SPEC_x_response")),
+                typed("s", "string", None),
+            ]
+        );
+    }
+
+    /// Definitions' types, in parentheses right after them.
+    #[test]
+    fn test_field_types() {
+        let src = "<p>A [=request=] has an associated <dfn for=request>method</dfn> (a [=byte sequence=]). And a <dfn>mode</dfn> (see below), and <dfn>flag</dfn>\n(a boolean).\n<pre class=idl>undefined <dfn>poke</dfn>([=Gadget=] g);</pre>\n";
+        let def = |text: &str| -> Range<usize> {
+            let start = src.find(&format!(">{}</dfn>", text)).unwrap() + 1;
+            start..start + text.len()
+        };
+        let syms = ["method", "mode", "flag", "poke"].map(|t| format!("SPEC_x_{}", t));
+        let defs: Vec<(Range<usize>, &str)> = ["method", "mode", "flag", "poke"]
+            .iter()
+            .zip(&syms)
+            .map(|(text, sym)| (def(text), sym.as_str()))
+            .collect();
+        let refs = refs(src);
+        let types = field_types(src, true, &defs, &ref_slices(&refs));
+        let mut types: Vec<(&str, &str, Option<&str>)> = types
+            .iter()
+            .map(|(sym, (text, type_sym))| (sym.as_str(), text.as_str(), type_sym.as_deref()))
+            .collect();
+        types.sort();
+        assert_eq!(
+            types,
+            vec![
+                ("SPEC_x_flag", "boolean", None),
+                (
+                    "SPEC_x_method",
+                    "byte sequence",
+                    Some("SPEC_x_byte sequence")
+                ),
+            ]
+        );
+    }
+
+    /// IDL arguments' types, from their blocks, and an IDL member's steps'
+    /// arguments with them.
+    #[test]
+    fn test_idl_arguments() {
+        let src = "<pre class=idl>\ninterface Clients {\n  [NewObject] Promise&lt;FrozenArray&lt;Client&gt;&gt; matchAll(optional ClientQueryOptions options = {});\n  undefined postMessage(any message, sequence&lt;object&gt; transfer);\n  undefined f([EnforceRange] unsigned long long n);\n};\n</pre>\n";
+        let at = |text: &str| -> Range<usize> {
+            let start = src.find(text).unwrap();
+            start..start + text.len()
+        };
+        let idl_refs: Vec<(Range<usize>, String, String)> =
+            ["ClientQueryOptions", "any", "sequence", "object"]
+                .iter()
+                .map(|text| (at(text), text.to_string(), format!("SPEC_webidl_{}", text)))
+                .collect();
+        let arg = |name: &str| {
+            let range = at(&format!(" {}", name));
+            idl_argument(src, name, range.start + 1..range.end, &idl_refs).unwrap()
+        };
+        let options = arg("options");
+        assert_eq!(
+            (
+                options.type_pretty.as_str(),
+                options.type_sym.as_deref(),
+                options.optional,
+                options.default.as_deref()
+            ),
+            (
+                "ClientQueryOptions",
+                Some("SPEC_webidl_ClientQueryOptions"),
+                true,
+                Some("{}")
+            )
+        );
+        let transfer = arg("transfer");
+        assert_eq!(
+            (transfer.type_pretty.as_str(), transfer.type_sym.as_deref()),
+            ("sequence<object>", Some("SPEC_webidl_object"))
+        );
+        assert_eq!(arg("message").type_pretty, "any");
+        assert_eq!(arg("n").type_pretty, "unsigned long long");
+
+        let steps = "<p>The <dfn method for=Clients>matchAll(<var>options</var>)</dfn> method steps are:\n<ol><li><p>Let <var>x</var> be <var>options</var>.</ol>\n";
+        let known = KnownTypes {
+            member_args: HashMap::from([("SPEC_x_matchall".to_string(), vec![options])]),
+            ..KnownTypes::default()
+        };
+        let algorithms = [(
+            0..steps.len(),
+            context("SPEC_x_matchall", "matchAll(options)"),
+        )];
+        let vars = algorithm_vars(steps, false, &algorithms, &[], &known);
+        let param = &vars.signatures[&0].params[0];
+        assert_eq!(
+            (param.name.as_str(), param.type_pretty.as_str()),
+            ("options", "ClientQueryOptions")
+        );
+        assert_eq!(
+            types_of(&vars),
+            vec![typed(
+                "x",
+                "ClientQueryOptions",
+                Some("SPEC_webidl_ClientQueryOptions")
+            )]
+        );
+        // (An IDL member's steps named otherwise, ex: the Service Workers
+        // spec's `<section algorithm="cache-match">`, with a note mentioning
+        // its argument before them: the IDL's arguments.)
+        let section = "<section algorithm=\"cache-match\">\n<h4 id=\"cache-matchall\">{{Clients/matchAll(options)}}</h4>\n\nNote: Developers can set the argument |options| to filter.\n\nThe <dfn method for=Clients><code>matchAll(|options|)</code></dfn> method steps are:\n\n  1. Let |x| be |options|.\n</section>\n";
+        let algorithms = [(0..section.len(), context("SPEC_x_matchall", "cache-match"))];
+        let vars = algorithm_vars(section, true, &algorithms, &[], &known);
+        let param = &vars.signatures[&0].params[0];
+        assert_eq!(
+            (param.name.as_str(), param.type_pretty.as_str()),
+            ("options", "ClientQueryOptions")
+        );
+        assert_eq!(vars.undeclared, 0);
+    }
+
+    /// Calls as the Service Workers spec writes them: "running [=X=]
+    /// algorithm passing |x| as its argument", "with |a| and |b| as the
+    /// arguments".
+    #[test]
+    fn test_match_call_sw_forms() {
+        let params = |names: &[&str]| -> Vec<Param> {
+            names
+                .iter()
+                .map(|name| Param {
+                    name: name.to_string(),
+                    ..Param::default()
+                })
+                .collect()
+        };
+        let w = |w: &str| CallAtomKind::Word(w.to_string());
+        let v = |v: &str| CallAtomKind::Var(v.to_string());
+        assert_eq!(
+            match_call(
+                &params(&["registration"]),
+                &[
+                    w("algorithm"),
+                    w("passing"),
+                    v("registration"),
+                    w("as"),
+                    w("its"),
+                    w("argument")
+                ]
+            ),
+            vec![(0, 2)]
+        );
+        assert_eq!(
+            match_call(
+                &params(&["message", "options"]),
+                &[
+                    w("with"),
+                    v("message"),
+                    w("and"),
+                    v("options"),
+                    w("as"),
+                    w("the"),
+                    w("arguments")
+                ]
+            ),
+            vec![(0, 1), (1, 3)]
+        );
     }
 
     #[test]
@@ -1619,6 +2935,7 @@ mod tests {
                 ),
             ],
             &[],
+            &KnownTypes::default(),
         );
         let syms: Vec<(&str, &str)> = vars
             .records
@@ -1666,7 +2983,7 @@ mod tests {
             (fetch_at..append_at, context("SPEC_x_fetch", "fetch")),
             (append_at..src.len(), context("SPEC_x_append", "append")),
         ];
-        let vars = algorithm_vars(src, true, &algorithms, &refs);
+        let vars = algorithm_vars(src, true, &algorithms, &refs, &KnownTypes::default());
         let atoms_of = |call: &RawCall| -> Vec<CallAtomKind> {
             call.atoms.iter().map(|(a, _)| a.clone()).collect()
         };

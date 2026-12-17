@@ -45,8 +45,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::algorithm_vars::{
-    CallSite, ExportedSignature, algorithm_vars, exported_signatures, signature_params,
-    var_pendings, var_structured_record,
+    CallSite, ExportedSignature, KnownTypes, algorithm_vars, exported_signatures, field_types,
+    signature_params, var_pendings, var_structured_record,
 };
 use super::markup::{Doc, NodeKind};
 use super::xref::Export;
@@ -930,7 +930,17 @@ pub fn analyze(src: &str, shortname: &str, config: &SpecsConfig) -> (Vec<Record>
         .filter(|p| !p.def && !matches!(p.what, "reference" | "anchor" | "section"))
         .map(|p| p.node)
         .collect();
-    let vars = algorithm_vars(src, false, &algorithm_ranges, &var_refs);
+    // (With its definitions' types, see `field_types`.)
+    let field_defs: Vec<(std::ops::Range<usize>, &str)> = pending
+        .iter()
+        .filter(|p| p.def)
+        .map(|p| (doc.nodes[p.node].range.clone(), p.sym.as_str()))
+        .collect();
+    let known = KnownTypes {
+        fields: field_types(src, false, &field_defs, &var_refs),
+        ..KnownTypes::default()
+    };
+    let vars = algorithm_vars(src, false, &algorithm_ranges, &var_refs, &known);
     let var_records = var_pendings(&vars, &algorithm_ranges, shortname);
     let params = signature_params(&vars, &algorithm_ranges);
     stats.variables = vars.records.len();
@@ -1065,6 +1075,16 @@ pub fn analyze(src: &str, shortname: &str, config: &SpecsConfig) -> (Vec<Record>
                 && let Some(Record::Structured(_, value)) = records.last_mut()
             {
                 value["params"] = params.clone();
+            }
+            // (A definition's type, ex: "<dfn>policy container</dfn> (a policy
+            // container)", see `field_types`.)
+            if let Some((type_pretty, type_sym)) = known.fields.get(&p.sym)
+                && let Some(Record::Structured(_, value)) = records.last_mut()
+            {
+                value["type"] = type_pretty.clone().into();
+                if let Some(type_sym) = type_sym {
+                    value["typesym"] = type_sym.clone().into();
+                }
             }
         }
     }

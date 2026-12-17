@@ -838,7 +838,9 @@ lazy_static! {
 /// with its list, the paragraph right before it (back to a `<p>` or a blank
 /// line); if it opens steps: it ends with ":", or mentions steps (ex: "The
 /// <code data-x="dom-document-hasStorageAccess">hasStorageAccess()</code>
-/// method steps are:").
+/// method steps are:"); or else its own first paragraph, if that ends with
+/// ":" (and a note follows it), or defines an algorithm of one sentence ("To
+/// <dfn>x</dfn> ...", without steps).
 pub(crate) fn algorithm_intro(src: &str, range: &Range<usize>) -> Option<Range<usize>> {
     let text = &src[range.clone()];
     let own_tag = if text.starts_with('<') {
@@ -854,7 +856,8 @@ pub(crate) fn algorithm_intro(src: &str, range: &Range<usize>) -> Option<Range<u
         .find(&text[own_tag..])
         .map_or(text.len(), |m| own_tag + m.start());
     let mut intro = range.start + own_tag..range.start + list;
-    if words(&intro).is_empty() {
+    let own = !words(&intro).is_empty();
+    if !own {
         let from = src.floor_char_boundary(range.start.saturating_sub(1000));
         // (Without the whitespace before the algorithm, ex: Markdown's blank
         // line after its intro.)
@@ -869,8 +872,54 @@ pub(crate) fn algorithm_intro(src: &str, range: &Range<usize>) -> Option<Range<u
         .max()?;
         intro = from + start..from + before.len();
     }
-    let words = words(&intro);
-    (words.ends_with(':') || words.contains("steps")).then_some(intro)
+    let all = words(&intro);
+    if all.ends_with(':') || all.contains("steps") {
+        return Some(intro);
+    }
+    if !own {
+        return None;
+    }
+    // (Or its first paragraph, if it ends with ":" (ex: Fetch's "To
+    // HTTP-network-or-cache fetch, given ...:", before a note), or, of an
+    // algorithm without steps, if it's one defining it, ex: "To
+    // <dfn>terminate</dfn> <var>controller</var> (a fetch controller), set
+    // ...".)
+    // (Or a predicate's, with variables before its definition, ex: "A
+    // <a>header list</a> <var>list</var> <dfn>contains</dfn> a <a>header
+    // name</a> <var>name</var> if ...".)
+    let first = first_paragraph(src, &intro);
+    let first_words = words(&first);
+    let first_text = &src[first.clone()];
+    let sentence = list == text.len()
+        && first_text.find("<dfn").is_some_and(|dfn| {
+            let before = &first_text[..dfn];
+            first_words.starts_with("To ")
+                || ((first_words.starts_with("A ") || first_words.starts_with("An "))
+                    && (before.contains("<var") || before.contains('|')))
+        });
+    (first_words.ends_with(':') || sentence).then_some(first)
+}
+
+/// The first paragraph of `src[range]`: up to a blank line, or another `<p>`.
+fn first_paragraph(src: &str, range: &Range<usize>) -> Range<usize> {
+    let text = &src[range.clone()];
+    let start = text.len() - text.trim_start().len();
+    // (After its own start tag.)
+    let body = if text[start..].starts_with("<p") {
+        text[start..].find('>').map_or(start, |e| start + e + 1)
+    } else {
+        start
+    };
+    let end = [
+        text[body..].find("\n\n"),
+        text[body..].find("<p>"),
+        text[body..].find("<p "),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+    .map_or(text.len(), |e| body + e);
+    range.start + start..range.start + text[..end].trim_end().len()
 }
 
 /// The context of an algorithm at `range` of `src` which defines nothing

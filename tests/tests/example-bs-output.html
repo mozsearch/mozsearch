@@ -1488,7 +1488,7 @@ Possible extra rowspan handling
 		}
 	}
 </style>
-  <meta content="Bikeshed version a035d7dc6, updated Fri Nov 20 03:13:55 2026 +0000" name="generator">
+  <meta content="Bikeshed version 052c16079, updated Thu Dec 10 10:10:41 2026 -0500" name="generator">
   <meta content="dark light" name="color-scheme">
 <style>/* Boilerplate: style-autolinks */
 .css.css, .property.property, .descriptor.descriptor {
@@ -2188,7 +2188,7 @@ var[data-var-color="6"] { --var-vg: #FFBCF2; }
    <p data-fill-with="logo"></p>
    <h1 class="no-ref p-name" id="title">Example</h1>
    <h2 class="heading no-num no-ref no-toc settled" id="profile-and-date"><span class="content">,
-    <time class="dt-updated" datetime="2026-12-10">10 December 2026</time></span></h2>
+    <time class="dt-updated" datetime="2026-12-17">17 December 2026</time></span></h2>
    <div data-fill-with="spec-metadata">
     <dl></dl>
    </div>
@@ -2196,7 +2196,7 @@ var[data-var-color="6"] { --var-vg: #FFBCF2; }
    <p class="copyright" data-fill-with="copyright"><a href="http://creativecommons.org/publicdomain/zero/1.0/" rel="license"><img alt="CC0" height="15" src="https://licensebuttons.net/p/zero/1.0/80x15.png" width="80"></a>
 To the extent possible under law, the editors have waived all copyright
 and related or neighboring rights to this work.
-In addition, as of 10 December 2026,
+In addition, as of 17 December 2026,
 the editors have made this specification available under the
 <a href="https://www.openwebfoundation.org/the-agreements/the-owf-1-0-agreements-granted-claims/owfa-1-0" rel="license">Open Web Foundation Agreement Version 1.0</a>,
 which is available at https://www.openwebfoundation.org/the-agreements/the-owf-1-0-agreements-granted-claims/owfa-1-0.
@@ -2220,6 +2220,12 @@ tools/src/tree_sitter_support/spec_tokenizer.rs).</p>
       <li><a href="#gadgets"><span class="secno">2.1</span> <span class="content">Gadgets</span></a>
       <li><a href="#gizmos"><span class="secno">2.2</span> <span class="content">Gizmos</span></a>
       <li><a href="#properties"><span class="secno">2.3</span> <span class="content">Properties</span></a>
+      <li><a href="#jobs"><span class="secno">2.4</span> <span class="content">Jobs</span></a>
+      <li>
+       <a href="#create-job-algorithm"><span class="secno">2.5</span> <span class="content"><span>Create Job</span></span></a>
+       <ol class="toc">
+        <li><a href="#scheduling"><span class="secno">2.5.1</span> <span class="content">Scheduling</span></a>
+       </ol>
      </ol>
     <li><a href="#conformance"><span class="secno"></span> <span class="content">
     Conformance</span></a>
@@ -2300,6 +2306,49 @@ interface <dfn class="dfn-paneled idl-code" data-dfn-type="interface" data-expor
       <th><a href="https://www.w3.org/TR/web-animations/#animation-type">Animation type:</a>
       <td>discrete
    </table>
+   <h3 bs-pos="56" class="heading settled" data-level="2.4" id="jobs"><span class="secno">2.4. </span><span class="content">Jobs</span><a class="self-link" href="#jobs"></a></h3>
+   <p bs-pos="58">A <dfn bs-pos="58" class="dfn-paneled" data-dfn-type="dfn" data-noexport id="job">job</dfn> has a <dfn bs-pos="58" class="dfn-paneled" data-dfn-for="job" data-dfn-type="dfn" data-noexport id="job-gadget">gadget</dfn> (a <code bs-pos="58" class="idl"><a bs-pos="58" data-link-type="idl" href="#gadget" id="ref-for-gadget">Gadget</a></code>).</p>
+   <section bs-pos="60" class="algorithm" data-algorithm="Create Job">
+    <h3 bs-pos="61" class="heading settled" data-level="2.5" id="create-job-algorithm"><span class="secno">2.5. </span><span class="content"><dfn bs-pos="61" class="dfn-paneled" data-dfn-type="dfn" data-noexport id="create-job">Create Job</dfn></span><a class="self-link" href="#create-job-algorithm"></a></h3>
+    <dl bs-pos="63">
+     <dt bs-pos="63" data-md>Input
+     <dd bs-pos="64" data-md>
+      <p bs-pos="64"><var bs-pos="64">gadget</var>, a <code bs-pos="64" class="idl"><a bs-pos="64" data-link-type="idl" href="#gadget" id="ref-for-gadget①">Gadget</a></code></p>
+     <dd bs-pos="65" data-md>
+      <p bs-pos="65"><var bs-pos="65">force</var>, an optional boolean, false by default</p>
+     <dt bs-pos="66" data-md>Output
+     <dd bs-pos="67" data-md>
+      <p bs-pos="67"><var bs-pos="67">job</var>, a <a bs-pos="67" data-link-type="dfn" href="#job" id="ref-for-job">job</a></p>
+    </dl>
+    <ol bs-pos="69">
+     <li bs-pos="69" data-md>
+      <p bs-pos="69">Let <var bs-pos="69">job</var> be a new <a bs-pos="69" data-link-type="dfn" href="#job" id="ref-for-job①">job</a>.</p>
+     <li bs-pos="70" data-md>
+      <p bs-pos="70">Set <var bs-pos="70">job</var>’s <a bs-pos="70" data-link-type="dfn" href="#job-gadget" id="ref-for-job-gadget">gadget</a> to <var bs-pos="70">gadget</var>.</p>
+     <li bs-pos="71" data-md>
+      <p bs-pos="71">Let <var bs-pos="71">current</var> be <var bs-pos="71">job</var>’s <a bs-pos="71" data-link-type="dfn" href="#job-gadget" id="ref-for-job-gadget①">gadget</a>.</p>
+     <li bs-pos="72" data-md>
+      <p bs-pos="72">Return <var bs-pos="72">job</var>.</p>
+    </ol>
+   </section>
+   <h4 bs-pos="75" class="heading settled" data-level="2.5.1" id="scheduling"><span class="secno">2.5.1. </span><span class="content">Scheduling</span><a class="self-link" href="#scheduling"></a></h4>
+<pre bs-pos="77" class="def highlight idl" data-language="webidl">[<a class="idl-code" data-link-type="extended-attribute" href="https://webidl.spec.whatwg.org/#Exposed" id="ref-for-Exposed①">Exposed</a>=Window]
+interface <dfn class="dfn-paneled idl-code" data-dfn-type="interface" data-export id="jobscheduler"><code>JobScheduler</code></dfn> {
+  <a class="idl-code" data-link-type="interface" href="https://webidl.spec.whatwg.org/#idl-undefined" id="ref-for-idl-undefined①">undefined</a> <a class="idl-code" data-link-type="method" href="#dom-jobscheduler-schedule" id="ref-for-dom-jobscheduler-schedule">schedule</a>(<a data-link-type="idl-name" href="#gadget" id="ref-for-gadget②">Gadget</a> <dfn class="dfn-paneled idl-code" data-dfn-for="JobScheduler/schedule(gadget)" data-dfn-type="argument" data-export id="dom-jobscheduler-schedule-gadget-gadget"><code>gadget</code></dfn>);
+};
+</pre>
+   <div bs-pos="84" class="algorithm" data-algorithm="schedule(gadget)" data-algorithm-for="JobScheduler">
+    
+The <dfn bs-pos="85" class="dfn-paneled idl-code" data-dfn-for="JobScheduler" data-dfn-type="method" data-export id="dom-jobscheduler-schedule"><code>schedule(<var bs-pos="85">gadget</var>)</code></dfn> method steps are:
+
+
+    <ol bs-pos="87">
+     <li bs-pos="87" data-md>
+      <p bs-pos="87">Let <var bs-pos="87">job</var> be the result of running <a bs-pos="87" data-link-type="dfn" href="#create-job" id="ref-for-create-job">Create Job</a> with <var bs-pos="87">gadget</var> and false.</p>
+     <li bs-pos="88" data-md>
+      <p bs-pos="88">Let <var bs-pos="88">same</var> be <var bs-pos="88">job</var>.</p>
+    </ol>
+   </div>
   </main>
   <div data-fill-with="conformance">
    <h2 class="heading no-num no-ref settled" id="conformance"><span class="content">
@@ -2466,10 +2515,15 @@ interface <dfn class="dfn-paneled idl-code" data-dfn-type="interface" data-expor
   <h2 class="heading no-num no-ref settled" id="index"><span class="content">Index</span><a class="self-link" href="#index"></a></h2>
   <h3 class="heading no-num no-ref settled" id="index-defined-here"><span class="content">Terms defined by this specification</span><a class="self-link" href="#index-defined-here"></a></h3>
   <ul class="index">
+   <li><a href="#create-job">Create Job</a><span>, in § 2.5</span>
    <li><a href="#gadget">Gadget</a><span>, in § 2.1</span>
+   <li><a href="#job-gadget">gadget</a><span>, in § 2.4</span>
    <li><a href="#gizmo">gizmo</a><span>, in § 2.2</span>
+   <li><a href="#job">job</a><span>, in § 2.4</span>
+   <li><a href="#jobscheduler">JobScheduler</a><span>, in § 2.5.1</span>
    <li><a href="#poke">poke</a><span>, in § 2</span>
    <li><a href="#dom-gadget-poke">poke()</a><span>, in § 2.1</span>
+   <li><a href="#dom-jobscheduler-schedule">schedule(gadget)</a><span>, in § 2.5.1</span>
    <li><a href="#widget-state">state</a><span>, in § 1</span>
    <li><a href="#unpoke">unpoke</a><span>, in § 2</span>
    <li><a href="#widget">widget</a><span>, in § 1</span>
@@ -2538,6 +2592,11 @@ interface <dfn class="dfn-paneled idl-code" data-dfn-type="interface" data-expor
 <pre class="def highlight idl" data-language="webidl">[<a class="idl-code" data-link-type="extended-attribute" href="https://webidl.spec.whatwg.org/#Exposed">Exposed</a>=Window]
 interface <a href="#gadget"><code>Gadget</code></a> {
   <a class="idl-code" data-link-type="interface" href="https://webidl.spec.whatwg.org/#idl-undefined">undefined</a> <a href="#dom-gadget-poke"><code>poke</code></a>();
+};
+
+[<a class="idl-code" data-link-type="extended-attribute" href="https://webidl.spec.whatwg.org/#Exposed">Exposed</a>=Window]
+interface <a href="#jobscheduler"><code>JobScheduler</code></a> {
+  <a class="idl-code" data-link-type="interface" href="https://webidl.spec.whatwg.org/#idl-undefined">undefined</a> <a class="idl-code" data-link-type="method" href="#dom-jobscheduler-schedule">schedule</a>(<a data-link-type="idl-name" href="#gadget">Gadget</a> <a href="#dom-jobscheduler-schedule-gadget-gadget"><code>gadget</code></a>);
 };
 
 </pre>
@@ -2742,12 +2801,18 @@ function parseHTML(markup) {
 {
 let dfnPanelData = {
 "1548047a": {"dfnID":"1548047a","dfnText":"<color>","external":true,"refSections":[{"refs":[{"id":"ref-for-typedef-color"}],"title":"2.3. Properties"}],"url":"https://drafts.csswg.org/css-color-5/#typedef-color"},
-"5f90bbfb": {"dfnID":"5f90bbfb","dfnText":"undefined","external":true,"refSections":[{"refs":[{"id":"ref-for-idl-undefined"}],"title":"2.1. Gadgets"}],"url":"https://webidl.spec.whatwg.org/#idl-undefined"},
-"889e932f": {"dfnID":"889e932f","dfnText":"Exposed","external":true,"refSections":[{"refs":[{"id":"ref-for-Exposed"}],"title":"2.1. Gadgets"}],"url":"https://webidl.spec.whatwg.org/#Exposed"},
+"5f90bbfb": {"dfnID":"5f90bbfb","dfnText":"undefined","external":true,"refSections":[{"refs":[{"id":"ref-for-idl-undefined"}],"title":"2.1. Gadgets"},{"refs":[{"id":"ref-for-idl-undefined①"}],"title":"2.5.1. Scheduling"}],"url":"https://webidl.spec.whatwg.org/#idl-undefined"},
+"889e932f": {"dfnID":"889e932f","dfnText":"Exposed","external":true,"refSections":[{"refs":[{"id":"ref-for-Exposed"}],"title":"2.1. Gadgets"},{"refs":[{"id":"ref-for-Exposed①"}],"title":"2.5.1. Scheduling"}],"url":"https://webidl.spec.whatwg.org/#Exposed"},
+"create-job": {"dfnID":"create-job","dfnText":"Create Job","external":false,"refSections":[{"refs":[{"id":"ref-for-create-job"}],"title":"2.5.1. Scheduling"}],"url":"#create-job"},
 "dom-gadget-poke": {"dfnID":"dom-gadget-poke","dfnText":"poke","external":false,"refSections":[{"refs":[{"id":"ref-for-dom-gadget-poke"}],"title":"2.1. Gadgets"}],"url":"#dom-gadget-poke"},
+"dom-jobscheduler-schedule": {"dfnID":"dom-jobscheduler-schedule","dfnText":"schedule(gadget)","external":false,"refSections":[{"refs":[{"id":"ref-for-dom-jobscheduler-schedule"}],"title":"2.5.1. Scheduling"}],"url":"#dom-jobscheduler-schedule"},
+"dom-jobscheduler-schedule-gadget-gadget": {"dfnID":"dom-jobscheduler-schedule-gadget-gadget","dfnText":"gadget","external":false,"refSections":[],"url":"#dom-jobscheduler-schedule-gadget-gadget"},
 "f0811ff8": {"dfnID":"f0811ff8","dfnText":"img","external":true,"refSections":[{"refs":[{"id":"ref-for-the-img-element"}],"title":"2.1. Gadgets"}],"url":"https://html.spec.whatwg.org/multipage/embedded-content.html#the-img-element"},
-"gadget": {"dfnID":"gadget","dfnText":"Gadget","external":false,"refSections":[],"url":"#gadget"},
+"gadget": {"dfnID":"gadget","dfnText":"Gadget","external":false,"refSections":[{"refs":[{"id":"ref-for-gadget"}],"title":"2.4. Jobs"},{"refs":[{"id":"ref-for-gadget①"}],"title":"2.5. Create Job"},{"refs":[{"id":"ref-for-gadget②"}],"title":"2.5.1. Scheduling"}],"url":"#gadget"},
 "gizmo": {"dfnID":"gizmo","dfnText":"gizmo","external":false,"refSections":[{"refs":[{"id":"ref-for-gizmo"}],"title":"2.2. Gizmos"}],"url":"#gizmo"},
+"job": {"dfnID":"job","dfnText":"job","external":false,"refSections":[{"refs":[{"id":"ref-for-job"},{"id":"ref-for-job①"}],"title":"2.5. Create Job"}],"url":"#job"},
+"job-gadget": {"dfnID":"job-gadget","dfnText":"gadget","external":false,"refSections":[{"refs":[{"id":"ref-for-job-gadget"},{"id":"ref-for-job-gadget①"}],"title":"2.5. Create Job"}],"url":"#job-gadget"},
+"jobscheduler": {"dfnID":"jobscheduler","dfnText":"JobScheduler","external":false,"refSections":[],"url":"#jobscheduler"},
 "poke": {"dfnID":"poke","dfnText":"poke","external":false,"refSections":[{"refs":[{"id":"ref-for-poke"}],"title":"2.1. Gadgets"},{"refs":[{"id":"ref-for-poke①"}],"title":"2.2. Gizmos"}],"url":"#poke"},
 "propdef-widget-color": {"dfnID":"propdef-widget-color","dfnText":"widget-color","external":false,"refSections":[],"url":"#propdef-widget-color"},
 "unpoke": {"dfnID":"unpoke","dfnText":"unpoke","external":false,"refSections":[],"url":"#unpoke"},
@@ -3634,8 +3699,13 @@ highlightAll();
 "use strict";
 {
 let refsData = {
+"#create-job": {"displayText":"Create Job","export":true,"for_":[],"level":"","normative":true,"shortname":"example","spec":"example","status":"local","text":"create job","type":"dfn","url":"#create-job"},
 "#dom-gadget-poke": {"displayText":"poke()","export":true,"for_":["Gadget"],"level":"","normative":true,"shortname":"example","spec":"example","status":"local","text":"poke()","type":"method","url":"#dom-gadget-poke"},
+"#dom-jobscheduler-schedule": {"displayText":"schedule(gadget)","export":true,"for_":["JobScheduler"],"level":"","normative":true,"shortname":"example","spec":"example","status":"local","text":"schedule(gadget)","type":"method","url":"#dom-jobscheduler-schedule"},
+"#gadget": {"displayText":"Gadget","export":true,"for_":[],"level":"","normative":true,"shortname":"example","spec":"example","status":"local","text":"Gadget","type":"interface","url":"#gadget"},
 "#gizmo": {"displayText":"gizmo","export":true,"for_":[],"level":"","normative":true,"shortname":"example","spec":"example","status":"local","text":"gizmo","type":"dfn","url":"#gizmo"},
+"#job": {"displayText":"job","export":true,"for_":[],"level":"","normative":true,"shortname":"example","spec":"example","status":"local","text":"job","type":"dfn","url":"#job"},
+"#job-gadget": {"displayText":"gadget","export":true,"for_":["job"],"level":"","normative":true,"shortname":"example","spec":"example","status":"local","text":"gadget","type":"dfn","url":"#job-gadget"},
 "#poke": {"displayText":"poke","export":true,"for_":[],"level":"","normative":true,"shortname":"example","spec":"example","status":"local","text":"poke","type":"dfn","url":"#poke"},
 "#propdef-widget-color": {"displayText":"widget-color","export":true,"for_":[],"level":"","normative":true,"shortname":"example","spec":"example","status":"local","text":"widget-color","type":"property","url":"#propdef-widget-color"},
 "#widget": {"displayText":"widget","export":true,"for_":[],"level":"","normative":true,"shortname":"example","spec":"example","status":"local","text":"widget","type":"dfn","url":"#widget"},

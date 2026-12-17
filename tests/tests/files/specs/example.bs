@@ -52,3 +52,38 @@ Percentages: n/a
 Computed value: as specified
 Animation type: discrete
 </pre>
+
+## Jobs ## {#jobs}
+
+A <dfn>job</dfn> has a <dfn for=job>gadget</dfn> (a {{Gadget}}).
+
+<section algorithm>
+<h3 id="create-job-algorithm"><dfn>Create Job</dfn></h3>
+
+  : Input
+  :: |gadget|, a {{Gadget}}
+  :: |force|, an optional boolean, false by default
+  : Output
+  :: |job|, a [=job=]
+
+  1. Let |job| be a new [=job=].
+  1. Set |job|'s [=job/gadget=] to |gadget|.
+  1. Let |current| be |job|'s [=job/gadget=].
+  1. Return |job|.
+</section>
+
+### Scheduling ### {#scheduling}
+
+<pre class=idl>
+[Exposed=Window]
+interface JobScheduler {
+  undefined schedule(Gadget gadget);
+};
+</pre>
+
+<div algorithm>
+The <dfn method for=JobScheduler>schedule(|gadget|)</dfn> method steps are:
+
+1. Let |job| be the result of running [=Create Job=] with |gadget| and false.
+1. Let |same| be |job|.
+</div>

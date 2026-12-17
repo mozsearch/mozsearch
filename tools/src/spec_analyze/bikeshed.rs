@@ -35,8 +35,8 @@ use regex::Regex;
 use serde::Deserialize;
 
 use super::algorithm_vars::{
-    CallSite, ExportedSignature, algorithm_vars, exported_signatures, signature_params,
-    var_pendings, var_structured_record,
+    CallSite, ExportedSignature, KnownTypes, algorithm_vars, exported_signatures, field_types,
+    idl_argument, signature_params, signature_returns, var_pendings, var_structured_record,
 };
 use super::markup::Doc;
 use super::xref::Export;
@@ -342,6 +342,28 @@ fn index_files(index: &BikeshedIndex) -> impl Iterator<Item = &str> {
         .filter_map(|file| file.as_deref())
 }
 
+/// Where `text` is on the line of `at` (as a word), nearest it, for an IDL
+/// definition or reference which isn't at `at`: Bikeshed's columns on a line
+/// of IDL with character references (ex: `Promise&lt;Response&gt; r`) aren't
+/// the source's.
+fn nearest_on_line(src: &str, at: usize, text: &str) -> Option<Range<usize>> {
+    if text.is_empty() {
+        return None;
+    }
+    let start = src[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = src[at..].find('\n').map_or(src.len(), |e| at + e);
+    let line = &src[start..end];
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    line.match_indices(text)
+        .filter(|(i, _)| {
+            !line[..*i].chars().next_back().is_some_and(is_word)
+                && !line[i + text.len()..].chars().next().is_some_and(is_word)
+        })
+        .map(|(i, _)| start + i)
+        .min_by_key(|&pos| pos.abs_diff(at))
+        .map(|pos| pos..pos + text.len())
+}
+
 /// The records of a Bikeshed source (with the files it includes) with its
 /// `index`, for each of the `files` its text is from, by where `locate` says
 /// the index's positions are in it (given their files), and where `place`
@@ -385,6 +407,14 @@ fn analyze_placed(
     // records, and their parents by what they're for (the first).
     let mut structured_defs: Vec<(String, &'static str, Vec<String>, String)> = vec![];
     let mut resolver = ForResolver::default();
+    // (For the spec's types outside its algorithms, see `KnownTypes`: its
+    // definitions but IDL's, its IDL arguments (with what they're for), its
+    // IDL members (by what they're for and their linking texts, ex:
+    // "Clients/matchAll(options)"), and the references in its IDL.)
+    let mut field_defs: Vec<(Range<usize>, String)> = vec![];
+    let mut idl_args: Vec<(Range<usize>, String, Vec<String>)> = vec![];
+    let mut idl_members: HashMap<String, String> = HashMap::new();
+    let mut idl_refs: Vec<(Range<usize>, String, String)> = vec![];
     for dfn in &index.dfns {
         let Some(at) = locate(dfn.file.as_deref(), dfn.line, dfn.col) else {
             stats.unplaced += 1;
@@ -398,12 +428,19 @@ fn analyze_placed(
         };
         let range = if dfn.idl && src[at..].starts_with(&dfn.text) {
             at..at + dfn.text.len()
+        } else if let Some(range) = dfn
+            .idl
+            .then(|| nearest_on_line(src, at, &dfn.text))
+            .flatten()
+        {
+            range
         } else {
             contents(at).unwrap_or_else(|| at..line_end(at).min(at + dfn.text.len().max(1)))
         };
         let sym = spec_symbol(shortname, &dfn.id);
         if !dfn.idl {
             dfn_starts.push((at, sym.clone()));
+            field_defs.push((range.clone(), sym.clone()));
         }
         let kind = dfn_kind(dfn.dfn_type.as_deref().unwrap_or("dfn"));
         let texts = if dfn.lt.is_empty() {
@@ -411,6 +448,21 @@ fn analyze_placed(
         } else {
             dfn.lt.clone()
         };
+        match dfn.dfn_type.as_deref() {
+            Some("argument") if dfn.idl => {
+                idl_args.push((range.clone(), dfn.text.clone(), dfn.dfn_for.clone()));
+            }
+            Some("method" | "constructor") => {
+                for dfn_for in &dfn.dfn_for {
+                    for text in &texts {
+                        idl_members
+                            .entry(format!("{}/{}", dfn_for, text))
+                            .or_insert_with(|| sym.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
         resolver.add(&sym, kind, &texts, &dfn.dfn_for);
         structured_defs.push((sym.clone(), kind, dfn.dfn_for.clone(), dfn.id.clone()));
         defs.insert(&dfn.id, (what.clone(), pretty.clone()));
@@ -472,6 +524,11 @@ fn analyze_placed(
         {
             Some(end) => at..end,
             _ if link.idl && src[at..].starts_with(&link.text) => at..at + link.text.len(),
+            _ if link.idl
+                && let Some(range) = nearest_on_line(src, at, &link.text) =>
+            {
+                range
+            }
             _ => contents(at).unwrap_or(at..at + 1),
         };
         // (Whatever it links to.)
@@ -505,6 +562,9 @@ fn analyze_placed(
             },
         };
         stats.links += 1;
+        if link.idl {
+            idl_refs.push((range.clone(), link.text.clone(), sym.clone()));
+        }
         pending.push(Pending {
             range,
             def: false,
@@ -663,9 +723,32 @@ fn analyze_placed(
         })
         .map(|p| (p.range.clone(), p.sym.as_str()))
         .collect();
-    let vars = algorithm_vars(src, true, &algorithms, &var_refs);
+    // (With the spec's types outside its algorithms: its definitions' (see
+    // `field_types`), and its IDL members' arguments' (see `idl_argument`).)
+    let field_defs: Vec<(Range<usize>, &str)> = field_defs
+        .iter()
+        .map(|(range, sym)| (range.clone(), sym.as_str()))
+        .collect();
+    let mut known = KnownTypes {
+        fields: field_types(src, true, &field_defs, &var_refs),
+        ..KnownTypes::default()
+    };
+    idl_refs.sort_by_key(|(range, _, _)| range.start);
+    for (range, name, fors) in &idl_args {
+        let Some(arg) = idl_argument(src, name, range.clone(), &idl_refs) else {
+            continue;
+        };
+        for member in fors.iter().filter_map(|dfn_for| idl_members.get(dfn_for)) {
+            let args = known.member_args.entry(member.clone()).or_default();
+            if !args.iter().any(|a| a.name == arg.name) {
+                args.push(arg.clone());
+            }
+        }
+    }
+    let vars = algorithm_vars(src, true, &algorithms, &var_refs, &known);
     let var_records = var_pendings(&vars, &algorithms, shortname);
     let params = signature_params(&vars, &algorithms);
+    let returns = signature_returns(&vars, &algorithms);
     stats.variables = vars.records.len();
     stats.parameters = vars.signatures.values().map(|s| s.params.len()).sum();
     stats.undeclared = vars.undeclared;
@@ -778,6 +861,21 @@ fn analyze_placed(
             {
                 value["params"] = params.clone();
             }
+            if let Some(returns) = returns.get(&p.sym)
+                && let Some(Record::Structured(_, value)) = records.last_mut()
+            {
+                value["returns"] = returns.clone();
+            }
+            // (A definition's type, ex: a field's, "<dfn for=request>method</dfn>
+            // (a method)", see `field_types`.)
+            if let Some((type_pretty, type_sym)) = known.fields.get(&p.sym)
+                && let Some(Record::Structured(_, value)) = records.last_mut()
+            {
+                value["type"] = type_pretty.clone().into();
+                if let Some(type_sym) = type_sym {
+                    value["typesym"] = type_sym.clone().into();
+                }
+            }
         }
     }
     for v in var_records {
@@ -884,6 +982,19 @@ mod tests {
         // (Bikeshed leaves out a link's own text.)
         assert_eq!(match_syntax(src, 4, "[=validate and extract=]"), Some(41));
         assert_eq!(match_syntax(src, 4, "{{validate}}"), None);
+    }
+
+    /// An IDL argument's definition, which Bikeshed's index says is where the
+    /// decoded line has it: the word nearest there on its line.
+    #[test]
+    fn test_nearest_on_line() {
+        let src = "<pre class=idl>\n  undefined respondWith(Promise&lt;Response&gt; r);\n</pre>\n";
+        let line = src.find("  undefined").unwrap();
+        // (Its column in "  undefined respondWith(Promise<Response> r);".)
+        let at = line + 42;
+        let r = src.rfind(" r)").unwrap() + 1;
+        assert_eq!(nearest_on_line(src, at, "r"), Some(r..r + 1));
+        assert_eq!(nearest_on_line(src, at, "nowhere"), None);
     }
 
     #[test]

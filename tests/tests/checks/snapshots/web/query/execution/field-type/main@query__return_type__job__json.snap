@@ -1,0 +1,44 @@
+---
+source: src/bin/test-index.rs
+expression: "&to_value(frb).unwrap()"
+input_file: inputs/web/query/execution/field-type/query__return_type__job__json
+---
+{
+  "path_kind_results": [
+    {
+      "path_kind": "normal",
+      "file_names": [],
+      "kind_groups": [
+        {
+          "kind": "Definitions",
+          "pretty": "examplebs Create Job",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "specs/example.bs",
+              "line_spans": [
+                {
+                  "key_line": 61,
+                  "line_range": [
+                    61,
+                    61
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-61\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"61\"></div>\n  <code role=\"cell\" class=\"source-line\">&lt;h3 id=\"create-job-algorithm\"><span class=\"syn_def\" data-symbols=\"SPEC_examplebs_create@2Djob@2Dalgorithm\" data-confidences=\"[&quot;concrete&quot;]\">&lt;dfn><mark class=\"query-hit\">Create Job</mark>&lt;/dfn></span>&lt;/h3>\n</code>\n</div>\n",
+                  "context": "Create Job",
+                  "contextsym": "SPEC_examplebs_create@2Djob",
+                  "hits": [
+                    [
+                      35,
+                      45
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "content_type": "text/html"
+}

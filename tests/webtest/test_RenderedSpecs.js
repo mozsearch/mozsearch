@@ -178,6 +178,32 @@ add_task(async function test_RenderedBikeshed() {
   ok(doc().querySelector('span[data-l="3"]'), "Its text says where it is in its file");
 });
 
+add_task(async function test_RenderedBikeshedTypes() {
+  // The Bikeshed spec's Jobs section (tests/tests/files/specs/example.bs):
+  // Create Job's "Input" and "Output" definition lists (the Service Workers
+  // spec's form of signatures), whose output is a job, and a job's gadget,
+  // "(a {{Gadget}})", a field of the IDL interface's type.
+  await TestUtils.loadPath("/tests/rendered/specs/example.bs");
+  const menu = () => frame.contentDocument.querySelector("#context-menu");
+  const item = text => [...menu().querySelectorAll("a")].find(a => a.textContent.includes(text));
+
+  TestUtils.click(doc().querySelector("dfn#job"));
+  await waitForShown(menu(), "A job's definition's click shows its menu");
+  const returning = item("Algorithms returning");
+  is(returning?.textContent.trim(), "Algorithms returning examplebs job (1)",
+     "which has the algorithms returning it");
+  is(returning?.getAttribute("href"), "/tests/query/default?q=return-type-sym%3ASPEC_examplebs_job",
+     "by its symbol");
+  frame.contentWindow.ContextMenu.hide();
+
+  TestUtils.click(doc().querySelector("dfn#gadget"));
+  await waitForShown(menu(), "Gadget's definition's click shows its menu");
+  const fields = item("Fields of type");
+  is(fields?.textContent.trim(), "Fields of type examplebs Gadget (1)",
+     "which has the fields of its type");
+  frame.contentWindow.ContextMenu.hide();
+});
+
 add_task(async function test_RenderedRespec() {
   // The test tree's ReSpec spec (tests/tests/files/specs/respec/index.html),
   // rendered as ReSpec renders it, offline.

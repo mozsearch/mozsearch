@@ -295,6 +295,42 @@ input_file: inputs/crossref/specs/respec_terms__json
       "crossref_info": {
         "uses": [
           {
+            "path": "specs/example.bs",
+            "path_kind": "normal",
+            "lines": [
+              {
+                "lno": 58,
+                "bounds": [
+                  52,
+                  62
+                ],
+                "line": "A <dfn>job</dfn> has a <dfn for=job>gadget</dfn> (a {{Gadget}}).",
+                "context": "Jobs",
+                "contextsym": "SPEC_examplebs_jobs"
+              },
+              {
+                "lno": 64,
+                "bounds": [
+                  15,
+                  25
+                ],
+                "line": ":: |gadget|, a {{Gadget}}",
+                "context": "Create Job",
+                "contextsym": "SPEC_examplebs_create@2Djob"
+              },
+              {
+                "lno": 80,
+                "bounds": [
+                  19,
+                  25
+                ],
+                "line": "undefined schedule(Gadget gadget);",
+                "context": "Scheduling",
+                "contextsym": "SPEC_examplebs_scheduling"
+              }
+            ]
+          },
+          {
             "path": "specs/respec/index.html",
             "path_kind": "normal",
             "lines": [
@@ -346,6 +382,13 @@ input_file: inputs/crossref/specs/respec_terms__json
               }
             ]
           }
+        ],
+        "field-type-uses": [
+          "SPEC_examplebs_job@2Dgadget"
+        ],
+        "param-type-uses": [
+          "SPEC_examplebs_create@2Djob",
+          "SPEC_examplebs_dom@2Djobscheduler@2Dschedule"
         ],
         "meta": {
           "structured": 1,

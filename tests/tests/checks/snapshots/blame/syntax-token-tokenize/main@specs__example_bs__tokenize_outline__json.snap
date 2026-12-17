@@ -53,6 +53,41 @@ input_file: inputs/blame/syntax-token-tokenize/specs__example_bs__tokenize_outli
         "isDef": true,
         "kind": "section"
       }
+    },
+    {
+      "value": {
+        "pretty": "Widgets::Jobs",
+        "isDef": true,
+        "kind": "section"
+      }
+    },
+    {
+      "value": {
+        "pretty": "Widgets::Jobs::Create%20Job",
+        "isDef": true,
+        "kind": "algorithm"
+      }
+    },
+    {
+      "value": {
+        "pretty": "Widgets::Create%20Job",
+        "isDef": true,
+        "kind": "section"
+      }
+    },
+    {
+      "value": {
+        "pretty": "Widgets::Create%20Job::Scheduling",
+        "isDef": true,
+        "kind": "section"
+      }
+    },
+    {
+      "value": {
+        "pretty": "Widgets::Create%20Job::Scheduling::schedule(|gadget|)",
+        "isDef": true,
+        "kind": "algorithm"
+      }
     }
   ]
 }
