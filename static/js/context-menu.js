@@ -1603,6 +1603,17 @@ var ContextMenu = new (class ContextMenu extends ContextMenuOrSubMenu {
       }
       event.preventDefault();
     }
+    // Another link around code, which isn't a symbol's (ex: a query's "Did
+    // you mean <code>Commit</code>?" correction, see query_results.liquid),
+    // is only followed: its click leaves the page, so a menu of its text's
+    // searches would only flash before it goes (asuth, 2026-12-17: "I get the
+    // "Search for substring" context-menu temporarily even as we navigate to
+    // the search page").
+    if (clickedLink && !sourceLink && !renderedSpecLink &&
+        !event.target.closest("[data-symbols]") &&
+        !clickedLink.closest(".breadcrumbs, svg, .symbol-tree-table, .symbol")) {
+      return;
+    }
 
     // (Another tree's code on the page, or another revision's, is in an
     // element saying whose it is, and how to search it, ex: an algorithm's
