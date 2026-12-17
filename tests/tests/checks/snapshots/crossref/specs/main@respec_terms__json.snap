@@ -322,7 +322,17 @@ input_file: inputs/crossref/specs/respec_terms__json
                 "contextsym": "SPEC_examplebs_jobs"
               },
               {
-                "lno": 64,
+                "lno": 60,
+                "bounds": [
+                  69,
+                  79
+                ],
+                "line": "A [=job=] has a <dfn for=job>backup</dfn>, which is either null or a {{Gadget}} which replaces its [",
+                "context": "Jobs",
+                "contextsym": "SPEC_examplebs_jobs"
+              },
+              {
+                "lno": 66,
                 "bounds": [
                   15,
                   25
@@ -332,7 +342,7 @@ input_file: inputs/crossref/specs/respec_terms__json
                 "contextsym": "SPEC_examplebs_create@2Djob"
               },
               {
-                "lno": 80,
+                "lno": 82,
                 "bounds": [
                   19,
                   25
@@ -397,6 +407,7 @@ input_file: inputs/crossref/specs/respec_terms__json
           }
         ],
         "field-type-uses": [
+          "SPEC_examplebs_job@2Dbackup",
           "SPEC_examplebs_job@2Dgadget"
         ],
         "param-type-uses": [

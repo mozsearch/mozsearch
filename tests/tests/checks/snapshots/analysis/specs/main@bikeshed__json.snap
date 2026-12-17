@@ -735,14 +735,117 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_jobs"
   },
   {
-    "loc": "00061:30-51",
+    "loc": "00060:2-9",
+    "target": 1,
+    "kind": "def",
+    "pretty": "examplebs #ref-for-job",
+    "sym": "SPEC_examplebs_ref@2Dfor@2Djob",
+    "context": "Jobs",
+    "contextsym": "SPEC_examplebs_jobs"
+  },
+  {
+    "loc": "00060:2-9",
+    "source": 1,
+    "syntax": "use",
+    "pretty": "dfn examplebs job",
+    "sym": "SPEC_examplebs_job"
+  },
+  {
+    "loc": "00060:2-9",
+    "target": 1,
+    "kind": "use",
+    "pretty": "examplebs job",
+    "sym": "SPEC_examplebs_job",
+    "context": "Jobs",
+    "contextsym": "SPEC_examplebs_jobs"
+  },
+  {
+    "loc": "00060:29-35",
+    "source": 1,
+    "syntax": "def",
+    "pretty": "dfn examplebs job/backup",
+    "sym": "SPEC_examplebs_job@2Dbackup"
+  },
+  {
+    "loc": "00060:29-35",
+    "target": 1,
+    "kind": "def",
+    "pretty": "examplebs job/backup",
+    "sym": "SPEC_examplebs_job@2Dbackup",
+    "context": "Jobs",
+    "contextsym": "SPEC_examplebs_jobs"
+  },
+  {
+    "loc": "00060:29-35",
+    "structured": 1,
+    "pretty": "examplebs job/backup",
+    "sym": "SPEC_examplebs_job@2Dbackup",
+    "kind": "specDfn",
+    "implKind": "spec",
+    "parentsym": "SPEC_examplebs_job",
+    "rendered": "https://example.github.io/bs/#job-backup",
+    "type": "null or a Gadget",
+    "typesym": "SPEC_examplebs_gadget"
+  },
+  {
+    "loc": "00060:69-79",
+    "target": 1,
+    "kind": "def",
+    "pretty": "examplebs #ref-for-gadget①",
+    "sym": "SPEC_examplebs_ref@2Dfor@2Dgadget@E2@91@A0",
+    "context": "Jobs",
+    "contextsym": "SPEC_examplebs_jobs"
+  },
+  {
+    "loc": "00060:69-79",
+    "source": 1,
+    "syntax": "use",
+    "pretty": "interface examplebs Gadget",
+    "sym": "SPEC_examplebs_gadget"
+  },
+  {
+    "loc": "00060:69-79",
+    "target": 1,
+    "kind": "use",
+    "pretty": "examplebs Gadget",
+    "sym": "SPEC_examplebs_gadget",
+    "context": "Jobs",
+    "contextsym": "SPEC_examplebs_jobs"
+  },
+  {
+    "loc": "00060:99-113",
+    "target": 1,
+    "kind": "def",
+    "pretty": "examplebs #ref-for-job-gadget",
+    "sym": "SPEC_examplebs_ref@2Dfor@2Djob@2Dgadget",
+    "context": "Jobs",
+    "contextsym": "SPEC_examplebs_jobs"
+  },
+  {
+    "loc": "00060:99-113",
+    "source": 1,
+    "syntax": "use",
+    "pretty": "dfn examplebs job/gadget",
+    "sym": "SPEC_examplebs_job@2Dgadget"
+  },
+  {
+    "loc": "00060:99-113",
+    "target": 1,
+    "kind": "use",
+    "pretty": "examplebs job/gadget",
+    "sym": "SPEC_examplebs_job@2Dgadget",
+    "context": "Jobs",
+    "contextsym": "SPEC_examplebs_jobs"
+  },
+  {
+    "loc": "00063:30-51",
     "source": 1,
     "syntax": "def",
     "pretty": "section examplebs Create Job",
     "sym": "SPEC_examplebs_create@2Djob@2Dalgorithm"
   },
   {
-    "loc": "00061:30-51",
+    "loc": "00063:30-51",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs Create Job",
@@ -751,7 +854,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00061:30-51",
+    "loc": "00063:30-51",
     "structured": 1,
     "pretty": "examplebs Create Job",
     "sym": "SPEC_examplebs_create@2Djob@2Dalgorithm",
@@ -760,14 +863,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "rendered": "https://example.github.io/bs/#create-job-algorithm"
   },
   {
-    "loc": "00061:35-45",
+    "loc": "00063:35-45",
     "source": 1,
     "syntax": "def",
     "pretty": "dfn examplebs Create Job",
     "sym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00061:35-45",
+    "loc": "00063:35-45",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs Create Job",
@@ -776,7 +879,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00061:35-45",
+    "loc": "00063:35-45",
     "structured": 1,
     "pretty": "examplebs Create Job",
     "sym": "SPEC_examplebs_create@2Djob",
@@ -804,14 +907,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     }
   },
   {
-    "loc": "00064:6-12",
+    "loc": "00066:6-12",
     "source": 1,
     "syntax": "def",
     "pretty": "parameter examplebs Create Job/gadget (Gadget)",
     "sym": "SPECVAR_examplebs_create@2Djob@@gadget"
   },
   {
-    "loc": "00064:6-12",
+    "loc": "00066:6-12",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs Create Job/gadget (Gadget)",
@@ -820,7 +923,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00064:6-12",
+    "loc": "00066:6-12",
     "structured": 1,
     "pretty": "examplebs Create Job/gadget (Gadget)",
     "sym": "SPECVAR_examplebs_create@2Djob@@gadget",
@@ -831,23 +934,23 @@ input_file: inputs/analysis/specs/bikeshed__json
     "typesym": "SPEC_examplebs_gadget"
   },
   {
-    "loc": "00064:17-27",
+    "loc": "00066:17-27",
     "target": 1,
     "kind": "def",
-    "pretty": "examplebs #ref-for-gadget①",
-    "sym": "SPEC_examplebs_ref@2Dfor@2Dgadget@E2@91@A0",
+    "pretty": "examplebs #ref-for-gadget②",
+    "sym": "SPEC_examplebs_ref@2Dfor@2Dgadget@E2@91@A1",
     "context": "Create Job",
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00064:17-27",
+    "loc": "00066:17-27",
     "source": 1,
     "syntax": "use",
     "pretty": "interface examplebs Gadget",
     "sym": "SPEC_examplebs_gadget"
   },
   {
-    "loc": "00064:17-27",
+    "loc": "00066:17-27",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs Gadget",
@@ -856,14 +959,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00065:6-11",
+    "loc": "00067:6-11",
     "source": 1,
     "syntax": "def",
     "pretty": "parameter examplebs Create Job/force (boolean)",
     "sym": "SPECVAR_examplebs_create@2Djob@@force"
   },
   {
-    "loc": "00065:6-11",
+    "loc": "00067:6-11",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs Create Job/force (boolean)",
@@ -872,7 +975,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00065:6-11",
+    "loc": "00067:6-11",
     "structured": 1,
     "pretty": "examplebs Create Job/force (boolean)",
     "sym": "SPECVAR_examplebs_create@2Djob@@force",
@@ -884,14 +987,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "optional": true
   },
   {
-    "loc": "00067:6-9",
+    "loc": "00069:6-9",
     "source": 1,
     "syntax": "use",
     "pretty": "variable examplebs Create Job/job (job)",
     "sym": "SPECVAR_examplebs_create@2Djob@@job"
   },
   {
-    "loc": "00067:6-9",
+    "loc": "00069:6-9",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs Create Job/job (job)",
@@ -900,23 +1003,23 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00067:14-21",
+    "loc": "00069:14-21",
     "target": 1,
     "kind": "def",
-    "pretty": "examplebs #ref-for-job",
-    "sym": "SPEC_examplebs_ref@2Dfor@2Djob",
+    "pretty": "examplebs #ref-for-job①",
+    "sym": "SPEC_examplebs_ref@2Dfor@2Djob@E2@91@A0",
     "context": "Create Job",
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00067:14-21",
+    "loc": "00069:14-21",
     "source": 1,
     "syntax": "use",
     "pretty": "dfn examplebs job",
     "sym": "SPEC_examplebs_job"
   },
   {
-    "loc": "00067:14-21",
+    "loc": "00069:14-21",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs job",
@@ -925,14 +1028,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00069:10-13",
+    "loc": "00071:10-13",
     "source": 1,
     "syntax": "def",
     "pretty": "variable examplebs Create Job/job (job)",
     "sym": "SPECVAR_examplebs_create@2Djob@@job"
   },
   {
-    "loc": "00069:10-13",
+    "loc": "00071:10-13",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs Create Job/job (job)",
@@ -941,7 +1044,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00069:10-13",
+    "loc": "00071:10-13",
     "structured": 1,
     "pretty": "examplebs Create Job/job (job)",
     "sym": "SPECVAR_examplebs_create@2Djob@@job",
@@ -952,23 +1055,23 @@ input_file: inputs/analysis/specs/bikeshed__json
     "typesym": "SPEC_examplebs_job"
   },
   {
-    "loc": "00069:24-31",
+    "loc": "00071:24-31",
     "target": 1,
     "kind": "def",
-    "pretty": "examplebs #ref-for-job①",
-    "sym": "SPEC_examplebs_ref@2Dfor@2Djob@E2@91@A0",
+    "pretty": "examplebs #ref-for-job②",
+    "sym": "SPEC_examplebs_ref@2Dfor@2Djob@E2@91@A1",
     "context": "Create Job step 1",
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00069:24-31",
+    "loc": "00071:24-31",
     "source": 1,
     "syntax": "use",
     "pretty": "dfn examplebs job",
     "sym": "SPEC_examplebs_job"
   },
   {
-    "loc": "00069:24-31",
+    "loc": "00071:24-31",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs job",
@@ -977,14 +1080,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00070:10-13",
+    "loc": "00072:10-13",
     "source": 1,
     "syntax": "use",
     "pretty": "variable examplebs Create Job/job (job)",
     "sym": "SPECVAR_examplebs_create@2Djob@@job"
   },
   {
-    "loc": "00070:10-13",
+    "loc": "00072:10-13",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs Create Job/job (job)",
@@ -993,23 +1096,23 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00070:17-31",
+    "loc": "00072:17-31",
     "target": 1,
     "kind": "def",
-    "pretty": "examplebs #ref-for-job-gadget",
-    "sym": "SPEC_examplebs_ref@2Dfor@2Djob@2Dgadget",
+    "pretty": "examplebs #ref-for-job-gadget①",
+    "sym": "SPEC_examplebs_ref@2Dfor@2Djob@2Dgadget@E2@91@A0",
     "context": "Create Job step 2",
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00070:17-31",
+    "loc": "00072:17-31",
     "source": 1,
     "syntax": "use",
     "pretty": "dfn examplebs job/gadget",
     "sym": "SPEC_examplebs_job@2Dgadget"
   },
   {
-    "loc": "00070:17-31",
+    "loc": "00072:17-31",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs job/gadget",
@@ -1018,14 +1121,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00070:36-42",
+    "loc": "00072:36-42",
     "source": 1,
     "syntax": "use",
     "pretty": "parameter examplebs Create Job/gadget (Gadget)",
     "sym": "SPECVAR_examplebs_create@2Djob@@gadget"
   },
   {
-    "loc": "00070:36-42",
+    "loc": "00072:36-42",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs Create Job/gadget (Gadget)",
@@ -1034,14 +1137,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00071:10-17",
+    "loc": "00073:10-17",
     "source": 1,
     "syntax": "def",
     "pretty": "variable examplebs Create Job/current (Gadget)",
     "sym": "SPECVAR_examplebs_create@2Djob@@current"
   },
   {
-    "loc": "00071:10-17",
+    "loc": "00073:10-17",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs Create Job/current (Gadget)",
@@ -1050,7 +1153,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00071:10-17",
+    "loc": "00073:10-17",
     "structured": 1,
     "pretty": "examplebs Create Job/current (Gadget)",
     "sym": "SPECVAR_examplebs_create@2Djob@@current",
@@ -1061,14 +1164,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "typesym": "SPEC_examplebs_gadget"
   },
   {
-    "loc": "00071:23-26",
+    "loc": "00073:23-26",
     "source": 1,
     "syntax": "use",
     "pretty": "variable examplebs Create Job/job (job)",
     "sym": "SPECVAR_examplebs_create@2Djob@@job"
   },
   {
-    "loc": "00071:23-26",
+    "loc": "00073:23-26",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs Create Job/job (job)",
@@ -1077,23 +1180,23 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00071:30-44",
+    "loc": "00073:30-44",
     "target": 1,
     "kind": "def",
-    "pretty": "examplebs #ref-for-job-gadget①",
-    "sym": "SPEC_examplebs_ref@2Dfor@2Djob@2Dgadget@E2@91@A0",
+    "pretty": "examplebs #ref-for-job-gadget②",
+    "sym": "SPEC_examplebs_ref@2Dfor@2Djob@2Dgadget@E2@91@A1",
     "context": "Create Job step 3",
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00071:30-44",
+    "loc": "00073:30-44",
     "source": 1,
     "syntax": "use",
     "pretty": "dfn examplebs job/gadget",
     "sym": "SPEC_examplebs_job@2Dgadget"
   },
   {
-    "loc": "00071:30-44",
+    "loc": "00073:30-44",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs job/gadget",
@@ -1102,14 +1205,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00072:13-16",
+    "loc": "00074:13-16",
     "source": 1,
     "syntax": "use",
     "pretty": "variable examplebs Create Job/job (job)",
     "sym": "SPECVAR_examplebs_create@2Djob@@job"
   },
   {
-    "loc": "00072:13-16",
+    "loc": "00074:13-16",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs Create Job/job (job)",
@@ -1118,14 +1221,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00075:4-14",
+    "loc": "00077:4-14",
     "source": 1,
     "syntax": "def",
     "pretty": "section examplebs Scheduling",
     "sym": "SPEC_examplebs_scheduling"
   },
   {
-    "loc": "00075:4-14",
+    "loc": "00077:4-14",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs Scheduling",
@@ -1134,7 +1237,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_scheduling"
   },
   {
-    "loc": "00075:4-14",
+    "loc": "00077:4-14",
     "structured": 1,
     "pretty": "examplebs Scheduling",
     "sym": "SPEC_examplebs_scheduling",
@@ -1147,7 +1250,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     ]
   },
   {
-    "loc": "00078:1-8",
+    "loc": "00080:1-8",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs #ref-for-Exposed①",
@@ -1156,14 +1259,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_scheduling"
   },
   {
-    "loc": "00079:10-22",
+    "loc": "00081:10-22",
     "source": 1,
     "syntax": "def",
     "pretty": "interface examplebs JobScheduler",
     "sym": "SPEC_examplebs_jobscheduler"
   },
   {
-    "loc": "00079:10-22",
+    "loc": "00081:10-22",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs JobScheduler",
@@ -1172,7 +1275,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_scheduling"
   },
   {
-    "loc": "00079:10-22",
+    "loc": "00081:10-22",
     "structured": 1,
     "pretty": "examplebs JobScheduler",
     "sym": "SPEC_examplebs_jobscheduler",
@@ -1181,7 +1284,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "rendered": "https://example.github.io/bs/#jobscheduler"
   },
   {
-    "loc": "00080:2-11",
+    "loc": "00082:2-11",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs #ref-for-idl-undefined①",
@@ -1190,7 +1293,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_scheduling"
   },
   {
-    "loc": "00080:12-20",
+    "loc": "00082:12-20",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs #ref-for-dom-jobscheduler-schedule",
@@ -1199,14 +1302,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_scheduling"
   },
   {
-    "loc": "00080:12-20",
+    "loc": "00082:12-20",
     "source": 1,
     "syntax": "use",
     "pretty": "method examplebs JobScheduler/schedule(gadget)",
     "sym": "SPEC_examplebs_dom@2Djobscheduler@2Dschedule"
   },
   {
-    "loc": "00080:12-20",
+    "loc": "00082:12-20",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs JobScheduler/schedule(gadget)",
@@ -1215,23 +1318,23 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_scheduling"
   },
   {
-    "loc": "00080:21-27",
+    "loc": "00082:21-27",
     "target": 1,
     "kind": "def",
-    "pretty": "examplebs #ref-for-gadget②",
-    "sym": "SPEC_examplebs_ref@2Dfor@2Dgadget@E2@91@A1",
+    "pretty": "examplebs #ref-for-gadget③",
+    "sym": "SPEC_examplebs_ref@2Dfor@2Dgadget@E2@91@A2",
     "context": "Scheduling",
     "contextsym": "SPEC_examplebs_scheduling"
   },
   {
-    "loc": "00080:21-27",
+    "loc": "00082:21-27",
     "source": 1,
     "syntax": "use",
     "pretty": "interface examplebs Gadget",
     "sym": "SPEC_examplebs_gadget"
   },
   {
-    "loc": "00080:21-27",
+    "loc": "00082:21-27",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs Gadget",
@@ -1240,14 +1343,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_scheduling"
   },
   {
-    "loc": "00080:28-34",
+    "loc": "00082:28-34",
     "source": 1,
     "syntax": "def",
     "pretty": "argument examplebs JobScheduler/schedule(gadget)/gadget",
     "sym": "SPEC_examplebs_dom@2Djobscheduler@2Dschedule@2Dgadget@2Dgadget"
   },
   {
-    "loc": "00080:28-34",
+    "loc": "00082:28-34",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs JobScheduler/schedule(gadget)/gadget",
@@ -1256,7 +1359,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_scheduling"
   },
   {
-    "loc": "00080:28-34",
+    "loc": "00082:28-34",
     "structured": 1,
     "pretty": "examplebs JobScheduler/schedule(gadget)/gadget",
     "sym": "SPEC_examplebs_dom@2Djobscheduler@2Dschedule@2Dgadget@2Dgadget",
@@ -1266,14 +1369,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "rendered": "https://example.github.io/bs/#dom-jobscheduler-schedule-gadget-gadget"
   },
   {
-    "loc": "00085:33-51",
+    "loc": "00087:33-51",
     "source": 1,
     "syntax": "def",
     "pretty": "method examplebs JobScheduler/schedule(gadget)",
     "sym": "SPEC_examplebs_dom@2Djobscheduler@2Dschedule"
   },
   {
-    "loc": "00085:33-51",
+    "loc": "00087:33-51",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs JobScheduler/schedule(gadget)",
@@ -1282,7 +1385,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_dom@2Djobscheduler@2Dschedule"
   },
   {
-    "loc": "00085:33-51",
+    "loc": "00087:33-51",
     "structured": 1,
     "pretty": "examplebs JobScheduler/schedule(gadget)",
     "sym": "SPEC_examplebs_dom@2Djobscheduler@2Dschedule",
@@ -1301,14 +1404,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     ]
   },
   {
-    "loc": "00085:43-49",
+    "loc": "00087:43-49",
     "source": 1,
     "syntax": "def",
     "pretty": "parameter examplebs schedule(gadget)/gadget (Gadget)",
     "sym": "SPECVAR_examplebs_dom@2Djobscheduler@2Dschedule@@gadget"
   },
   {
-    "loc": "00085:43-49",
+    "loc": "00087:43-49",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs schedule(gadget)/gadget (Gadget)",
@@ -1317,7 +1420,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_dom@2Djobscheduler@2Dschedule"
   },
   {
-    "loc": "00085:43-49",
+    "loc": "00087:43-49",
     "structured": 1,
     "pretty": "examplebs schedule(gadget)/gadget (Gadget)",
     "sym": "SPECVAR_examplebs_dom@2Djobscheduler@2Dschedule@@gadget",
@@ -1328,14 +1431,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "typesym": "SPEC_examplebs_gadget"
   },
   {
-    "loc": "00087:8-11",
+    "loc": "00089:8-11",
     "source": 1,
     "syntax": "def",
     "pretty": "variable examplebs schedule(gadget)/job (job)",
     "sym": "SPECVAR_examplebs_dom@2Djobscheduler@2Dschedule@@job"
   },
   {
-    "loc": "00087:8-11",
+    "loc": "00089:8-11",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs schedule(gadget)/job (job)",
@@ -1344,7 +1447,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_dom@2Djobscheduler@2Dschedule"
   },
   {
-    "loc": "00087:8-11",
+    "loc": "00089:8-11",
     "structured": 1,
     "pretty": "examplebs schedule(gadget)/job (job)",
     "sym": "SPECVAR_examplebs_dom@2Djobscheduler@2Dschedule@@job",
@@ -1355,7 +1458,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "typesym": "SPEC_examplebs_job"
   },
   {
-    "loc": "00087:38-52",
+    "loc": "00089:38-52",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs #ref-for-create-job",
@@ -1364,14 +1467,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_dom@2Djobscheduler@2Dschedule"
   },
   {
-    "loc": "00087:38-52",
+    "loc": "00089:38-52",
     "source": 1,
     "syntax": "use",
     "pretty": "dfn examplebs Create Job",
     "sym": "SPEC_examplebs_create@2Djob"
   },
   {
-    "loc": "00087:38-52",
+    "loc": "00089:38-52",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs Create Job",
@@ -1380,14 +1483,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_dom@2Djobscheduler@2Dschedule"
   },
   {
-    "loc": "00087:59-65",
+    "loc": "00089:59-65",
     "source": 1,
     "syntax": "use",
     "pretty": "parameter examplebs schedule(gadget)/gadget (Gadget)",
     "sym": "SPECVAR_examplebs_dom@2Djobscheduler@2Dschedule@@gadget"
   },
   {
-    "loc": "00087:59-65",
+    "loc": "00089:59-65",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs schedule(gadget)/gadget (Gadget)",
@@ -1396,14 +1499,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_dom@2Djobscheduler@2Dschedule"
   },
   {
-    "loc": "00088:8-12",
+    "loc": "00090:8-12",
     "source": 1,
     "syntax": "def",
     "pretty": "variable examplebs schedule(gadget)/same (job)",
     "sym": "SPECVAR_examplebs_dom@2Djobscheduler@2Dschedule@@same"
   },
   {
-    "loc": "00088:8-12",
+    "loc": "00090:8-12",
     "target": 1,
     "kind": "def",
     "pretty": "examplebs schedule(gadget)/same (job)",
@@ -1412,7 +1515,7 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_dom@2Djobscheduler@2Dschedule"
   },
   {
-    "loc": "00088:8-12",
+    "loc": "00090:8-12",
     "structured": 1,
     "pretty": "examplebs schedule(gadget)/same (job)",
     "sym": "SPECVAR_examplebs_dom@2Djobscheduler@2Dschedule@@same",
@@ -1423,14 +1526,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "typesym": "SPEC_examplebs_job"
   },
   {
-    "loc": "00088:18-21",
+    "loc": "00090:18-21",
     "source": 1,
     "syntax": "use",
     "pretty": "variable examplebs schedule(gadget)/job (job)",
     "sym": "SPECVAR_examplebs_dom@2Djobscheduler@2Dschedule@@job"
   },
   {
-    "loc": "00088:18-21",
+    "loc": "00090:18-21",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs schedule(gadget)/job (job)",
@@ -1439,14 +1542,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_dom@2Djobscheduler@2Dschedule"
   },
   {
-    "loc": "00087:59-65",
+    "loc": "00089:59-65",
     "source": 1,
     "syntax": "use",
     "pretty": "argument examplebs Create Job/gadget (Gadget)",
     "sym": "SPECVAR_examplebs_create@2Djob@@gadget"
   },
   {
-    "loc": "00087:59-65",
+    "loc": "00089:59-65",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs Create Job/gadget (Gadget)",
@@ -1455,14 +1558,14 @@ input_file: inputs/analysis/specs/bikeshed__json
     "contextsym": "SPEC_examplebs_dom@2Djobscheduler@2Dschedule"
   },
   {
-    "loc": "00087:71-76",
+    "loc": "00089:71-76",
     "source": 1,
     "syntax": "use",
     "pretty": "argument examplebs Create Job/force (boolean)",
     "sym": "SPECVAR_examplebs_create@2Djob@@force"
   },
   {
-    "loc": "00087:71-76",
+    "loc": "00089:71-76",
     "target": 1,
     "kind": "use",
     "pretty": "examplebs Create Job/force (boolean)",

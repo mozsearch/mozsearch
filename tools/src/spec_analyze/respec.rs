@@ -40,7 +40,7 @@ use regex::Regex;
 
 use super::algorithm_vars::{
     CallSite, ExportedSignature, KnownTypes, algorithm_vars, exported_signatures, field_types,
-    signature_params, signature_returns, var_pendings, var_structured_record,
+    prose_field_types, signature_params, signature_returns, var_pendings, var_structured_record,
 };
 use super::markup::{Doc, NodeKind, decode_html};
 use super::wattsi::step_path;
@@ -2199,6 +2199,20 @@ fn analyze_placed(
         fields: field_types(src, false, &field_defs, &var_refs),
         ..KnownTypes::default()
     };
+    // (And those its prose says, see `prose_field_types`, with which of its
+    // definitions are for something.)
+    let for_syms: HashSet<String> = dfns
+        .iter()
+        .filter(|d| d.fors.iter().any(|f| !f.is_empty()))
+        .filter_map(|d| Some(spec_symbol(shortname, d.id.as_deref()?)))
+        .collect();
+    let prose_defs: Vec<(Range<usize>, &str, bool)> = field_defs
+        .iter()
+        .map(|(range, sym)| (range.clone(), *sym, for_syms.contains(*sym)))
+        .collect();
+    for (sym, var_type) in prose_field_types(src, false, &prose_defs, &var_refs) {
+        known.fields.entry(sym).or_insert(var_type);
+    }
     let term_syms: HashMap<String, String> = dfns
         .iter()
         .filter(|d| d.fors.iter().all(|f| f.is_empty()))

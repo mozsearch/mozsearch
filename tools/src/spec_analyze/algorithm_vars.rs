@@ -968,6 +968,143 @@ pub struct KnownTypes {
     pub terms: HashMap<String, String>,
 }
 
+/// The types of the fields (by their definitions' ranges, their contents' or
+/// their elements', and symbols, and whether they're for something, ex:
+/// `<dfn for=database>`) of `src` which say theirs in prose right after
+/// their definitions, in a "which is" clause, ex: IndexedDB's "An [=object
+/// store=] has a <dfn for=object-store>name</dfn>, which is a [=/name=]", "an
+/// <dfn for=database>upgrade transaction</dfn>, which is either null or an
+/// [=/upgrade transaction=]", and the HTML Standard's "The <code>Window</code>
+/// object has an <dfn>associated <code>Document</code></dfn>, which is a
+/// <code>Document</code> object"; with the references in it (`refs`).  Only
+/// a field's (one which is for something, or which something "has a" or
+/// "has an associated"), and only a type a reference names right after its
+/// article (or "null or a", "either"), up to the clause's end (ex: "a
+/// [=/set=] of [=/object stores=] that ..."): not "which is a hint to the
+/// user agent", nor a concept's kind ("A <dfn>request</dfn>, which is a
+/// [=struct=]").
+pub fn prose_field_types(
+    src: &str,
+    bikeshed: bool,
+    defs: &[(Range<usize>, &str, bool)],
+    refs: &[(Range<usize>, &str)],
+) -> HashMap<String, VarType> {
+    let mut refs: Vec<(Range<usize>, &str)> = refs.to_vec();
+    refs.sort_by_key(|(range, _)| (range.start, range.end));
+    let ref_ranges: Vec<Range<usize>> = refs.iter().map(|(range, _)| range.clone()).collect();
+    let mut out = HashMap::new();
+    for (range, sym, has_for) in defs {
+        // (A field: for something, or what something "has a".)
+        let has = || {
+            let from = src.floor_char_boundary(range.start.saturating_sub(200));
+            let before = atoms(src, from..range.start, bikeshed, &ref_ranges);
+            let n = before.len();
+            let w = |k: usize| n.checked_sub(k).and_then(|i| word_at(&before, i));
+            let article = if w(1) == Some("associated") { 2 } else { 1 };
+            matches!(w(article), Some("a" | "an")) && w(article + 1) == Some("has")
+        };
+        if !has_for && !has() {
+            continue;
+        }
+        // (After its end tags.)
+        let mut at = range.end;
+        while src[at..].starts_with("</") {
+            match src[at..].find('>') {
+                Some(e) => at += e + 1,
+                None => break,
+            }
+        }
+        let end = src.floor_char_boundary((at + 400).min(src.len()));
+        let after = atoms(src, at..end, bikeshed, &ref_ranges);
+        let mut k = 0;
+        if after.first().map(|a| &a.kind) == Some(&AtomKind::Punct(',')) {
+            k += 1;
+        }
+        if word_at(&after, k) != Some("which") || word_at(&after, k + 1) != Some("is") {
+            continue;
+        }
+        let start = k + 2;
+        // (Its type's reference right after its article, or "null or a"; or
+        // "the" one, but a field's or a possessive's, ex: IndexedDB's "A
+        // [=cursor=] has a <dfn>request</dfn>, which is the [=/request=] used
+        // to open the cursor", but not "which is the [=f=] of ...".)
+        let lead = after[start..]
+            .iter()
+            .take_while(|a| !matches!(a.kind, AtomKind::Link(_)))
+            .count();
+        if lead == 0 || start + lead >= after.len() {
+            continue;
+        }
+        let the = lead == 1 && word_at(&after, start) == Some("the");
+        let leads_ok = if the {
+            !word_at(&after, start + 2).is_some_and(|w| matches!(w, "of" | "'s" | "’s"))
+        } else {
+            after[start..start + lead].iter().all(|a| {
+                matches!(&a.kind, AtomKind::Word(w)
+                    if matches!(w.as_str(), "a" | "an" | "null" | "or" | "either"))
+            }) && matches!(word_at(&after, start + lead - 1), Some("a" | "an"))
+        };
+        if !leads_ok {
+            continue;
+        }
+        // (Its references and the words joining them, ex: "null or an
+        // [=upgrade transaction=]", "a [=map=] of [=constructors=] to
+        // {{CustomElementRegistry}} objects", up to a description's start, ex:
+        // "a [=list=] exposed through a NamedNodeMap", "an [=index=] or an
+        // [=object store=] from which the cursor is iterating", and without
+        // the joining words it ends with.)
+        // (And a reference's plural's "s", ex: "a [=set=] of
+        // <code>WorkletGlobalScope</code>s", and elements, ex: "a [=list=] of
+        // <code>script</code> elements".)
+        let mut stop = start;
+        while let Some(a) = after.get(stop) {
+            let joins = match &a.kind {
+                AtomKind::Link(_) => true,
+                AtomKind::Word(w) => {
+                    PROSE_TYPE_WORDS.contains(&w.as_str())
+                        || (the && w == "the")
+                        || matches!(w.as_str(), "element" | "elements")
+                        || word_at(&after, stop + 1)
+                            .is_some_and(|n| matches!(n, "element" | "elements"))
+                        || (w == "s"
+                            && matches!(after[stop - 1].kind, AtomKind::Link(_))
+                            && !src[after[stop - 1].range.end..a.range.start]
+                                .contains(char::is_whitespace))
+                }
+                _ => false,
+            };
+            if !joins {
+                break;
+            }
+            stop += 1;
+        }
+        while stop > start + lead
+            && word_at(&after, stop - 1).is_some_and(|w| {
+                matches!(
+                    w,
+                    "a" | "an" | "the" | "or" | "either" | "of" | "from" | "to"
+                )
+            })
+        {
+            stop -= 1;
+        }
+        let (text, type_sym) = phrase_text(src, &after[start..stop], &refs);
+        let (text, _) = type_words(&text);
+        if !text.is_empty() && type_sym.is_some() {
+            out.insert(sym.to_string(), (text, type_sym));
+        }
+    }
+    out
+}
+
+/// The words which join a field's type's references in prose (see
+/// `prose_field_types`), ex: "null or an [=upgrade transaction=]", "a [=set=]
+/// of [=object stores=]", "an [=ordered map=] from [=URLs=] to ...", "a
+/// <code>Document</code> object".
+const PROSE_TYPE_WORDS: &[&str] = &[
+    "a", "an", "or", "null", "either", "of", "from", "to", "object", "objects",
+];
+
 /// The types of the definitions (by their ranges, their contents', or their
 /// elements', and symbols) of `src` which say theirs right after them, in
 /// parentheses, as Infra's form of signatures does a parameter's (ex: "A
@@ -2200,7 +2337,9 @@ pub fn algorithm_vars(
                     accesses.push((atom.range.start, refs[*r].1.to_string(), true));
                 }
             }
-            // ("the [=f=] of |x|")
+            // ("the [=f=] of |x|", but not "the [=f=] of |x|'s [=g=]", whose f
+            // is x's g's, ex: the HTML Standard's "the origin of window's
+            // associated Document")
             if let AtomKind::Link(r) = atom.kind
                 && j > 0
                 && word_at(&all, j - 1) == Some("the")
@@ -2209,6 +2348,7 @@ pub fn algorithm_vars(
                     kind: AtomKind::Var(_),
                     range: var_range,
                 }) = all.get(j + 2)
+                && !word_at(&all, j + 3).is_some_and(|w| matches!(w, "'s" | "’s"))
             {
                 accesses.push((var_range.start, refs[r].1.to_string(), false));
             }
@@ -3236,6 +3376,73 @@ mod tests {
         );
     }
 
+    /// Fields' types in prose, in a "which is" clause (IndexedDB's, the HTML
+    /// Standard's), up to their descriptions; but not a concept's kind, a
+    /// description, or a field's value.
+    #[test]
+    fn test_prose_field_types() {
+        let src = "<p>An [=object store=] has a <dfn for=object-store>name</dfn>, which is a [=/name=].\n<p>A [=database=] has an <dfn for=database>upgrade transaction</dfn>, which is either null or an [=/upgrade transaction=].\n<p>A [=cursor=] has a <dfn for=cursor>source</dfn>, which is an [=/index=] or an [=/object store=] from the cursor's [=cursor/source handle=].\n<p>A [=cursor=] has a <dfn for=cursor>request</dfn>, which is the [=/request=] used to open the cursor.\n<p>A [=transaction=] has a <dfn for=transaction>scope</dfn> which is a [=/set=] of [=/object stores=] that the transaction may interact with.\n<p>A [=registry=] has a <dfn for=registry>map</dfn>, which is a [=map=] of [=constructors=] to {{Registry}} objects.\n<p>The {{Window}} object has an <dfn>associated Document</dfn>, which is a {{Document}} object.\n<p>A [=parser=] has a <dfn for=parser>set</dfn>, which is a [=list=] of <code>script</code> elements.\n<p>A [=list=] has a <dfn for=list>count</dfn>, which is the [=list/size=] of its [=list/items=].\n<p>A <dfn>job</dfn>, which is a [=struct=].\n<p>A [=thing=] has a <dfn for=thing>hint</dfn>, which is a hint to the user agent.\n";
+        let names = [
+            "name",
+            "upgrade transaction",
+            "source",
+            "request",
+            "scope",
+            "map",
+            "associated Document",
+            "set",
+            "count",
+            "job",
+            "hint",
+        ];
+        let syms = names.map(|t| format!("SPEC_x_{}", t));
+        let defs: Vec<(Range<usize>, &str, bool)> = names
+            .iter()
+            .zip(&syms)
+            .map(|(text, sym)| {
+                let start = src.find(&format!(">{}</dfn>", text)).unwrap() + 1;
+                let has_for = src[src[..start].rfind("<dfn").unwrap()..start].contains("for=");
+                (start..start + text.len(), sym.as_str(), has_for)
+            })
+            .collect();
+        let refs = refs(src);
+        let types = prose_field_types(src, true, &defs, &ref_slices(&refs));
+        let mut types: Vec<(&str, &str, Option<&str>)> = types
+            .iter()
+            .map(|(sym, (text, type_sym))| (sym.as_str(), text.as_str(), type_sym.as_deref()))
+            .collect();
+        types.sort();
+        assert_eq!(
+            types,
+            vec![
+                (
+                    "SPEC_x_associated Document",
+                    "Document object",
+                    Some("SPEC_x_Document")
+                ),
+                (
+                    "SPEC_x_map",
+                    "map of constructors to Registry objects",
+                    Some("SPEC_x_map")
+                ),
+                ("SPEC_x_name", "name", Some("SPEC_x_name")),
+                ("SPEC_x_request", "request", Some("SPEC_x_request")),
+                ("SPEC_x_scope", "set of object stores", Some("SPEC_x_set")),
+                ("SPEC_x_set", "list of script elements", Some("SPEC_x_list")),
+                (
+                    "SPEC_x_source",
+                    "index or an object store",
+                    Some("SPEC_x_index")
+                ),
+                (
+                    "SPEC_x_upgrade transaction",
+                    "null or an upgrade transaction",
+                    Some("SPEC_x_upgrade transaction")
+                ),
+            ]
+        );
+    }
+
     /// IDL arguments' types, from their blocks, and an IDL member's steps'
     /// arguments with them.
     #[test]
@@ -3319,12 +3526,13 @@ mod tests {
     /// ("the [=string/concatenate|concatenation=] of |set|").
     #[test]
     fn test_field_owner_types() {
-        let src = "To <dfn>compare</dfn> |a| and |b|:\n1. Let |ta| be the [=key/type=] of |a|.\n1. If |a|'s [=key/value=] is |b|'s [=key/value=], return.\n1. Let |copy| be null.\n1. Set |copy|'s [=Document/URL=] to |a|.\n1. Set |copy|'s [=Element/id=] to |b|.\n1. If |node|'s [=tree/parent=] is null, return.\n1. Let |s| be the [=string/concatenate|concatenation=] of |set|.\n";
+        let src = "To <dfn>compare</dfn> |a| and |b|:\n1. Let |ta| be the [=key/type=] of |a|.\n1. If |a|'s [=key/value=] is |b|'s [=key/value=], return.\n1. Let |copy| be null.\n1. Set |copy|'s [=Document/URL=] to |a|.\n1. Set |copy|'s [=Element/id=] to |b|.\n1. If |node|'s [=tree/parent=] is null, return.\n1. Let |s| be the [=string/concatenate|concatenation=] of |set|.\n1. Set |copy|'s [=Document/origin=] to |b|.\n1. Let |window| be null.\n1. Let |o| be the [=Document/origin=] of |window|'s [=Window/associated Document=].\n";
         let refs = refs(src);
         let refs = ref_slices(&refs);
         let owner = |text: &str| (text.to_string(), Some(format!("SPEC_x_{}", text)));
         let known = KnownTypes {
             field_owners: HashMap::from([
+                ("SPEC_x_origin".to_string(), owner("Document")),
                 ("SPEC_x_type".to_string(), owner("key")),
                 ("SPEC_x_value".to_string(), owner("key")),
                 ("SPEC_x_URL".to_string(), owner("Document")),
@@ -3343,7 +3551,8 @@ mod tests {
             .collect();
         assert_eq!(params, vec![("a", "key", true), ("b", "key", true)]);
         // (copy's fields are a document's and an element's; node's, a
-        // tree's; set's "the concatenation of", an operation.)
+        // tree's; set's "the concatenation of", an operation; and window's
+        // "the origin of", its associated Document's.)
         assert_eq!(types_of(&vars), vec![]);
         assert!(vars.inferred.contains("SPECVAR_x_compare@@a"));
     }

@@ -181,7 +181,24 @@
    "idl": false
   },
   {
-   "line": 61,
+   "line": 60,
+   "col": 17,
+   "id": "job-backup",
+   "oldids": [],
+   "type": "dfn",
+   "for": [
+    "job"
+   ],
+   "lt": [
+    "backup"
+   ],
+   "export": false,
+   "noexport": true,
+   "text": "backup",
+   "idl": false
+  },
+  {
+   "line": 63,
    "col": 31,
    "id": "create-job",
    "oldids": [],
@@ -196,7 +213,7 @@
    "idl": false
   },
   {
-   "line": 79,
+   "line": 81,
    "col": 11,
    "id": "jobscheduler",
    "oldids": [],
@@ -211,7 +228,7 @@
    "idl": true
   },
   {
-   "line": 80,
+   "line": 82,
    "col": 29,
    "id": "dom-jobscheduler-schedule-gadget-gadget",
    "oldids": [],
@@ -228,7 +245,7 @@
    "idl": true
   },
   {
-   "line": 85,
+   "line": 87,
    "col": 5,
    "id": "dom-jobscheduler-schedule",
    "oldids": [],
@@ -569,21 +586,8 @@
    "idl": false
   },
   {
-   "line": 64,
-   "col": 18,
-   "id": "ref-for-gadget①",
-   "href": "#gadget",
-   "type": "idl",
-   "for": [],
-   "lt": "Gadget",
-   "spec": null,
-   "syntax": "{{Gadget}}",
-   "text": "Gadget",
-   "idl": false
-  },
-  {
-   "line": 67,
-   "col": 15,
+   "line": 60,
+   "col": 3,
    "id": "ref-for-job",
    "href": "#job",
    "type": "dfn",
@@ -595,21 +599,21 @@
    "idl": false
   },
   {
-   "line": 69,
-   "col": 25,
-   "id": "ref-for-job①",
-   "href": "#job",
-   "type": "dfn",
+   "line": 60,
+   "col": 70,
+   "id": "ref-for-gadget①",
+   "href": "#gadget",
+   "type": "idl",
    "for": [],
-   "lt": "job",
+   "lt": "Gadget",
    "spec": null,
-   "syntax": "[=job=]",
-   "text": "job",
+   "syntax": "{{Gadget}}",
+   "text": "Gadget",
    "idl": false
   },
   {
-   "line": 70,
-   "col": 18,
+   "line": 60,
+   "col": 100,
    "id": "ref-for-job-gadget",
    "href": "#job-gadget",
    "type": "dfn",
@@ -623,8 +627,47 @@
    "idl": false
   },
   {
+   "line": 66,
+   "col": 18,
+   "id": "ref-for-gadget②",
+   "href": "#gadget",
+   "type": "idl",
+   "for": [],
+   "lt": "Gadget",
+   "spec": null,
+   "syntax": "{{Gadget}}",
+   "text": "Gadget",
+   "idl": false
+  },
+  {
+   "line": 69,
+   "col": 15,
+   "id": "ref-for-job①",
+   "href": "#job",
+   "type": "dfn",
+   "for": [],
+   "lt": "job",
+   "spec": null,
+   "syntax": "[=job=]",
+   "text": "job",
+   "idl": false
+  },
+  {
    "line": 71,
-   "col": 31,
+   "col": 25,
+   "id": "ref-for-job②",
+   "href": "#job",
+   "type": "dfn",
+   "for": [],
+   "lt": "job",
+   "spec": null,
+   "syntax": "[=job=]",
+   "text": "job",
+   "idl": false
+  },
+  {
+   "line": 72,
+   "col": 18,
    "id": "ref-for-job-gadget①",
    "href": "#job-gadget",
    "type": "dfn",
@@ -638,7 +681,22 @@
    "idl": false
   },
   {
-   "line": 78,
+   "line": 73,
+   "col": 31,
+   "id": "ref-for-job-gadget②",
+   "href": "#job-gadget",
+   "type": "dfn",
+   "for": [
+    "job"
+   ],
+   "lt": "gadget",
+   "spec": null,
+   "syntax": "[=job/gadget=]",
+   "text": "gadget",
+   "idl": false
+  },
+  {
+   "line": 80,
    "col": 2,
    "id": "ref-for-Exposed①",
    "href": "https://webidl.spec.whatwg.org/#Exposed",
@@ -651,7 +709,7 @@
    "idl": true
   },
   {
-   "line": 80,
+   "line": 82,
    "col": 3,
    "id": "ref-for-idl-undefined①",
    "href": "https://webidl.spec.whatwg.org/#idl-undefined",
@@ -664,7 +722,7 @@
    "idl": true
   },
   {
-   "line": 80,
+   "line": 82,
    "col": 13,
    "id": "ref-for-dom-jobscheduler-schedule",
    "href": "#dom-jobscheduler-schedule",
@@ -679,9 +737,9 @@
    "idl": true
   },
   {
-   "line": 80,
+   "line": 82,
    "col": 22,
-   "id": "ref-for-gadget②",
+   "id": "ref-for-gadget③",
    "href": "#gadget",
    "type": "idl-name",
    "for": [],
@@ -692,7 +750,7 @@
    "idl": true
   },
   {
-   "line": 87,
+   "line": 89,
    "col": 39,
    "id": "ref-for-create-job",
    "href": "#create-job",
@@ -755,7 +813,7 @@
    "text": "Jobs"
   },
   {
-   "line": 61,
+   "line": 63,
    "col": 1,
    "id": "create-job-algorithm",
    "oldids": [],
@@ -763,7 +821,7 @@
    "text": "Create Job"
   },
   {
-   "line": 75,
+   "line": 77,
    "col": 1,
    "id": "scheduling",
    "oldids": [],
@@ -779,13 +837,13 @@
    "for": null
   },
   {
-   "line": 60,
+   "line": 62,
    "col": 1,
    "name": "Create Job",
    "for": null
   },
   {
-   "line": 84,
+   "line": 86,
    "col": 1,
    "name": "schedule(gadget)",
    "for": "JobScheduler"
@@ -808,32 +866,32 @@
    "path": "1"
   },
   {
-   "line": 69,
-   "col": 1,
-   "path": "1"
-  },
-  {
-   "line": 70,
-   "col": 1,
-   "path": "2"
-  },
-  {
    "line": 71,
    "col": 1,
-   "path": "3"
+   "path": "1"
   },
   {
    "line": 72,
    "col": 1,
+   "path": "2"
+  },
+  {
+   "line": 73,
+   "col": 1,
+   "path": "3"
+  },
+  {
+   "line": 74,
+   "col": 1,
    "path": "4"
   },
   {
-   "line": 87,
+   "line": 89,
    "col": 1,
    "path": "1"
   },
   {
-   "line": 88,
+   "line": 90,
    "col": 1,
    "path": "2"
   }

@@ -36,7 +36,8 @@ use serde::Deserialize;
 
 use super::algorithm_vars::{
     CallSite, ExportedSignature, KnownTypes, algorithm_vars, exported_signatures, field_types,
-    idl_argument, signature_params, signature_returns, var_pendings, var_structured_record,
+    idl_argument, prose_field_types, signature_params, signature_returns, var_pendings,
+    var_structured_record,
 };
 use super::markup::Doc;
 use super::xref::Export;
@@ -419,7 +420,7 @@ fn analyze_placed(
     // definitions but IDL's, its IDL arguments (with what they're for), its
     // IDL members (by what they're for and their linking texts, ex:
     // "Clients/matchAll(options)"), and the references in its IDL.)
-    let mut field_defs: Vec<(Range<usize>, String)> = vec![];
+    let mut field_defs: Vec<(Range<usize>, String, bool)> = vec![];
     let mut idl_args: Vec<(Range<usize>, String, Vec<String>)> = vec![];
     let mut idl_members: HashMap<String, String> = HashMap::new();
     let mut idl_refs: Vec<(Range<usize>, String, String)> = vec![];
@@ -460,7 +461,8 @@ fn analyze_placed(
         let sym = spec_symbol(shortname, &dfn.id);
         if !dfn.idl {
             dfn_starts.push((at, sym.clone()));
-            field_defs.push((range.clone(), sym.clone()));
+            let has_for = dfn.dfn_for.iter().any(|f| !f.is_empty() && f != "/");
+            field_defs.push((range.clone(), sym.clone(), has_for));
         }
         let kind = dfn_kind(dfn.dfn_type.as_deref().unwrap_or("dfn"));
         let texts = if dfn.lt.is_empty() {
@@ -767,14 +769,22 @@ fn analyze_placed(
         .collect();
     // (With the spec's types outside its algorithms: its definitions' (see
     // `field_types`), and its IDL members' arguments' (see `idl_argument`).)
-    let field_defs: Vec<(Range<usize>, &str)> = field_defs
+    let prose_defs: Vec<(Range<usize>, &str, bool)> = field_defs
         .iter()
-        .map(|(range, sym)| (range.clone(), sym.as_str()))
+        .map(|(range, sym, has_for)| (range.clone(), sym.as_str(), *has_for))
+        .collect();
+    let field_defs: Vec<(Range<usize>, &str)> = prose_defs
+        .iter()
+        .map(|(range, sym, _)| (range.clone(), *sym))
         .collect();
     let mut known = KnownTypes {
         fields: field_types(src, true, &field_defs, &var_refs),
         ..KnownTypes::default()
     };
+    // (And those its prose says, see `prose_field_types`.)
+    for (sym, var_type) in prose_field_types(src, true, &prose_defs, &var_refs) {
+        known.fields.entry(sym).or_insert(var_type);
+    }
     for (field, owner) in owned {
         let owner_sym = term_syms.get(&owner.to_lowercase()).cloned();
         known

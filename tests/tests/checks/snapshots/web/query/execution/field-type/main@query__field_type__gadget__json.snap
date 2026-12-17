@@ -11,6 +11,34 @@ input_file: inputs/web/query/execution/field-type/query__field_type__gadget__jso
       "kind_groups": [
         {
           "kind": "Definitions",
+          "pretty": "examplebs job/backup",
+          "facets": [],
+          "by_file": [
+            {
+              "file": "specs/example.bs",
+              "line_spans": [
+                {
+                  "key_line": 60,
+                  "line_range": [
+                    60,
+                    60
+                  ],
+                  "contents": "<div role=\"row\" id=\"line-60\" class=\"source-line-with-number\">\n  <div role=\"cell\" class=\"line-number\" data-line-number=\"60\"></div>\n  <code role=\"cell\" class=\"source-line\">A <span data-symbols=\"SPEC_examplebs_job\" data-confidences=\"[&quot;concrete&quot;]\">[=job=]</span> has a &lt;dfn for=job><span class=\"syn_def\" data-symbols=\"SPEC_examplebs_job@2Dbackup\" data-confidences=\"[&quot;concrete&quot;]\"><mark class=\"query-hit\">backup</mark></span>&lt;/dfn>, which is either null or a <span data-symbols=\"SPEC_examplebs_gadget\" data-confidences=\"[&quot;concrete&quot;]\">{{Gadget}}</span> which replaces its <span data-symbols=\"SPEC_examplebs_job@2Dgadget\" data-confidences=\"[&quot;concrete&quot;]\">[=job/gadget=]</span>.\n</code>\n</div>\n",
+                  "context": "Jobs",
+                  "contextsym": "SPEC_examplebs_jobs",
+                  "hits": [
+                    [
+                      29,
+                      35
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "Definitions",
           "pretty": "examplebs job/gadget",
           "facets": [],
           "by_file": [

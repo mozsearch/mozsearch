@@ -182,7 +182,8 @@ add_task(async function test_RenderedBikeshedTypes() {
   // The Bikeshed spec's Jobs section (tests/tests/files/specs/example.bs):
   // Create Job's "Input" and "Output" definition lists (the Service Workers
   // spec's form of signatures), whose output is a job, and a job's gadget,
-  // "(a {{Gadget}})", a field of the IDL interface's type.
+  // "(a {{Gadget}})", and its backup, "which is either null or a {{Gadget}}"
+  // (its prose), fields of the IDL interface's type.
   await TestUtils.loadPath("/tests/rendered/specs/example.bs");
   const menu = () => frame.contentDocument.querySelector("#context-menu");
   const item = text => [...menu().querySelectorAll("a")].find(a => a.textContent.includes(text));
@@ -199,7 +200,7 @@ add_task(async function test_RenderedBikeshedTypes() {
   TestUtils.click(doc().querySelector("dfn#gadget"));
   await waitForShown(menu(), "Gadget's definition's click shows its menu");
   const fields = item("Fields of type");
-  is(fields?.textContent.trim(), "Fields of type examplebs Gadget (1)",
+  is(fields?.textContent.trim(), "Fields of type examplebs Gadget (2)",
      "which has the fields of its type");
   frame.contentWindow.ContextMenu.hide();
 });

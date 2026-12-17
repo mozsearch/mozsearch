@@ -57,6 +57,8 @@ Animation type: discrete
 
 A <dfn>job</dfn> has a <dfn for=job>gadget</dfn> (a {{Gadget}}).
 
+A [=job=] has a <dfn for=job>backup</dfn>, which is either null or a {{Gadget}} which replaces its [=job/gadget=].
+
 <section algorithm>
 <h3 id="create-job-algorithm"><dfn>Create Job</dfn></h3>
 

@@ -46,7 +46,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::algorithm_vars::{
     CallSite, ExportedSignature, KnownTypes, algorithm_vars, exported_signatures, field_types,
-    signature_params, signature_returns, var_pendings, var_structured_record,
+    prose_field_types, signature_params, signature_returns, var_pendings, var_structured_record,
 };
 use super::markup::{Doc, NodeKind};
 use super::xref::Export;
@@ -943,6 +943,18 @@ pub fn analyze(src: &str, shortname: &str, config: &SpecsConfig) -> (Vec<Record>
         fields: field_types(src, false, &field_defs, &var_refs),
         ..KnownTypes::default()
     };
+    // (And those its prose says, see `prose_field_types`.)
+    let prose_defs: Vec<(std::ops::Range<usize>, &str, bool)> = pending
+        .iter()
+        .filter(|p| p.def)
+        .map(|p| {
+            let has_for = defs.get(&p.node).is_some_and(|def| !def.fors.is_empty());
+            (doc.nodes[p.node].range.clone(), p.sym.as_str(), has_for)
+        })
+        .collect();
+    for (sym, var_type) in prose_field_types(src, false, &prose_defs, &var_refs) {
+        known.fields.entry(sym).or_insert(var_type);
+    }
     // (And the terms its definitions are for, see `KnownTypes::field_owners`,
     // by its terms' names.)
     let mut def_nodes: Vec<&usize> = defs.keys().collect();

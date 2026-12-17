@@ -2308,45 +2308,46 @@ interface <dfn class="dfn-paneled idl-code" data-dfn-type="interface" data-expor
    </table>
    <h3 bs-pos="56" class="heading settled" data-level="2.4" id="jobs"><span class="secno">2.4. </span><span class="content">Jobs</span><a class="self-link" href="#jobs"></a></h3>
    <p bs-pos="58">A <dfn bs-pos="58" class="dfn-paneled" data-dfn-type="dfn" data-noexport id="job">job</dfn> has a <dfn bs-pos="58" class="dfn-paneled" data-dfn-for="job" data-dfn-type="dfn" data-noexport id="job-gadget">gadget</dfn> (a <code bs-pos="58" class="idl"><a bs-pos="58" data-link-type="idl" href="#gadget" id="ref-for-gadget">Gadget</a></code>).</p>
-   <section bs-pos="60" class="algorithm" data-algorithm="Create Job">
-    <h3 bs-pos="61" class="heading settled" data-level="2.5" id="create-job-algorithm"><span class="secno">2.5. </span><span class="content"><dfn bs-pos="61" class="dfn-paneled" data-dfn-type="dfn" data-noexport id="create-job">Create Job</dfn></span><a class="self-link" href="#create-job-algorithm"></a></h3>
-    <dl bs-pos="63">
-     <dt bs-pos="63" data-md>Input
-     <dd bs-pos="64" data-md>
-      <p bs-pos="64"><var bs-pos="64">gadget</var>, a <code bs-pos="64" class="idl"><a bs-pos="64" data-link-type="idl" href="#gadget" id="ref-for-gadget①">Gadget</a></code></p>
-     <dd bs-pos="65" data-md>
-      <p bs-pos="65"><var bs-pos="65">force</var>, an optional boolean, false by default</p>
-     <dt bs-pos="66" data-md>Output
+   <p bs-pos="60">A <a bs-pos="60" data-link-type="dfn" href="#job" id="ref-for-job">job</a> has a <dfn bs-pos="60" class="dfn-paneled" data-dfn-for="job" data-dfn-type="dfn" data-noexport id="job-backup">backup</dfn>, which is either null or a <code bs-pos="60" class="idl"><a bs-pos="60" data-link-type="idl" href="#gadget" id="ref-for-gadget①">Gadget</a></code> which replaces its <a bs-pos="60" data-link-type="dfn" href="#job-gadget" id="ref-for-job-gadget">gadget</a>.</p>
+   <section bs-pos="62" class="algorithm" data-algorithm="Create Job">
+    <h3 bs-pos="63" class="heading settled" data-level="2.5" id="create-job-algorithm"><span class="secno">2.5. </span><span class="content"><dfn bs-pos="63" class="dfn-paneled" data-dfn-type="dfn" data-noexport id="create-job">Create Job</dfn></span><a class="self-link" href="#create-job-algorithm"></a></h3>
+    <dl bs-pos="65">
+     <dt bs-pos="65" data-md>Input
+     <dd bs-pos="66" data-md>
+      <p bs-pos="66"><var bs-pos="66">gadget</var>, a <code bs-pos="66" class="idl"><a bs-pos="66" data-link-type="idl" href="#gadget" id="ref-for-gadget②">Gadget</a></code></p>
      <dd bs-pos="67" data-md>
-      <p bs-pos="67"><var bs-pos="67">job</var>, a <a bs-pos="67" data-link-type="dfn" href="#job" id="ref-for-job">job</a></p>
+      <p bs-pos="67"><var bs-pos="67">force</var>, an optional boolean, false by default</p>
+     <dt bs-pos="68" data-md>Output
+     <dd bs-pos="69" data-md>
+      <p bs-pos="69"><var bs-pos="69">job</var>, a <a bs-pos="69" data-link-type="dfn" href="#job" id="ref-for-job①">job</a></p>
     </dl>
-    <ol bs-pos="69">
-     <li bs-pos="69" data-md>
-      <p bs-pos="69">Let <var bs-pos="69">job</var> be a new <a bs-pos="69" data-link-type="dfn" href="#job" id="ref-for-job①">job</a>.</p>
-     <li bs-pos="70" data-md>
-      <p bs-pos="70">Set <var bs-pos="70">job</var>’s <a bs-pos="70" data-link-type="dfn" href="#job-gadget" id="ref-for-job-gadget">gadget</a> to <var bs-pos="70">gadget</var>.</p>
+    <ol bs-pos="71">
      <li bs-pos="71" data-md>
-      <p bs-pos="71">Let <var bs-pos="71">current</var> be <var bs-pos="71">job</var>’s <a bs-pos="71" data-link-type="dfn" href="#job-gadget" id="ref-for-job-gadget①">gadget</a>.</p>
+      <p bs-pos="71">Let <var bs-pos="71">job</var> be a new <a bs-pos="71" data-link-type="dfn" href="#job" id="ref-for-job②">job</a>.</p>
      <li bs-pos="72" data-md>
-      <p bs-pos="72">Return <var bs-pos="72">job</var>.</p>
+      <p bs-pos="72">Set <var bs-pos="72">job</var>’s <a bs-pos="72" data-link-type="dfn" href="#job-gadget" id="ref-for-job-gadget①">gadget</a> to <var bs-pos="72">gadget</var>.</p>
+     <li bs-pos="73" data-md>
+      <p bs-pos="73">Let <var bs-pos="73">current</var> be <var bs-pos="73">job</var>’s <a bs-pos="73" data-link-type="dfn" href="#job-gadget" id="ref-for-job-gadget②">gadget</a>.</p>
+     <li bs-pos="74" data-md>
+      <p bs-pos="74">Return <var bs-pos="74">job</var>.</p>
     </ol>
    </section>
-   <h4 bs-pos="75" class="heading settled" data-level="2.5.1" id="scheduling"><span class="secno">2.5.1. </span><span class="content">Scheduling</span><a class="self-link" href="#scheduling"></a></h4>
-<pre bs-pos="77" class="def highlight idl" data-language="webidl">[<a class="idl-code" data-link-type="extended-attribute" href="https://webidl.spec.whatwg.org/#Exposed" id="ref-for-Exposed①">Exposed</a>=Window]
+   <h4 bs-pos="77" class="heading settled" data-level="2.5.1" id="scheduling"><span class="secno">2.5.1. </span><span class="content">Scheduling</span><a class="self-link" href="#scheduling"></a></h4>
+<pre bs-pos="79" class="def highlight idl" data-language="webidl">[<a class="idl-code" data-link-type="extended-attribute" href="https://webidl.spec.whatwg.org/#Exposed" id="ref-for-Exposed①">Exposed</a>=Window]
 interface <dfn class="dfn-paneled idl-code" data-dfn-type="interface" data-export id="jobscheduler"><code>JobScheduler</code></dfn> {
-  <a class="idl-code" data-link-type="interface" href="https://webidl.spec.whatwg.org/#idl-undefined" id="ref-for-idl-undefined①">undefined</a> <a class="idl-code" data-link-type="method" href="#dom-jobscheduler-schedule" id="ref-for-dom-jobscheduler-schedule">schedule</a>(<a data-link-type="idl-name" href="#gadget" id="ref-for-gadget②">Gadget</a> <dfn class="dfn-paneled idl-code" data-dfn-for="JobScheduler/schedule(gadget)" data-dfn-type="argument" data-export id="dom-jobscheduler-schedule-gadget-gadget"><code>gadget</code></dfn>);
+  <a class="idl-code" data-link-type="interface" href="https://webidl.spec.whatwg.org/#idl-undefined" id="ref-for-idl-undefined①">undefined</a> <a class="idl-code" data-link-type="method" href="#dom-jobscheduler-schedule" id="ref-for-dom-jobscheduler-schedule">schedule</a>(<a data-link-type="idl-name" href="#gadget" id="ref-for-gadget③">Gadget</a> <dfn class="dfn-paneled idl-code" data-dfn-for="JobScheduler/schedule(gadget)" data-dfn-type="argument" data-export id="dom-jobscheduler-schedule-gadget-gadget"><code>gadget</code></dfn>);
 };
 </pre>
-   <div bs-pos="84" class="algorithm" data-algorithm="schedule(gadget)" data-algorithm-for="JobScheduler">
+   <div bs-pos="86" class="algorithm" data-algorithm="schedule(gadget)" data-algorithm-for="JobScheduler">
     
-The <dfn bs-pos="85" class="dfn-paneled idl-code" data-dfn-for="JobScheduler" data-dfn-type="method" data-export id="dom-jobscheduler-schedule"><code>schedule(<var bs-pos="85">gadget</var>)</code></dfn> method steps are:
+The <dfn bs-pos="87" class="dfn-paneled idl-code" data-dfn-for="JobScheduler" data-dfn-type="method" data-export id="dom-jobscheduler-schedule"><code>schedule(<var bs-pos="87">gadget</var>)</code></dfn> method steps are:
 
 
-    <ol bs-pos="87">
-     <li bs-pos="87" data-md>
-      <p bs-pos="87">Let <var bs-pos="87">job</var> be the result of running <a bs-pos="87" data-link-type="dfn" href="#create-job" id="ref-for-create-job">Create Job</a> with <var bs-pos="87">gadget</var> and false.</p>
-     <li bs-pos="88" data-md>
-      <p bs-pos="88">Let <var bs-pos="88">same</var> be <var bs-pos="88">job</var>.</p>
+    <ol bs-pos="89">
+     <li bs-pos="89" data-md>
+      <p bs-pos="89">Let <var bs-pos="89">job</var> be the result of running <a bs-pos="89" data-link-type="dfn" href="#create-job" id="ref-for-create-job">Create Job</a> with <var bs-pos="89">gadget</var> and false.</p>
+     <li bs-pos="90" data-md>
+      <p bs-pos="90">Let <var bs-pos="90">same</var> be <var bs-pos="90">job</var>.</p>
     </ol>
    </div>
   </main>
@@ -2515,6 +2516,7 @@ The <dfn bs-pos="85" class="dfn-paneled idl-code" data-dfn-for="JobScheduler" da
   <h2 class="heading no-num no-ref settled" id="index"><span class="content">Index</span><a class="self-link" href="#index"></a></h2>
   <h3 class="heading no-num no-ref settled" id="index-defined-here"><span class="content">Terms defined by this specification</span><a class="self-link" href="#index-defined-here"></a></h3>
   <ul class="index">
+   <li><a href="#job-backup">backup</a><span>, in § 2.4</span>
    <li><a href="#create-job">Create Job</a><span>, in § 2.5</span>
    <li><a href="#gadget">Gadget</a><span>, in § 2.1</span>
    <li><a href="#job-gadget">gadget</a><span>, in § 2.4</span>
@@ -2808,10 +2810,11 @@ let dfnPanelData = {
 "dom-jobscheduler-schedule": {"dfnID":"dom-jobscheduler-schedule","dfnText":"schedule(gadget)","external":false,"refSections":[{"refs":[{"id":"ref-for-dom-jobscheduler-schedule"}],"title":"2.5.1. Scheduling"}],"url":"#dom-jobscheduler-schedule"},
 "dom-jobscheduler-schedule-gadget-gadget": {"dfnID":"dom-jobscheduler-schedule-gadget-gadget","dfnText":"gadget","external":false,"refSections":[],"url":"#dom-jobscheduler-schedule-gadget-gadget"},
 "f0811ff8": {"dfnID":"f0811ff8","dfnText":"img","external":true,"refSections":[{"refs":[{"id":"ref-for-the-img-element"}],"title":"2.1. Gadgets"}],"url":"https://html.spec.whatwg.org/multipage/embedded-content.html#the-img-element"},
-"gadget": {"dfnID":"gadget","dfnText":"Gadget","external":false,"refSections":[{"refs":[{"id":"ref-for-gadget"}],"title":"2.4. Jobs"},{"refs":[{"id":"ref-for-gadget①"}],"title":"2.5. Create Job"},{"refs":[{"id":"ref-for-gadget②"}],"title":"2.5.1. Scheduling"}],"url":"#gadget"},
+"gadget": {"dfnID":"gadget","dfnText":"Gadget","external":false,"refSections":[{"refs":[{"id":"ref-for-gadget"},{"id":"ref-for-gadget①"}],"title":"2.4. Jobs"},{"refs":[{"id":"ref-for-gadget②"}],"title":"2.5. Create Job"},{"refs":[{"id":"ref-for-gadget③"}],"title":"2.5.1. Scheduling"}],"url":"#gadget"},
 "gizmo": {"dfnID":"gizmo","dfnText":"gizmo","external":false,"refSections":[{"refs":[{"id":"ref-for-gizmo"}],"title":"2.2. Gizmos"}],"url":"#gizmo"},
-"job": {"dfnID":"job","dfnText":"job","external":false,"refSections":[{"refs":[{"id":"ref-for-job"},{"id":"ref-for-job①"}],"title":"2.5. Create Job"}],"url":"#job"},
-"job-gadget": {"dfnID":"job-gadget","dfnText":"gadget","external":false,"refSections":[{"refs":[{"id":"ref-for-job-gadget"},{"id":"ref-for-job-gadget①"}],"title":"2.5. Create Job"}],"url":"#job-gadget"},
+"job": {"dfnID":"job","dfnText":"job","external":false,"refSections":[{"refs":[{"id":"ref-for-job"}],"title":"2.4. Jobs"},{"refs":[{"id":"ref-for-job①"},{"id":"ref-for-job②"}],"title":"2.5. Create Job"}],"url":"#job"},
+"job-backup": {"dfnID":"job-backup","dfnText":"backup","external":false,"refSections":[],"url":"#job-backup"},
+"job-gadget": {"dfnID":"job-gadget","dfnText":"gadget","external":false,"refSections":[{"refs":[{"id":"ref-for-job-gadget"}],"title":"2.4. Jobs"},{"refs":[{"id":"ref-for-job-gadget①"},{"id":"ref-for-job-gadget②"}],"title":"2.5. Create Job"}],"url":"#job-gadget"},
 "jobscheduler": {"dfnID":"jobscheduler","dfnText":"JobScheduler","external":false,"refSections":[],"url":"#jobscheduler"},
 "poke": {"dfnID":"poke","dfnText":"poke","external":false,"refSections":[{"refs":[{"id":"ref-for-poke"}],"title":"2.1. Gadgets"},{"refs":[{"id":"ref-for-poke①"}],"title":"2.2. Gizmos"}],"url":"#poke"},
 "propdef-widget-color": {"dfnID":"propdef-widget-color","dfnText":"widget-color","external":false,"refSections":[],"url":"#propdef-widget-color"},
