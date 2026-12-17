@@ -49,6 +49,14 @@ kind's add up from its shown groups'; see query-results.js.) {% endcomment -%}
                 Documentation
             {%- when "DocUses" -%}
                 Documentation References
+            {%- when "LeftoverCode" -%}
+                Code
+            {%- when "LeftoverComments" -%}
+                Comments
+            {%- when "LeftoverStrings" -%}
+                Strings
+            {%- when "LeftoverText" -%}
+                Plain text
             {%- else -%}
                 {{ kind_group.kind | escape }}
         {%- endcase -%}

@@ -4,6 +4,10 @@
   `results_file_facets` in pipeline-server.rs), which filter the files (and
   hide the groups left without any).
 {%- endcomment -%}
+{%- comment %} (A `leftovers:` query's: where a name is left, and how many of its instances there are; see cmd_leftovers.rs.) {% endcomment %}
+{%- if results.FlattenedResultsBundle contains "leftovers" %}
+{% include 'query_results/leftovers_note.liquid' note: results.FlattenedResultsBundle.leftovers %}
+{%- endif %}
 {%- comment %} (Only there if they removed more than the results have.) {% endcomment %}
 {%- if results.FlattenedResultsBundle contains "token_history" %}
 {% include 'query_results/token_history_note.liquid' history: results.FlattenedResultsBundle.token_history %}

@@ -4,7 +4,6 @@ use super::cmd_augment_results::AugmentResults;
 use super::cmd_batch_render::BatchRender;
 use super::cmd_block_diagram::BlockDiagram;
 use super::cmd_bug_comment::BugComment;
-use super::cmd_ui_view::UIView;
 use super::cmd_cat_html::CatHtml;
 use super::cmd_compile_results::CompileResults;
 use super::cmd_crash_set::CrashSet;
@@ -21,6 +20,7 @@ use super::cmd_history_journal::HistoryJournal;
 use super::cmd_jq::JQ;
 use super::cmd_jumpref_lookup::JumprefLookup;
 use super::cmd_landings::Landings;
+use super::cmd_leftovers::LeftoversArgs;
 use super::cmd_lock_held::LockHeld;
 use super::cmd_lock_regions::LockRegions;
 use super::cmd_merge_analyses::MergeAnalyses;
@@ -39,6 +39,7 @@ use super::cmd_token_timeline::TokenTimelineArgs;
 use super::cmd_tokenize_source::TokenizeSource;
 use super::cmd_traverse::Traverse;
 use super::cmd_try_review::TryReview;
+use super::cmd_ui_view::UIView;
 use super::cmd_webtest::Webtest;
 use super::cmd_wut::Wut;
 
@@ -121,6 +122,8 @@ pub enum Command {
     Landings(Landings),
     RevAt(RevAt),
     HistoryGrep(HistoryGrepCommandArgs),
+    /// Where a name is left as of a revision (see `cmd_leftovers`).
+    Leftovers(LeftoversArgs),
     TokenHistory(TokenHistoryArgs),
     TokenNames(TokenNamesArgs),
     TokenTimeline(TokenTimelineArgs),

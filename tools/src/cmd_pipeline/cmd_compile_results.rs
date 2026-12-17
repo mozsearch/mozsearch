@@ -563,6 +563,7 @@ impl SearchResults {
                     file: path_container.path,
                     line_spans: vec![],
                     tree: path_container.tree,
+                    rev: None,
                 });
         for search_result in path_container.lines {
             // The tokens only make fulltext matches inside them redundant;
@@ -653,6 +654,7 @@ impl SearchResults {
                         file: path,
                         line_spans: vec![],
                         tree: None,
+                        rev: None,
                     });
             for text_match in file_match.matches {
                 let path_line = format!("{}:{}", path, text_match.line_num);
@@ -1056,6 +1058,7 @@ impl SearchResults {
             tally: None,
             relation_excluded,
             overview,
+            leftovers: None,
         }
     }
 }

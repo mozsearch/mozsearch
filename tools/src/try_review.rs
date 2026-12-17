@@ -128,6 +128,11 @@ pub struct TokenEvolution {
 /// The most renamed names, and files, a patch's summary lists.
 const MAX_EVOLUTION_NAMES: usize = 8;
 
+/// The most of a name's leftovers which a review's "Find them" button finds
+/// and lists in the review (see `leftovers_html`): more, and it's a link to
+/// the `leftovers:` view, which lists them by directory and file.
+const MAX_INLINE_LEFTOVERS: i64 = 24;
+
 /// A renamed name with more instances than this in the tree (right after its
 /// patch, after its stack, or now) is a common one (ex: a member `bytes`
 /// renamed `vector`), whose instances are mostly other things', so that a
@@ -814,15 +819,22 @@ pub fn rename_leftovers_data(
     if let Some(name) = all_of {
         let git_path = tree_config.get_git_path()?.to_string();
         let grep = |name: &str| grep_files(&git_path, &at, name);
+        let source = |path: &str| source_at(&git.repo, &at, path);
+        // (With their lines' texts, for the `leftovers:` view.)
         return Ok(crate::hyperblame::leftovers::all_name_leftovers(
             history,
             &renamed_in,
             &at,
             name,
-            &|path| source_at(&git.repo, &at, path),
+            &source,
             &grep,
         )
-        .map(|leftovers| vec![(name.to_string(), leftovers)])
+        .map(|leftovers| {
+            vec![(
+                name.to_string(),
+                crate::hyperblame::leftovers::with_line_texts(leftovers, &source),
+            )]
+        })
         .unwrap_or_default());
     }
     Ok(crate::hyperblame::leftovers::rename_leftovers(
@@ -9714,6 +9726,23 @@ fn leftovers_html(
             thousands(unfound.min(u32::MAX as i64) as u32)
         ));
     }
+    // (Too many to list here, a link to the `leftovers:` view, which lists
+    // them by directory and file; asuth, 2026-12-17: "While I found the
+    // button's inline display useful when there were just a few answers, is
+    // that something we could provide a query for as a hyperlink like what
+    // we do for "299 in the tree now"?")
+    if let Some((name, renamed_in, at)) = findable.filter(|_| unfound > MAX_INLINE_LEFTOVERS) {
+        let query = format!(
+            "leftovers:{} renamed-in:{} left-at:{}",
+            name, renamed_in, at
+        );
+        html.push_str(&format!(
+            r#" <a class="tr-leftovers-query" href="/{}/query/default?q={}">Find them</a></div>"#,
+            escape(tree),
+            escape(&urlencoding::encode(&query)),
+        ));
+        return html;
+    }
     if let Some((name, renamed_in, at)) = findable {
         let known: Vec<String> = leftovers
             .places
@@ -12735,6 +12764,7 @@ Binary files img.png and img.png differ
             count: 1,
             kind: "comment".to_string(),
             symbol: Some("XPCShellEnvironment::Init".to_string()),
+            text: None,
         };
         let code = crate::hyperblame::leftovers::LeftoverPlace {
             path: "js/xpconnect/src/xpcprivate.h".to_string(),
@@ -12742,6 +12772,7 @@ Binary files img.png and img.png differ
             count: 1,
             kind: "code".to_string(),
             symbol: None,
+            text: None,
         };
         let leftovers = |places: Vec<crate::hyperblame::leftovers::LeftoverPlace>| Leftovers {
             count: places.len() as i64,
@@ -12917,6 +12948,7 @@ Binary files img.png and img.png differ
                     count: 2,
                     kind: "string".to_string(),
                     symbol: Some("ns::F".to_string()),
+                    text: None,
                 },
                 crate::hyperblame::leftovers::LeftoverPlace {
                     path: "c.txt".to_string(),
@@ -12924,6 +12956,7 @@ Binary files img.png and img.png differ
                     count: 1,
                     kind: "text".to_string(),
                     symbol: None,
+                    text: None,
                 },
             ],
             found: 3,
@@ -12959,6 +12992,7 @@ Binary files img.png and img.png differ
                     count: 1,
                     kind: "code".to_string(),
                     symbol: None,
+                    text: None,
                 })
                 .collect(),
             found: 14,
@@ -12999,6 +13033,21 @@ Binary files img.png and img.png differ
                 Some(("A", "aa11", "bb22"))
             )
             .starts_with(r#"<div class="tr-leftovers">Left after this patch: none found; 3 not found in the files looked at <button"#)
+        );
+        // (Or, for too many to list here, a link to the `leftovers:` view.)
+        assert_eq!(
+            leftovers_html(
+                "t",
+                "bug/1",
+                "r2",
+                "after this patch",
+                &Leftovers {
+                    count: 306,
+                    ..Default::default()
+                },
+                Some(("nsPIDOMWindow", "aa11", "bb22"))
+            ),
+            r#"<div class="tr-leftovers">Left after this patch: none found; 306 not found in the files looked at <a class="tr-leftovers-query" href="/t/query/default?q=leftovers%3AnsPIDOMWindow%20renamed-in%3Aaa11%20left-at%3Abb22">Find them</a></div>"#
         );
     }
 

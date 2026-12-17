@@ -688,6 +688,11 @@ pub struct FlattenedResultsBundle {
     /// inheritance hierarchy, if the results have more of them than those.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overview: Option<ResultsOverview>,
+    /// What the results of a `leftovers:` query are (see `cmd_leftovers`):
+    /// where a name is left as of a revision, and how many of its instances
+    /// there are then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leftovers: Option<super::cmd_leftovers::LeftoversNote>,
 }
 
 impl FlattenedResultsBundle {
@@ -820,6 +825,8 @@ impl FlattenedResultsBundle {
             for kind_group in &mut path_kind_group.kind_groups {
                 for file in &mut kind_group.by_file {
                     let file_tree = file.tree.as_deref().unwrap_or(tree);
+                    // (A file of another revision's, its lines there.)
+                    let rev = file.rev.as_deref().or(rev);
                     let href = match rev.filter(|_| file.tree.is_none()) {
                         Some(rev) => {
                             format!("/{}/rev/{}/{}", file_tree, rev, url_encode_path(&file.file))
@@ -869,7 +876,7 @@ impl FlattenedResultsBundle {
         for path_kind_group in &mut self.path_kind_results {
             for kind_group in &mut path_kind_group.kind_groups {
                 for file in &mut kind_group.by_file {
-                    if rev.is_some() && file.tree.is_none() {
+                    if (rev.is_some() || file.rev.is_some()) && file.tree.is_none() {
                         continue;
                     }
                     let file_tree = file.tree.as_deref().unwrap_or(tree);
@@ -1281,6 +1288,12 @@ pub enum PresentationKind {
     ForwardDeclarations,
     // We do give textual occurrences a kind because they are path hit-lists.
     TextualOccurrences,
+    // A `leftovers:` query's results, by their tokens' classes (see
+    // `cmd_leftovers`): in code, comments, strings, and plain text.
+    LeftoverCode,
+    LeftoverComments,
+    LeftoverStrings,
+    LeftoverText,
 }
 
 #[derive(Serialize)]
@@ -1459,6 +1472,11 @@ pub struct FlattenedResultsByFile {
     /// `CrossrefData::add_linked`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tree: Option<Ustr>,
+    /// The revision whose file it is, if its lines aren't the indexed
+    /// revision's (ex: a `leftovers:` query's; see `cmd_leftovers`), which
+    /// its heading and line numbers link to (see `link_line_numbers`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rev: Option<Ustr>,
 }
 
 /// The key of a file's lines (in `compute_path_line_sets`, and for
@@ -2427,6 +2445,7 @@ mod tests {
                 span(9, (9, 9)),
             ],
             tree: None,
+            rev: None,
         };
         let mut path_line_contents = UstrMap::default();
         path_line_contents.insert(

@@ -51,6 +51,10 @@ pub struct LeftoverPlace {
     /// any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
+    /// Its line's text (the first `MAX_LINE_TEXT` characters, without its
+    /// trailing space), if it's known and asked for (see `with_line_texts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -153,6 +157,36 @@ pub fn all_name_leftovers(
             },
         ),
     )
+}
+
+/// The most characters of a leftover's line `with_line_texts` keeps.
+const MAX_LINE_TEXT: usize = 240;
+
+/// `leftovers` with their places' lines' texts (see `LeftoverPlace::text`),
+/// from `source`, their files' sources as of their revision, each read once
+/// for its places (which are by file), ex: for the `leftovers:` view's lines
+/// (see cmd_leftovers.rs).
+pub fn with_line_texts(
+    mut leftovers: Leftovers,
+    source: &dyn Fn(&str) -> Option<String>,
+) -> Leftovers {
+    let mut file: Option<(String, Option<String>)> = None;
+    for place in &mut leftovers.places {
+        if place.line == 0 {
+            continue;
+        }
+        if file.as_ref().is_none_or(|(path, _)| *path != place.path) {
+            file = Some((place.path.clone(), source(&place.path)));
+        }
+        let line = file
+            .as_ref()
+            .and_then(|(_, text)| text.as_deref())
+            .and_then(|text| text.lines().nth(place.line as usize - 1));
+        if let Some(line) = line {
+            place.text = Some(line.trim_end().chars().take(MAX_LINE_TEXT).collect());
+        }
+    }
+    leftovers
 }
 
 /// The leftovers (see `Leftovers`) of the names the commit `renamed_in`
@@ -373,6 +407,7 @@ pub fn name_leftovers(
                     count: 1,
                     kind: kind.to_string(),
                     symbol,
+                    text: None,
                 }),
             }
         }
@@ -642,6 +677,7 @@ mod tests {
                             // (A forward declaration's token's context is
                             // its namespace.)
                             symbol: Some("xpc".to_string()),
+                            text: None,
                         },
                         LeftoverPlace {
                             path: shell_path.to_string(),
@@ -649,6 +685,7 @@ mod tests {
                             count: 1,
                             kind: "comment".to_string(),
                             symbol: Some("XPCShellEnvironment::Init".to_string()),
+                            text: None,
                         },
                         // (In a file the rename didn't change, which the next
                         // commit renaming the name changed.)
@@ -658,6 +695,7 @@ mod tests {
                             count: 1,
                             kind: "comment".to_string(),
                             symbol: None,
+                            text: None,
                         },
                     ],
                     found: 3,

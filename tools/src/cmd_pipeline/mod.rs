@@ -37,6 +37,7 @@ mod cmd_history_grep;
 mod cmd_history_journal;
 mod cmd_jq;
 mod cmd_jumpref_lookup;
+pub mod cmd_leftovers;
 mod cmd_merge_analyses;
 mod cmd_normalize_unstable_data;
 mod cmd_query;

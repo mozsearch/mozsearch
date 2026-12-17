@@ -1082,6 +1082,25 @@ mod tests {
         assert!(groups.get("text-search").is_none());
     }
 
+    /// `leftovers:`, with the renaming commit and the revision looked at, is
+    /// a view of its own.
+    #[test]
+    fn test_leftovers() {
+        let groups: serde_json::Value = serde_json::from_str(&values(
+            "leftovers:nsPIDOMWindow renamed-in:eb17a37caaff left-at:09ac05923076",
+        ))
+        .unwrap();
+        let segment = &groups["leftovers"]["segments"][0];
+        assert_eq!(segment["command"], "leftovers");
+        assert_eq!(segment["args"]["positional_args"][0], "nsPIDOMWindow");
+        assert_eq!(
+            segment["args"]["named_args"]["renamed-in"][0],
+            "eb17a37caaff"
+        );
+        assert_eq!(segment["args"]["named_args"]["at"][0], "09ac05923076");
+        assert!(groups.get("text-search").is_none());
+    }
+
     #[test]
     fn test_token_timeline() {
         // (Each term adds its token to the one timeline.)

@@ -11,6 +11,8 @@
     {%- comment %} (In a try push's context, its head's files; see pipeline-server.) {% endcomment -%}
     {%- assign file_rev = "" -%}
     {%- if file_tree == tree %}{% assign file_rev = search_rev %}{% endif %}
+    {%- comment %} (Or another revision's lines, ex: a `leftovers:` query's; see `FlattenedResultsByFile::rev`.) {% endcomment -%}
+    {%- if file_results contains "rev" %}{% assign file_rev = file_results.rev %}{% endif %}
     <summary>{% include 'path.liquid' path: file_results.file, tree: file_tree, path_rev: file_rev %}</summary>
     {% for line_span in file_results.line_spans -%}
     {%- include 'query_results/line_span.liquid' line_span: line_span, forloop: forloop, tree: file_tree -%}

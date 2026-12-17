@@ -1093,6 +1093,29 @@ command = "token-history"
 args.positional = "$0"
 args.view = true
 
+# Where a name is left as of a revision (see cmd_leftovers.rs): all of its
+# instances there which can be found, each line with its text, by directory
+# and file, after the commit which renamed it (`renamed-in:`), or as of a
+# later revision (`left-at:`, ex: its stack's last patch); a review's renames
+# link to it when a name has too many leftovers to list there (see
+# try_review.rs's `leftovers_html`).
+[term.leftovers]
+[[term.leftovers.group.leftovers]]
+command = "leftovers"
+args.positional = "$0"
+
+[term.renamed-in]
+[[term.renamed-in.group.leftovers]]
+command = "leftovers"
+amend = true
+args.renamed-in = "$0"
+
+[term.left-at]
+[[term.left-at.group.leftovers]]
+command = "leftovers"
+amend = true
+args.at = "$0"
+
 # The tokens of the history's journals matching a pattern: `Foo*` those
 # starting with `Foo`, `*Foo` those ending with it, and `Foo` those containing
 # it, case- and accent-insensitively (see file_format/token_names.rs).
@@ -1290,6 +1313,11 @@ output = "result"
 
 [group.token-history]
 output = "result"
+
+# (A view of its own, like a history grep's.)
+[group.leftovers]
+output = "result"
+exclusive = true
 
 # (A view of its own: a query with it has no searches, and its `path:` and
 # the like only amend it; see `GroupConfig::exclusive`.)
