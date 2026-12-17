@@ -46,7 +46,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::algorithm_vars::{
     CallSite, ExportedSignature, KnownTypes, algorithm_vars, exported_signatures, field_types,
-    signature_params, var_pendings, var_structured_record,
+    signature_params, signature_returns, var_pendings, var_structured_record,
 };
 use super::markup::{Doc, NodeKind};
 use super::xref::Export;
@@ -157,6 +157,9 @@ pub struct Stats {
     /// algorithms' parameters (see `algorithm_vars::call_records`).
     pub signatures: Vec<ExportedSignature>,
     pub calls: Vec<CallSite>,
+    /// The variables declared as other specs' algorithms' results, by their
+    /// symbols, and the algorithms' (see `algorithm_vars::result_types`).
+    pub result_calls: Vec<(String, String)>,
 }
 
 struct Wattsi<'a, 'd> {
@@ -936,17 +939,47 @@ pub fn analyze(src: &str, shortname: &str, config: &SpecsConfig) -> (Vec<Record>
         .filter(|p| p.def)
         .map(|p| (doc.nodes[p.node].range.clone(), p.sym.as_str()))
         .collect();
-    let known = KnownTypes {
+    let mut known = KnownTypes {
         fields: field_types(src, false, &field_defs, &var_refs),
         ..KnownTypes::default()
     };
+    // (And the terms its definitions are for, see `KnownTypes::field_owners`,
+    // by its terms' names.)
+    let mut def_nodes: Vec<&usize> = defs.keys().collect();
+    def_nodes.sort();
+    let mut term_syms: HashMap<String, String> = HashMap::new();
+    for &node in &def_nodes {
+        let def = &defs[node];
+        if def.what == "dfn" && def.fors.is_empty() {
+            term_syms
+                .entry(words(doc, *node).to_lowercase())
+                .or_insert_with(|| def.sym.clone());
+        }
+    }
+    for &node in &def_nodes {
+        let def = &defs[node];
+        if let Some(owner) = def
+            .fors
+            .first()
+            .filter(|f| !f.is_empty() && !f.contains('/'))
+        {
+            let owner = owner.split_whitespace().collect::<Vec<_>>().join(" ");
+            let owner_sym = term_syms.get(&owner.to_lowercase()).cloned();
+            known
+                .field_owners
+                .insert(def.sym.clone(), (owner, owner_sym));
+        }
+    }
+    known.terms = term_syms;
     let vars = algorithm_vars(src, false, &algorithm_ranges, &var_refs, &known);
     let var_records = var_pendings(&vars, &algorithm_ranges, shortname);
     let params = signature_params(&vars, &algorithm_ranges);
+    let returns = signature_returns(&vars, &algorithm_ranges);
     stats.variables = vars.records.len();
     stats.parameters = vars.signatures.values().map(|s| s.params.len()).sum();
     stats.undeclared = vars.undeclared;
     stats.signatures = exported_signatures(&vars, &algorithm_ranges, shortname);
+    stats.result_calls = vars.result_calls.clone();
     // (The cross-references, by where they start, for the calls'
     // contexts.)
     let ref_nodes: HashMap<usize, usize> = pending_ref_nodes
@@ -1075,6 +1108,11 @@ pub fn analyze(src: &str, shortname: &str, config: &SpecsConfig) -> (Vec<Record>
                 && let Some(Record::Structured(_, value)) = records.last_mut()
             {
                 value["params"] = params.clone();
+            }
+            if let Some(returns) = returns.get(&p.sym)
+                && let Some(Record::Structured(_, value)) = records.last_mut()
+            {
+                value["returns"] = returns.clone();
             }
             // (A definition's type, ex: "<dfn>policy container</dfn> (a policy
             // container)", see `field_types`.)

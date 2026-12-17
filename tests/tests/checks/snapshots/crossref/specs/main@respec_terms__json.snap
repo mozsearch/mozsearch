@@ -112,8 +112,18 @@ input_file: inputs/crossref/specs/respec_terms__json
           "overrides": [],
           "props": [],
           "variants": [],
-          "algorithm": true,
-          "rendered": "https://example.github.io/respec/#dom-gizmo-poke"
+          "params": [
+            {
+              "name": "options",
+              "type": "GizmoOptions",
+              "typesym": "SPEC_examplerespec_dom@2Dgizmooptions",
+              "default": "{}",
+              "optional": true,
+              "sym": "SPECVAR_examplerespec_dom@2Dgizmo@2Dpoke@@options"
+            }
+          ],
+          "rendered": "https://example.github.io/respec/#dom-gizmo-poke",
+          "algorithm": true
         }
       },
       "relation": "Queried",
@@ -263,6 +273,9 @@ input_file: inputs/crossref/specs/respec_terms__json
               }
             ]
           }
+        ],
+        "param-type-uses": [
+          "SPEC_examplerespec_dom@2Dgizmo@2Dpoke"
         ],
         "meta": {
           "structured": 1,

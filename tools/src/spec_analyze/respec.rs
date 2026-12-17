@@ -38,9 +38,13 @@ use std::ops::Range;
 use lazy_static::lazy_static;
 use regex::Regex;
 
+use super::algorithm_vars::{
+    CallSite, ExportedSignature, KnownTypes, algorithm_vars, exported_signatures, field_types,
+    signature_params, signature_returns, var_pendings, var_structured_record,
+};
 use super::markup::{Doc, NodeKind, decode_html};
 use super::wattsi::step_path;
-use super::webidl_defs::{IdlDef, IdlReference, idl_defs, idl_references};
+use super::webidl_defs::{IdlDef, IdlReference, idl_arguments, idl_defs, idl_references};
 use super::xref::{Export, Query, Terms};
 use super::{
     Combined, ForResolver, InContext, Lines, SpecsConfig, dfn_kind, intro_context, normalize_path,
@@ -62,6 +66,19 @@ pub struct Stats {
     pub external: usize,
     /// References to other specs' terms (see `xref`).
     pub xrefs: usize,
+    /// Algorithms' variables' occurrences, the parameters of their
+    /// signatures, and the variables which their algorithms don't declare
+    /// (see `algorithm_vars`).
+    pub variables: usize,
+    pub parameters: usize,
+    pub undeclared: usize,
+    /// The algorithms' signatures, the references in their steps which may
+    /// be calls, and the variables declared as other specs' algorithms'
+    /// results, by their files (see `algorithm_vars::call_records` and
+    /// `algorithm_vars::result_types`).
+    pub signatures: Vec<ExportedSignature>,
+    pub calls: Vec<CallSite>,
+    pub result_calls: Vec<(usize, String, String)>,
 }
 
 /// What a ReSpec source's rendered view needs (see `rendered_specs::respec`),
@@ -968,6 +985,16 @@ fn analyze_placed(
     // (Their references, ex: arguments' types, by their blocks, and partial
     // definitions' names, which are references to other specs'.)
     let mut idl_type_refs: Vec<(usize, Range<usize>, String, IdlReference)> = vec![];
+    // (And its operations' arguments, for their steps', see
+    // `KnownTypes::member_args`: what they're members of, their names, and
+    // their arguments' names, types' bytes and text, whether they're
+    // optional, and their defaults.)
+    #[allow(clippy::type_complexity)]
+    let mut idl_ops: Vec<(
+        String,
+        String,
+        Vec<(String, Range<usize>, String, bool, Option<String>)>,
+    )> = vec![];
     let mut idl_partials: Vec<(usize, Range<usize>, String, &'static str)> = vec![];
     for node in shown() {
         if !doc.is(node, "pre")
@@ -977,6 +1004,22 @@ fn analyze_placed(
         }
         let content = doc.content_range(node);
         let text = idl_text(&src[content.clone()]);
+        for op in idl_arguments(&text) {
+            let args = op
+                .args
+                .into_iter()
+                .map(|arg| {
+                    let type_text = text[arg.type_range.clone()]
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let range =
+                        content.start + arg.type_range.start..content.start + arg.type_range.end;
+                    (arg.name, range, type_text, arg.optional, arg.default)
+                })
+                .collect();
+            idl_ops.push((op.parent.unwrap_or_default(), op.name, args));
+        }
         for (range, name, kind) in idl_references(&text) {
             idl_type_refs.push((
                 node,
@@ -2138,6 +2181,125 @@ fn analyze_placed(
         section_at(pos)
     };
 
+    // Algorithms' variables, and their signatures' parameters (from their
+    // references, for the parameters' types), as Wattsi's are, with the
+    // spec's definitions' types (see `field_types`) and the terms its
+    // definitions are for (see `KnownTypes::field_owners`).
+    let var_refs: Vec<(Range<usize>, &str)> = pending
+        .iter()
+        .filter(|p| !p.def && p.what != "section" && !p.sym.contains("_bib@2D"))
+        .map(|p| (p.range.clone(), p.sym.as_str()))
+        .collect();
+    let field_defs: Vec<(Range<usize>, &str)> = pending
+        .iter()
+        .filter(|p| p.def && p.what != "section")
+        .map(|p| (p.range.clone(), p.sym.as_str()))
+        .collect();
+    let mut known = KnownTypes {
+        fields: field_types(src, false, &field_defs, &var_refs),
+        ..KnownTypes::default()
+    };
+    let term_syms: HashMap<String, String> = dfns
+        .iter()
+        .filter(|d| d.fors.iter().all(|f| f.is_empty()))
+        .filter_map(|d| {
+            Some((
+                d.title.to_lowercase(),
+                spec_symbol(shortname, d.id.as_deref()?),
+            ))
+        })
+        .collect();
+    // (Its IDL operations' arguments, by their definitions' symbols, with
+    // their types' first references' symbols, but containers', see
+    // `algorithm_vars::idl_argument`.)
+    for (parent, name, args) in &idl_ops {
+        let Some(id) = idl_targets
+            .get(&(parent.clone(), name.clone()))
+            .and_then(|&dfn| dfns[dfn].id.clone())
+        else {
+            continue;
+        };
+        let params = args
+            .iter()
+            .map(|(arg, type_range, type_text, optional, default)| {
+                let in_type: Vec<&(Range<usize>, &str)> = var_refs
+                    .iter()
+                    .filter(|(range, _)| {
+                        range.start >= type_range.start && range.end <= type_range.end
+                    })
+                    .collect();
+                let type_sym = in_type
+                    .iter()
+                    .find(|(range, _)| {
+                        !super::algorithm_vars::IDL_CONTAINERS.contains(&src[range.clone()].trim())
+                    })
+                    .or(in_type.first())
+                    .map(|(_, sym)| sym.to_string());
+                super::algorithm_vars::Param {
+                    name: arg.clone(),
+                    type_pretty: type_text.clone(),
+                    type_sym,
+                    default: default.clone(),
+                    optional: *optional,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        known
+            .member_args
+            .entry(spec_symbol(shortname, &id))
+            .or_insert(params);
+    }
+    for d in &dfns {
+        let (Some(id), Some(owner)) = (&d.id, d.fors.first()) else {
+            continue;
+        };
+        if owner.is_empty() || owner.contains('/') {
+            continue;
+        }
+        known.field_owners.insert(
+            spec_symbol(shortname, id),
+            (owner.clone(), term_syms.get(&owner.to_lowercase()).cloned()),
+        );
+    }
+    known.terms = term_syms;
+    // (ReSpec has `|x|` variables too, and `|x:Type|`.)
+    let vars = algorithm_vars(src, true, &algorithms, &var_refs, &known);
+    let var_records = var_pendings(&vars, &algorithms, shortname);
+    let params = signature_params(&vars, &algorithms);
+    let returns = signature_returns(&vars, &algorithms);
+    stats.variables = vars.records.len();
+    stats.parameters = vars.signatures.values().map(|s| s.params.len()).sum();
+    stats.undeclared = vars.undeclared;
+    stats.signatures = exported_signatures(&vars, &algorithms, shortname);
+    for (sym, callee) in &vars.result_calls {
+        if let Some(record) = vars.records.iter().find(|r| r.def && &r.sym == sym)
+            && let Some((file, _)) = place(&record.range)
+        {
+            stats.result_calls.push((file, sym.clone(), callee.clone()));
+        }
+    }
+    for call in &vars.calls {
+        let Some((file, _)) = place(&call.range) else {
+            continue;
+        };
+        let locs: Option<Vec<Location>> = call
+            .atoms
+            .iter()
+            .map(|(_, range)| place(range).map(|(_, loc)| loc))
+            .collect();
+        let Some(locs) = locs else {
+            continue;
+        };
+        stats.calls.push(CallSite {
+            file,
+            callee: call.callee.clone(),
+            context: context_at(call.range.start),
+            atoms: call.atoms.iter().map(|(atom, _)| atom.clone()).collect(),
+            locs,
+        });
+    }
+
     // Structured records: definitions' kinds and parents.
     let mut resolver = ForResolver::default();
     for d in &dfns {
@@ -2211,6 +2373,31 @@ fn analyze_placed(
             {
                 value["algorithm"] = serde_json::Value::Bool(true);
             }
+            if let Some(Record::Structured(_, value)) = records.last_mut() {
+                if let Some(params) = params.get(&p.sym) {
+                    value["params"] = params.clone();
+                }
+                if let Some(returns) = returns.get(&p.sym) {
+                    value["returns"] = returns.clone();
+                }
+                if let Some((type_pretty, type_sym)) = known.fields.get(&p.sym) {
+                    value["type"] = type_pretty.clone().into();
+                    if let Some(type_sym) = type_sym {
+                        value["typesym"] = type_sym.clone().into();
+                    }
+                }
+            }
+        }
+    }
+    for v in var_records {
+        let Some((file, loc)) = place(&v.range) else {
+            continue;
+        };
+        let context = context_at(v.range.start);
+        let records = &mut file_records[file];
+        spec_records(records, loc, v.def, v.what, &v.pretty, &v.sym, &context);
+        if let Some(fields) = v.structured {
+            records.push(var_structured_record(loc, &v.pretty, &v.sym, fields));
         }
     }
     for records in &mut file_records {
@@ -3117,6 +3304,9 @@ var respecConfig = { shortName: "example-respec", specStatus: "ED" };
                 "[=gizmo/state=] dfn-state",
                 "[=gizmo=] dfn-gizmo",
                 "{{GizmoOptions}} dom-gizmooptions",
+                // (Its algorithms' variables, ex: poke()'s steps' |options|,
+                // its IDL argument.)
+                "options SPECVAR_example@2Drespec_dom@2Dgizmo@2Dpoke@@options",
                 "{{GizmoOptions/force}} dom-gizmooptions-force",
                 "poke dfn-poke",
                 "gizmos dfn-gizmo",
@@ -3445,6 +3635,7 @@ interface Thing : EventTarget {
                 "Exposed SPEC_webidl_Exposed",
                 "DOMString SPEC_webidl_idl@2DDOMString",
                 "DOMString SPEC_webidl_idl@2DDOMString",
+                "options SPECVAR_example@2Drespec_dom@2Dgizmo@2Dpoke@@options",
                 "node SPEC_dom_concept@2Dnode",
                 "{{Gadget}} SPEC_examplebs_gadget",
                 "{{Gadget/poke()}} SPEC_examplebs_dom@2Dgadget@2Dpoke",

@@ -286,6 +286,10 @@ fn main() {
     // parameters once all are known (see `algorithm_vars::call_records`).
     let mut signatures: Vec<ExportedSignature> = vec![];
     let mut calls: Vec<(String, CallSite)> = vec![];
+    // (And the variables declared as other specs' algorithms' results, by
+    // their files, whose types are what those return; see
+    // `algorithm_vars::result_types`.)
+    let mut result_calls: Vec<(String, String, String)> = vec![];
     // The specs' exported definitions, which ReSpec specs' references to
     // other specs' terms are to (see `xref`); so ReSpec specs are analyzed
     // last.
@@ -318,6 +322,9 @@ fn main() {
             SpecFormat::Wattsi => {
                 let (mut records, mut stats) = wattsi::analyze(&source, spec.shortname(), &config);
                 signatures.append(&mut stats.signatures);
+                for (var, callee) in std::mem::take(&mut stats.result_calls) {
+                    result_calls.push((path.clone(), var, callee));
+                }
                 calls.extend(
                     std::mem::take(&mut stats.calls)
                         .into_iter()
@@ -427,6 +434,11 @@ fn main() {
                         calls.push((file.clone(), call));
                     }
                 }
+                for (file, var, callee) in std::mem::take(&mut stats.result_calls) {
+                    if let Some((file, _)) = files.get(file) {
+                        result_calls.push((file.clone(), var, callee));
+                    }
+                }
                 let file_count = files.len();
                 for (file, mut records) in files {
                     add_defined(&file, spec.shortname(), &mut records);
@@ -509,7 +521,7 @@ fn main() {
     }
     for (spec, path, _, scripts) in respec_specs {
         let started = Instant::now();
-        let Some((files, stats, _)) = respec::analyze_with_includes(
+        let Some((files, mut stats, _)) = respec::analyze_with_includes(
             &path,
             &read,
             &scripts,
@@ -519,6 +531,17 @@ fn main() {
         ) else {
             continue;
         };
+        signatures.append(&mut stats.signatures);
+        for call in std::mem::take(&mut stats.calls) {
+            if let Some((file, _)) = files.get(call.file) {
+                calls.push((file.clone(), call));
+            }
+        }
+        for (file, var, callee) in std::mem::take(&mut stats.result_calls) {
+            if let Some((file, _)) = files.get(file) {
+                result_calls.push((file.clone(), var, callee));
+            }
+        }
         let file_count = files.len();
         for (file, mut records) in files {
             add_defined(&file, spec.shortname(), &mut records);
@@ -526,7 +549,7 @@ fn main() {
             spec_files.insert(file);
         }
         println!(
-            "{} (and {} included files): {} sections, {} dfns, {} IDL definitions without dfns, {} references ({} unresolved), {} to other specs' terms (with IDL's), {} to other specs' anchors, in {:.2}s",
+            "{} (and {} included files): {} sections, {} dfns, {} IDL definitions without dfns, {} references ({} unresolved), {} to other specs' terms (with IDL's), {} to other specs' anchors, {} variables' occurrences ({} parameters, {} variables undeclared), in {:.2}s",
             path,
             file_count - 1,
             stats.sections,
@@ -536,6 +559,9 @@ fn main() {
             stats.unresolved,
             stats.xrefs,
             stats.external,
+            stats.variables,
+            stats.parameters,
+            stats.undeclared,
             started.elapsed().as_secs_f64()
         );
     }
@@ -633,6 +659,48 @@ fn main() {
             matched_calls,
             signatures.len(),
             calls.len()
+        );
+    }
+
+    // The variables declared as other specs' algorithms' results, whose
+    // types are what those return (their outputs', or their steps'), added
+    // to their structured records.
+    if !result_calls.is_empty() {
+        let returns: HashMap<&str, &tools::spec_analyze::algorithm_vars::VarType> = signatures
+            .iter()
+            .filter_map(|s| Some((s.sym.as_str(), s.returns.as_ref()?)))
+            .collect();
+        let mut by_file: std::collections::BTreeMap<
+            &str,
+            HashMap<String, tools::spec_analyze::algorithm_vars::VarType>,
+        > = Default::default();
+        for (file, var, callee) in &result_calls {
+            if let Some(returns) = returns.get(callee.as_str()) {
+                by_file
+                    .entry(file.as_str())
+                    .or_default()
+                    .insert(var.clone(), (*returns).clone());
+            }
+        }
+        let mut typed = 0;
+        for (file, types) in &by_file {
+            let analysis_path = out_root.join(file);
+            let Ok(existing) = std::fs::read_to_string(&analysis_path) else {
+                continue;
+            };
+            let (lines, changed) =
+                tools::spec_analyze::algorithm_vars::result_types(&existing, types);
+            if changed > 0 {
+                match std::fs::write(&analysis_path, lines) {
+                    Ok(()) => typed += changed,
+                    Err(e) => eprintln!("spec-analyze: {}: {}", analysis_path.display(), e),
+                }
+            }
+        }
+        println!(
+            "Algorithms' results: {} variables typed as other specs' algorithms' results, of {} declared so",
+            typed,
+            result_calls.len()
         );
     }
 

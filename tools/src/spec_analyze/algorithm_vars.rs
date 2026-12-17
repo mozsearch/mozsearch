@@ -213,10 +213,14 @@ pub fn atoms(src: &str, range: Range<usize>, bikeshed: bool, refs: &[Range<usize
                         && !src[i + 1..close].starts_with(' ')
                         && !src[i + 1..close].ends_with(' ') =>
                 {
-                    out.push(Atom {
-                        kind: AtomKind::Var(src[i + 1..close].to_string()),
-                        range: i + 1..close,
-                    });
+                    // (ReSpec's `|x:Type|` is x.)
+                    let name_end = src[i + 1..close].find(':').map_or(close, |e| i + 1 + e);
+                    if name_end > i + 1 {
+                        out.push(Atom {
+                            kind: AtomKind::Var(src[i + 1..name_end].to_string()),
+                            range: i + 1..name_end,
+                        });
+                    }
                     i = close + 1;
                 }
                 _ => i += 1,
@@ -278,6 +282,10 @@ pub struct Param {
     /// Its variable's symbol.
     #[serde(default)]
     pub sym: String,
+    /// Whether its type is only its fields' owners' (see
+    /// `KnownTypes::field_owners`), as its signature doesn't say one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inferred: bool,
     /// Where it's declared.
     #[serde(skip)]
     pub range: Range<usize>,
@@ -533,7 +541,25 @@ pub fn parse_signature(src: &str, atoms: &[Atom], refs: &[(Range<usize>, &str)])
                     )
                     && (matches!(&atoms[j].kind, AtomKind::Punct(_)) || word(j) == Some("and")) =>
             {
-                phrase.push(j);
+                // (But another parameter's phrase after it, if an article
+                // starts it, ex: IndexedDB's "an |operation| to perform on a
+                // database, and an optional |request|".)
+                let next = if word(j + 1) == Some("and") {
+                    j + 2
+                } else {
+                    j + 1
+                };
+                if matches!(
+                    word(next),
+                    Some("a" | "an" | "the" | "optional" | "optionally")
+                ) {
+                    if word(j) == Some("and") {
+                        connector = "and".to_string();
+                    }
+                    phrase.clear();
+                } else {
+                    phrase.push(j);
+                }
                 j += 1;
             }
             // (Ex: "a header (<var>name</var>, <var>value</var>)".)
@@ -929,6 +955,17 @@ pub struct KnownTypes {
     /// symbols, for their steps' (ex: "The <dfn>match(request,
     /// options)</dfn> method steps are ...").
     pub member_args: HashMap<String, Vec<Param>>,
+    /// The terms fields are for (their owners' names, and symbols, if
+    /// known), by the fields' symbols, for the types of the variables which
+    /// have them, which their algorithms don't say (ex: IndexedDB's "To
+    /// compare two keys <var>a</var> and <var>b</var>", whose steps' "Let
+    /// <var>ta</var> be the [=key/type=] of <var>a</var>" and "<var>a</var>'s
+    /// [=key/value=]" make <var>a</var> a key).
+    pub field_owners: HashMap<String, VarType>,
+    /// The spec's terms' symbols, by their names (lowercase), from its
+    /// definitions and references, for types which only name them (ex:
+    /// WebIDL's `[=a new promise=]`).
+    pub terms: HashMap<String, String>,
 }
 
 /// The types of the definitions (by their ranges, their contents', or their
@@ -991,7 +1028,7 @@ pub fn field_types(
 /// WebIDL's types which are containers of others, whose arguments' types'
 /// symbols are those of what they contain (ex: `sequence<RequestInfo>`'s
 /// RequestInfo's).
-const IDL_CONTAINERS: &[&str] = &[
+pub(crate) const IDL_CONTAINERS: &[&str] = &[
     "sequence",
     "FrozenArray",
     "ObservableArray",
@@ -1296,12 +1333,24 @@ enum TypeFrom {
     /// What an algorithm returns (by its reference): "be the result of
     /// running <a>X</a>".
     Result(usize),
+    /// The type a reference's text names after "a new", ex: WebIDL's
+    /// `[=a new promise=]`'s promise (by the spec's terms, see
+    /// `KnownTypes::terms`).
+    Named(usize),
 }
 
 /// References which, after "Let <var>x</var> be a", aren't its type, but an
 /// operation on another value (ex: "a <a for=request>clone</a> of", "a
-/// <a>copy of</a> the buffer source").
-const NOT_TYPES: &[&str] = &["clone", "copy", "copy of", "new"];
+/// <a>copy of</a> the buffer source"), or describe it (ex: "an
+/// <a>implementation-defined</a> integer").
+const NOT_TYPES: &[&str] = &[
+    "clone",
+    "copy",
+    "copy of",
+    "new",
+    "implementation-defined",
+    "user-agent-defined",
+];
 
 /// The variables a run of step atoms declares with a type (one variable
 /// each), by their atoms' indexes, and where their types are from (see
@@ -1403,6 +1452,17 @@ fn typed_declarations(src: &str, atoms: &[Atom]) -> Vec<(usize, TypeFrom)> {
             out.push((var, TypeFrom::Var(c + 2)));
             continue;
         }
+        // ("be [=a new promise=]": WebIDL's, its type named by its text, see
+        // `TypeFrom::Named`)
+        if article.is_none()
+            && link(k)
+            && link_text(&src[atoms[k].range.clone()])
+                .to_lowercase()
+                .starts_with("a new ")
+        {
+            out.push((var, TypeFrom::Named(k)));
+            continue;
+        }
         // ("be a new T", "be an empty T", "be a T")
         let new = word(k) == Some("new") || link_is(k, &["new"]);
         let empty = word(k) == Some("empty");
@@ -1454,8 +1514,265 @@ pub struct AlgorithmVars {
     /// references' symbols.
     pub types: HashMap<String, VarType>,
     /// The types of what algorithms return (by their indexes), as their
-    /// outputs say (see `IoLists`).
+    /// outputs say (see `IoLists`), or else as their steps return (see
+    /// `return_steps`; those are `inferred_returns`).
     pub returns: HashMap<usize, VarType>,
+    pub inferred_returns: HashSet<usize>,
+    /// The variables and parameters (by their symbols) whose types are only
+    /// their fields' owners' (see `KnownTypes::field_owners`).
+    pub inferred: HashSet<String>,
+    /// The variables (by their symbols) declared as the results of other
+    /// specs' algorithms (by their symbols), whose types are what those
+    /// return, once every spec's are known (see `result_types`).
+    pub result_calls: Vec<(String, String)>,
+}
+
+/// What an algorithm's step returns (see `return_steps`), by where its type
+/// is from.
+#[derive(Clone, Debug)]
+enum Returned {
+    Type(VarType),
+    /// A variable's, by where it is.
+    Var(usize),
+    /// What an algorithm returns, by its symbol.
+    Result(String),
+}
+
+/// What a run of step atoms returns, where it says something with a type:
+/// "Return a new <a>Foo</a>" (or "a <a>new</a> <a>Foo</a>"), "Return
+/// <var>x</var>.", "Return <var>x</var>'s <a>f</a>." (the field's type), and
+/// "Return the result of (running) <a>X</a>" (what X returns); as
+/// `TypeFrom`s (but `Word`).
+fn return_steps(src: &str, atoms: &[Atom]) -> Vec<TypeFrom> {
+    let word = |j: usize| word_at(atoms, j);
+    let link = |j: usize| matches!(atoms.get(j).map(|a| &a.kind), Some(AtomKind::Link(_)));
+    let ends = |j: usize| {
+        atoms
+            .get(j)
+            .is_none_or(|a| matches!(a.kind, AtomKind::Punct('.' | ';')))
+    };
+    let mut out = vec![];
+    for j in 0..atoms.len() {
+        if word(j) != Some("return") {
+            continue;
+        }
+        let mut k = j + 1;
+        if is_var(atoms, k) {
+            if ends(k + 1) {
+                out.push(TypeFrom::Var(k));
+                continue;
+            }
+            let mut field = None;
+            let mut m = k + 1;
+            while word(m).is_some_and(|w| matches!(w, "'s" | "’s")) && link(m + 1) {
+                field = Some(m + 1);
+                m += 2;
+            }
+            if let Some(field) = field
+                && ends(m)
+            {
+                out.push(TypeFrom::Field(field));
+            }
+            continue;
+        }
+        if word(k) == Some("the") && word(k + 1) == Some("result") && word(k + 2) == Some("of") {
+            let mut m = k + 3;
+            if matches!(
+                word(m),
+                Some("running" | "invoking" | "calling" | "performing")
+            ) {
+                m += 1;
+            }
+            if word(m) == Some("the") {
+                m += 1;
+            }
+            if link(m) {
+                out.push(TypeFrom::Result(m));
+            }
+            continue;
+        }
+        if matches!(word(k), Some("a" | "an")) {
+            k += 1;
+        }
+        let new = word(k) == Some("new")
+            || link(k) && link_text(&src[atoms[k].range.clone()]).eq_ignore_ascii_case("new");
+        if new && link(k + 1) {
+            out.push(TypeFrom::Link(k + 1));
+        }
+    }
+    out
+}
+
+/// What definitions are for which isn't a type of what has them (see
+/// `KnownTypes::field_owners`): the DOM Standard's "tree", whose
+/// `[=tree/parent=]`, `[=tree/root=]`, etc. are its participants', ex: its
+/// nodes'; and the HTML Standard's "html-global", its global attributes'.
+const NAMESPACE_FORS: &[&str] = &["tree", "html-global"];
+
+/// The type's identity: its symbol, or else its text.
+fn type_key(var_type: &VarType) -> &str {
+    var_type.1.as_deref().unwrap_or(&var_type.0)
+}
+
+/// The types (see `AlgorithmVars::types`) of the variables declared as
+/// others (`aliases`, by where they are: "be <var>y</var>.", "be a copy of
+/// <var>y</var>") and as calls' results (`results`, by their callees), once
+/// theirs are known, and what algorithms return as their steps return
+/// (`returned`, see `return_steps`), until none change; and then, for those
+/// still without types (and parameters without them), their fields' owners'
+/// (`accesses`: "<var>x</var>'s <a>f</a>", "the <a>f</a> of <var>x</var>";
+/// see `KnownTypes::field_owners`), if they agree, and again until none
+/// change.  The
+/// variables declared as other specs' algorithms' results are left for
+/// `result_types` (as `result_calls`).
+#[allow(clippy::too_many_arguments)]
+fn resolve_types(
+    out: &mut AlgorithmVars,
+    algorithms: &[(Range<usize>, InContext)],
+    sym_at: &HashMap<usize, String>,
+    aliases: &[(usize, usize)],
+    results: &[(usize, String)],
+    returned: &[(usize, Returned)],
+    accesses: &[(usize, String, bool)],
+    known: &KnownTypes,
+) {
+    let all_params = |out: &AlgorithmVars| -> Vec<Param> {
+        out.signatures
+            .values()
+            .flat_map(|s| s.params.iter().cloned())
+            .collect()
+    };
+    let mut param_types: HashMap<String, VarType> = all_params(out)
+        .into_iter()
+        .filter(|p| !p.type_pretty.is_empty())
+        .map(|p| (p.sym.clone(), (p.type_pretty.clone(), p.type_sym.clone())))
+        .collect();
+    let param_syms: HashSet<String> = all_params(out).into_iter().map(|p| p.sym).collect();
+    for phase in 0..2 {
+        for _ in 0..8 {
+            let mut changed = false;
+            let type_of = |out: &AlgorithmVars, sym: &str| {
+                out.types.get(sym).or_else(|| param_types.get(sym)).cloned()
+            };
+            for (target, source) in aliases {
+                let (Some(t), Some(s)) = (sym_at.get(target), sym_at.get(source)) else {
+                    continue;
+                };
+                if t == s || out.types.contains_key(t) || param_syms.contains(t) {
+                    continue;
+                }
+                if let Some(var_type) = type_of(out, s) {
+                    out.types.insert(t.clone(), var_type);
+                    changed = true;
+                }
+            }
+            let returns_by_sym: HashMap<&str, VarType> = out
+                .returns
+                .iter()
+                .map(|(&index, returns)| (algorithms[index].1.sym.as_str(), returns.clone()))
+                .collect();
+            for (start, callee) in results {
+                let Some(t) = sym_at.get(start) else {
+                    continue;
+                };
+                if out.types.contains_key(t) || param_syms.contains(t) {
+                    continue;
+                }
+                if let Some(returns) = returns_by_sym.get(callee.as_str()) {
+                    out.types.insert(t.clone(), returns.clone());
+                    changed = true;
+                }
+            }
+            // (An algorithm returns a type if all its steps returning
+            // something with a type agree.)
+            let mut by_algorithm: BTreeMap<usize, Vec<VarType>> = BTreeMap::new();
+            for (index, what) in returned {
+                if out.returns.contains_key(index) {
+                    continue;
+                }
+                let var_type = match what {
+                    Returned::Type(var_type) => Some(var_type.clone()),
+                    Returned::Var(start) => sym_at.get(start).and_then(|sym| type_of(out, sym)),
+                    Returned::Result(callee) => returns_by_sym.get(callee.as_str()).cloned(),
+                };
+                if let Some(var_type) = var_type {
+                    by_algorithm.entry(*index).or_default().push(var_type);
+                }
+            }
+            for (index, types) in by_algorithm {
+                if types.iter().all(|t| type_key(t) == type_key(&types[0])) {
+                    out.returns.insert(index, types[0].clone());
+                    out.inferred_returns.insert(index);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        if phase == 1 {
+            break;
+        }
+        // (Their fields' owners', for those still without types; "the
+        // [=f=] of |x|" only if f is a field elsewhere, "|y|'s [=f=]", not an
+        // operation, ex: Infra's "the [=string/concatenate|concatenation=] of
+        // |set|".)
+        let possessive: HashSet<&str> = accesses
+            .iter()
+            .filter(|(_, _, possessive)| *possessive)
+            .map(|(_, field, _)| field.as_str())
+            .collect();
+        let mut owners: BTreeMap<&str, Vec<&VarType>> = BTreeMap::new();
+        for (start, field, _) in accesses
+            .iter()
+            .filter(|(_, field, p)| *p || possessive.contains(field.as_str()))
+        {
+            if let (Some(sym), Some(owner)) = (sym_at.get(start), known.field_owners.get(field))
+                && !NAMESPACE_FORS.contains(&owner.0.as_str())
+            {
+                owners.entry(sym.as_str()).or_default().push(owner);
+            }
+        }
+        for (sym, list) in owners {
+            if out.types.contains_key(sym) || param_types.contains_key(sym) {
+                continue;
+            }
+            // (Only if they agree: a variable with several kinds' fields,
+            // ex: the DOM Standard's clone's copy, a document's or an
+            // element's, is neither.)
+            let best = list[0];
+            if list.iter().any(|owner| type_key(owner) != type_key(best)) {
+                continue;
+            }
+            if param_syms.contains(sym) {
+                for signature in out.signatures.values_mut() {
+                    for param in signature.params.iter_mut().filter(|p| p.sym == sym) {
+                        param.type_pretty = best.0.clone();
+                        param.type_sym = best.1.clone();
+                        param.inferred = true;
+                    }
+                }
+                param_types.insert(sym.to_string(), best.clone());
+            } else {
+                out.types.insert(sym.to_string(), best.clone());
+            }
+            out.inferred.insert(sym.to_string());
+        }
+    }
+    // (Those declared as other specs' algorithms' results, without types,
+    // or with only their fields' owners'.)
+    let local: HashSet<&str> = algorithms.iter().map(|(_, c)| c.sym.as_str()).collect();
+    for (start, callee) in results {
+        if let Some(t) = sym_at.get(start)
+            && !param_syms.contains(t)
+            && (!out.types.contains_key(t) || out.inferred.contains(t))
+            && !local.contains(callee.as_str())
+        {
+            out.result_calls.push((t.clone(), callee.clone()));
+        }
+    }
+    out.result_calls.sort();
+    out.result_calls.dedup();
 }
 
 /// A piece of a call's text after its callee (see `match_call`).
@@ -1556,6 +1873,9 @@ pub struct ExportedSignature {
     pub sym: String,
     pub pretty: String,
     pub params: Vec<Param>,
+    /// What it returns, if known (see `AlgorithmVars::returns`), for other
+    /// specs' variables declared as its results (see `result_types`).
+    pub returns: Option<VarType>,
 }
 
 /// The `algorithms`' signatures, for other specs' calls.
@@ -1564,13 +1884,23 @@ pub fn exported_signatures(
     algorithms: &[(Range<usize>, InContext)],
     shortname: &str,
 ) -> Vec<ExportedSignature> {
-    let mut out: Vec<ExportedSignature> = vars
+    // (Those with parameters, or which return something.)
+    let indexes: std::collections::BTreeSet<usize> = vars
         .signatures
-        .iter()
-        .map(|(&index, signature)| ExportedSignature {
+        .keys()
+        .chain(vars.returns.keys())
+        .copied()
+        .collect();
+    let mut out: Vec<ExportedSignature> = indexes
+        .into_iter()
+        .map(|index| ExportedSignature {
             sym: algorithms[index].1.sym.clone(),
             pretty: format!("{} {}", shortname, algorithms[index].1.name),
-            params: signature.params.clone(),
+            params: vars
+                .signatures
+                .get(&index)
+                .map_or_else(Vec::new, |s| s.params.clone()),
+            returns: vars.returns.get(&index).cloned(),
         })
         .collect();
     out.sort_by(|a, b| a.sym.cmp(&b.sym));
@@ -1808,17 +2138,60 @@ pub fn algorithm_vars(
     // (And the types its steps declare its variables with; and those
     // declared as others, by where they are, and as calls' results, by their
     // callees, whose types are known later.)
-    let mut typed: Vec<HashMap<String, VarType>> = vec![HashMap::new(); algorithms.len()];
+    // (A variable declared with different types, ex: in an "if"'s branches,
+    // has none: `None`.)
+    let mut typed: Vec<HashMap<String, Option<VarType>>> = vec![HashMap::new(); algorithms.len()];
+    let declare_type = |typed: &mut HashMap<String, Option<VarType>>,
+                        name: &str,
+                        var_type: VarType| match typed.get_mut(name) {
+        None => {
+            typed.insert(name.to_string(), Some(var_type));
+        }
+        Some(known) => {
+            if known
+                .as_ref()
+                .is_some_and(|k| type_key(k) != type_key(&var_type))
+            {
+                *known = None;
+            }
+        }
+    };
     let mut aliases: Vec<(usize, usize)> = vec![];
-    let mut results: Vec<(usize, String, String)> = vec![];
+    let mut results: Vec<(usize, String)> = vec![];
+    // (And what its steps return, see `return_steps`, and the fields its
+    // variables have, by where they are, for their types: their fields'
+    // owners', see `KnownTypes::field_owners`.)
+    let mut returned: Vec<(usize, Returned)> = vec![];
+    let mut accesses: Vec<(usize, String, bool)> = vec![];
     for (index, (range, context)) in algorithms.iter().enumerate() {
         if context.sym.is_empty() {
             continue;
         }
         let all = atoms(src, range.clone(), bikeshed, &ref_ranges);
-        for atom in &all {
+        for (j, atom) in all.iter().enumerate() {
             if let AtomKind::Var(name) = &atom.kind {
                 occurrences.insert(atom.range.start, (atom.range.clone(), name.clone()));
+                // ("|x|'s [=f=]")
+                if word_at(&all, j + 1).is_some_and(|w| matches!(w, "'s" | "’s"))
+                    && let Some(Atom {
+                        kind: AtomKind::Link(r),
+                        ..
+                    }) = all.get(j + 2)
+                {
+                    accesses.push((atom.range.start, refs[*r].1.to_string(), true));
+                }
+            }
+            // ("the [=f=] of |x|")
+            if let AtomKind::Link(r) = atom.kind
+                && j > 0
+                && word_at(&all, j - 1) == Some("the")
+                && word_at(&all, j + 1) == Some("of")
+                && let Some(Atom {
+                    kind: AtomKind::Var(_),
+                    range: var_range,
+                }) = all.get(j + 2)
+            {
+                accesses.push((var_range.start, refs[r].1.to_string(), false));
             }
         }
         out.calls.extend(raw_calls(src, &all, index, &refs));
@@ -1920,9 +2293,11 @@ pub fn algorithm_vars(
                 .or_default()
                 .insert(param.range.start);
             if !param.type_pretty.is_empty() {
-                typed[index]
-                    .entry(param.name)
-                    .or_insert((param.type_pretty, param.type_sym));
+                declare_type(
+                    &mut typed[index],
+                    &param.name,
+                    (param.type_pretty, param.type_sym),
+                );
             }
         }
         let link_sym = |atom: &Atom| match atom.kind {
@@ -1942,6 +2317,12 @@ pub fn algorithm_vars(
                     )
                 }),
                 TypeFrom::Word(t) => Some((src[steps[t].range.clone()].to_string(), None)),
+                TypeFrom::Named(t) => {
+                    let text = link_text(&src[steps[t].range.clone()]);
+                    let named = text["a new ".len().min(text.len())..].trim().to_string();
+                    let type_sym = known.terms.get(&named.to_lowercase()).cloned();
+                    Some((named, type_sym))
+                }
                 TypeFrom::Field(t) => link_sym(&steps[t])
                     .and_then(|sym| known.fields.get(sym))
                     .cloned(),
@@ -1951,13 +2332,37 @@ pub fn algorithm_vars(
                 }
                 TypeFrom::Result(t) => {
                     if let Some(sym) = link_sym(&steps[t]) {
-                        results.push((index, name.clone(), sym.to_string()));
+                        results.push((var.range.start, sym.to_string()));
                     }
                     None
                 }
             };
             if let Some(var_type) = var_type {
-                typed[index].entry(name.clone()).or_insert(var_type);
+                declare_type(&mut typed[index], name, var_type);
+            }
+        }
+        // (What it returns, if its output doesn't say.)
+        if !out.returns.contains_key(&index) {
+            for from in return_steps(src, steps) {
+                let what = match from {
+                    TypeFrom::Link(t) => link_sym(&steps[t]).map(|sym| {
+                        Returned::Type((
+                            link_text(&src[steps[t].range.clone()]),
+                            Some(sym.to_string()),
+                        ))
+                    }),
+                    TypeFrom::Field(t) => link_sym(&steps[t])
+                        .and_then(|sym| known.fields.get(sym))
+                        .map(|t| Returned::Type(t.clone())),
+                    TypeFrom::Var(t) => Some(Returned::Var(steps[t].range.start)),
+                    TypeFrom::Result(t) => {
+                        link_sym(&steps[t]).map(|sym| Returned::Result(sym.to_string()))
+                    }
+                    TypeFrom::Word(_) | TypeFrom::Named(_) => None,
+                };
+                if let Some(what) = what {
+                    returned.push((index, what));
+                }
             }
         }
         // (Its output's variable, ex: "|job|, a <a>job</a>": declared there,
@@ -1966,7 +2371,7 @@ pub fn algorithm_vars(
             && let Some((name, start)) = &io.output_var
         {
             if let Some(output) = &io.output {
-                typed[index].entry(name.clone()).or_insert(output.clone());
+                declare_type(&mut typed[index], name, output.clone());
             }
             declared[index]
                 .entry(name.clone())
@@ -1974,18 +2379,6 @@ pub fn algorithm_vars(
         }
         if !signature.params.is_empty() {
             out.signatures.insert(index, signature);
-        }
-    }
-    // (Variables declared as calls' results, of algorithms which say what
-    // they return.)
-    let returns_by_sym: HashMap<&str, &VarType> = out
-        .returns
-        .iter()
-        .map(|(&index, returns)| (algorithms[index].1.sym.as_str(), returns))
-        .collect();
-    for (index, name, callee) in results {
-        if let Some(returns) = returns_by_sym.get(callee.as_str()) {
-            typed[index].entry(name).or_insert((*returns).clone());
         }
     }
 
@@ -2033,7 +2426,7 @@ pub fn algorithm_vars(
         let sym = var_symbol(&algorithms[algorithm].1.sym, &name);
         let param = params[algorithm].get(&name).copied();
         if param.is_none()
-            && let Some(typed) = typed[algorithm].get(&name)
+            && let Some(Some(typed)) = typed[algorithm].get(&name)
         {
             out.types.insert(sym.clone(), typed.clone());
         }
@@ -2050,34 +2443,9 @@ pub fn algorithm_vars(
             });
         }
     }
-    // (Variables declared as others, "be <var>y</var>." or "be a copy of
-    // <var>y</var>": their types, once theirs are known, theirs perhaps
-    // others'.)
-    let all_params = || out.signatures.values().flat_map(|s| s.params.iter());
-    let param_types: HashMap<String, VarType> = all_params()
-        .filter(|p| !p.type_pretty.is_empty())
-        .map(|p| (p.sym.clone(), (p.type_pretty.clone(), p.type_sym.clone())))
-        .collect();
-    let param_syms: HashSet<String> = all_params().map(|p| p.sym.clone()).collect();
-    for _ in 0..4 {
-        let mut changed = false;
-        for (target, source) in &aliases {
-            let (Some(t), Some(s)) = (sym_at.get(target), sym_at.get(source)) else {
-                continue;
-            };
-            if t == s || out.types.contains_key(t) || param_syms.contains(t) {
-                continue;
-            }
-            let var_type = out.types.get(s).or_else(|| param_types.get(s)).cloned();
-            if let Some(var_type) = var_type {
-                out.types.insert(t.clone(), var_type);
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
+    resolve_types(
+        &mut out, algorithms, &sym_at, &aliases, &results, &returned, &accesses, known,
+    );
     out.records.sort_by_key(|r| r.range.start);
     // (A call in nested algorithms once.)
     out.calls.sort_by_key(|call| call.range.start);
@@ -2157,8 +2525,15 @@ pub fn var_pendings(
             } else if let Some((type_pretty, _)) = var_type {
                 pretty.push_str(&format!(" ({})", type_pretty));
             }
-            let structured = (record.def && structured_done.insert(record.sym.as_str()))
-                .then(|| structured_fields(record, param, var_type, &algorithm.sym));
+            let structured =
+                (record.def && structured_done.insert(record.sym.as_str())).then(|| {
+                    let mut fields = structured_fields(record, param, var_type, &algorithm.sym);
+                    // (A type only its fields' owners' says so.)
+                    if vars.inferred.contains(&record.sym) {
+                        fields.insert("typeinferred".into(), true.into());
+                    }
+                    fields
+                });
             VarPending {
                 range: record.range.clone(),
                 def: record.def,
@@ -2259,9 +2634,46 @@ pub fn signature_params(
         .collect()
 }
 
+/// The types of the variables declared as other specs' algorithms' results
+/// (see `AlgorithmVars::result_calls`), in an analysis file's lines
+/// (`existing`): each of the variables' (`types`, by their symbols)
+/// structured record gets its type (`type`, `typesym`, without
+/// `typeinferred`), as its algorithm's own steps would have given it.  The
+/// lines, and how many records changed.
+pub fn result_types(existing: &str, types: &HashMap<String, VarType>) -> (String, usize) {
+    let mut changed = 0;
+    let mut out = String::with_capacity(existing.len() + types.len() * 64);
+    for line in existing.lines() {
+        let amended = (line.contains("\"structured\"") && line.contains("SPECVAR_"))
+            .then(|| serde_json::from_str::<serde_json::Value>(line).ok())
+            .flatten()
+            .and_then(|mut value| {
+                let (type_pretty, type_sym) = types.get(value["sym"].as_str()?)?;
+                let object = value.as_object_mut()?;
+                object.insert("type".into(), type_pretty.clone().into());
+                match type_sym {
+                    Some(type_sym) => object.insert("typesym".into(), type_sym.clone().into()),
+                    None => object.remove("typesym"),
+                };
+                object.remove("typeinferred");
+                serde_json::to_string(&value).ok()
+            });
+        match amended {
+            Some(json) => {
+                changed += 1;
+                out.push_str(&json);
+            }
+            None => out.push_str(line),
+        }
+        out.push('\n');
+    }
+    (out, changed)
+}
+
 /// What the `algorithms` return (see `AlgorithmVars::returns`), by their
 /// symbols, for their structured records' `returns`: its type (`type`) and
-/// its type's symbol (`typesym`), as a parameter's, for `return-type-sym:`.
+/// its type's symbol (`typesym`), as a parameter's, for `return-type-sym:`;
+/// and whether it's only as its steps return (`inferred`).
 pub fn signature_returns(
     vars: &AlgorithmVars,
     algorithms: &[(Range<usize>, InContext)],
@@ -2272,6 +2684,10 @@ pub fn signature_returns(
             let mut value = serde_json::json!({ "type": type_pretty });
             if let Some(type_sym) = type_sym {
                 value["typesym"] = type_sym.clone().into();
+            }
+            // (As its steps return, its output not saying.)
+            if vars.inferred_returns.contains(&index) {
+                value["inferred"] = true.into();
             }
             (algorithms[index].1.sym.clone(), value)
         })
@@ -2869,6 +3285,171 @@ mod tests {
             ("options", "ClientQueryOptions")
         );
         assert_eq!(vars.undeclared, 0);
+    }
+
+    /// Variables' and parameters' types by their fields' owners, if they
+    /// agree, but not by namespaces' (the DOM's "tree"), nor by operations'
+    /// ("the [=string/concatenate|concatenation=] of |set|").
+    #[test]
+    fn test_field_owner_types() {
+        let src = "To <dfn>compare</dfn> |a| and |b|:\n1. Let |ta| be the [=key/type=] of |a|.\n1. If |a|'s [=key/value=] is |b|'s [=key/value=], return.\n1. Let |copy| be null.\n1. Set |copy|'s [=Document/URL=] to |a|.\n1. Set |copy|'s [=Element/id=] to |b|.\n1. If |node|'s [=tree/parent=] is null, return.\n1. Let |s| be the [=string/concatenate|concatenation=] of |set|.\n";
+        let refs = refs(src);
+        let refs = ref_slices(&refs);
+        let owner = |text: &str| (text.to_string(), Some(format!("SPEC_x_{}", text)));
+        let known = KnownTypes {
+            field_owners: HashMap::from([
+                ("SPEC_x_type".to_string(), owner("key")),
+                ("SPEC_x_value".to_string(), owner("key")),
+                ("SPEC_x_URL".to_string(), owner("Document")),
+                ("SPEC_x_id".to_string(), owner("Element")),
+                ("SPEC_x_parent".to_string(), owner("tree")),
+                ("SPEC_x_concatenation".to_string(), owner("string")),
+            ]),
+            ..KnownTypes::default()
+        };
+        let algorithms = [(0..src.len(), context("SPEC_x_compare", "compare"))];
+        let vars = algorithm_vars(src, true, &algorithms, &refs, &known);
+        let params: Vec<(&str, &str, bool)> = vars.signatures[&0]
+            .params
+            .iter()
+            .map(|p| (p.name.as_str(), p.type_pretty.as_str(), p.inferred))
+            .collect();
+        assert_eq!(params, vec![("a", "key", true), ("b", "key", true)]);
+        // (copy's fields are a document's and an element's; node's, a
+        // tree's; set's "the concatenation of", an operation.)
+        assert_eq!(types_of(&vars), vec![]);
+        assert!(vars.inferred.contains("SPECVAR_x_compare@@a"));
+    }
+
+    /// What algorithms return, as their steps do, if those agree (and their
+    /// callers' results), and conflicting declarations' types; and the
+    /// results of other specs' algorithms, for `result_types`.
+    #[test]
+    fn test_inferred_returns() {
+        let src = "To <dfn>make</dfn> given |x| (a [=string=]):\n1. Let |r| be a new [=record=].\n1. If |x| is empty, return failure.\n1. Return |r|.\n\nTo <dfn>use</dfn>:\n1. Let |made| be the result of running [=make=] given \"a\".\n1. Return |made|.\n\nTo <dfn>other</dfn>:\n1. Let |y| be the result of running [=elsewhere=].\n1. If |y| is null, let |z| be a new [=list=].\n1. Otherwise, let |z| be a new [=map=].\n1. If |y| is null, return a new [=list=].\n1. Return a new [=map=].\n";
+        let (use_at, other_at) = (
+            src.find("To <dfn>use").unwrap(),
+            src.find("To <dfn>other").unwrap(),
+        );
+        let refs = refs(src);
+        let refs = ref_slices(&refs);
+        let algorithms = [
+            (0..use_at, context("SPEC_x_make", "make")),
+            (use_at..other_at, context("SPEC_x_use", "use")),
+            (other_at..src.len(), context("SPEC_x_other", "other")),
+        ];
+        let vars = algorithm_vars(src, true, &algorithms, &refs, &KnownTypes::default());
+        let record = ("record".to_string(), Some("SPEC_x_record".to_string()));
+        assert_eq!(vars.returns.get(&0), Some(&record));
+        assert_eq!(vars.returns.get(&1), Some(&record));
+        assert_eq!(vars.returns.get(&2), None);
+        assert!(vars.inferred_returns.contains(&0));
+        assert_eq!(
+            types_of(&vars),
+            vec![
+                typed("made", "record", Some("SPEC_x_record")),
+                typed("r", "record", Some("SPEC_x_record")),
+            ]
+        );
+        assert_eq!(
+            vars.result_calls,
+            vec![(
+                "SPECVAR_x_other@@y".to_string(),
+                "SPEC_x_elsewhere".to_string()
+            )]
+        );
+        let exported = exported_signatures(&vars, &algorithms, "x");
+        let use_sig = exported.iter().find(|s| s.sym == "SPEC_x_use").unwrap();
+        assert_eq!(use_sig.returns, Some(record.clone()));
+        assert!(use_sig.params.is_empty());
+        let returns = signature_returns(&vars, &algorithms);
+        assert_eq!(returns["SPEC_x_make"]["inferred"], true);
+
+        // (Their records, once the other spec's algorithm's are known.)
+        let lines = "{\"loc\":\"00010:5-6\",\"structured\":1,\"pretty\":\"x other/y\",\"sym\":\"SPECVAR_x_other@@y\",\"kind\":\"specVariable\",\"typeinferred\":true}\n{\"loc\":\"00010:5-6\",\"source\":1,\"syntax\":\"def\",\"pretty\":\"variable x other/y\",\"sym\":\"SPECVAR_x_other@@y\"}\n";
+        let types = HashMap::from([(
+            "SPECVAR_x_other@@y".to_string(),
+            (
+                "response".to_string(),
+                Some("SPEC_fetch_response".to_string()),
+            ),
+        )]);
+        let (amended, changed) = result_types(lines, &types);
+        assert_eq!(changed, 1);
+        let first: serde_json::Value =
+            serde_json::from_str(amended.lines().next().unwrap()).unwrap();
+        assert_eq!(first["type"], "response");
+        assert_eq!(first["typesym"], "SPEC_fetch_response");
+        assert!(first.get("typeinferred").is_none());
+        assert_eq!(amended.lines().nth(1), lines.lines().nth(1));
+    }
+
+    /// Smaller forms: a parameter after another's description ("an
+    /// |operation| to perform on a database, and an optional |request|"),
+    /// ReSpec's `|x:Type|`, WebIDL's `[=a new promise=]`, and IDL operations'
+    /// arguments.
+    #[test]
+    fn test_more_forms() {
+        let src = "To <dfn>run</dfn> with the |source| object, an |operation| to perform on a database, and an optional |request|:\n1. Let |p| be [=a new promise=].\n1. Let |r:Response| be |p|.\n";
+        let refs = refs(src);
+        let refs = ref_slices(&refs);
+        let known = KnownTypes {
+            terms: HashMap::from([("promise".to_string(), "SPEC_webidl_promise".to_string())]),
+            ..KnownTypes::default()
+        };
+        let algorithms = [(0..src.len(), context("SPEC_x_run", "run"))];
+        let vars = algorithm_vars(src, true, &algorithms, &refs, &known);
+        let params: Vec<(&str, &str, bool)> = vars.signatures[&0]
+            .params
+            .iter()
+            .map(|p| (p.name.as_str(), p.type_pretty.as_str(), p.optional))
+            .collect();
+        assert_eq!(
+            params,
+            vec![
+                ("source", "", false),
+                ("operation", "", false),
+                ("request", "", true)
+            ]
+        );
+        assert_eq!(
+            types_of(&vars),
+            vec![
+                typed("p", "promise", Some("SPEC_webidl_promise")),
+                typed("r", "promise", Some("SPEC_webidl_promise")),
+            ]
+        );
+
+        let idl = "interface PushManager {\n  Promise<PushSubscription> subscribe(optional PushSubscriptionOptionsInit options = {});\n  constructor(DOMString name);\n};\n";
+        let ops = super::super::webidl_defs::idl_arguments(idl);
+        let summary: Vec<(Option<&str>, &str, Vec<(&str, &str, bool)>)> = ops
+            .iter()
+            .map(|op| {
+                (
+                    op.parent.as_deref(),
+                    op.name.as_str(),
+                    op.args
+                        .iter()
+                        .map(|a| (a.name.as_str(), &idl[a.type_range.clone()], a.optional))
+                        .collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (
+                    Some("PushManager"),
+                    "subscribe",
+                    vec![("options", "PushSubscriptionOptionsInit", true)]
+                ),
+                (
+                    Some("PushManager"),
+                    "constructor",
+                    vec![("name", "DOMString", false)]
+                ),
+            ]
+        );
     }
 
     /// Calls as the Service Workers spec writes them: "running [=X=]

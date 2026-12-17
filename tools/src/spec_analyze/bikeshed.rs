@@ -126,6 +126,10 @@ pub struct IndexLink {
     pub href: String,
     #[serde(rename = "type", default)]
     pub link_type: Option<String>,
+    /// What the term it links to is for (ex: "request" for
+    /// `[=request/URL=]`).
+    #[serde(rename = "for", default)]
+    pub link_for: Vec<String>,
     #[serde(default)]
     pub lt: Option<String>,
     #[serde(default)]
@@ -222,6 +226,10 @@ pub struct Stats {
     /// algorithms' parameters (see `algorithm_vars::call_records`).
     pub signatures: Vec<ExportedSignature>,
     pub calls: Vec<CallSite>,
+    /// The variables declared as other specs' algorithms' results, by their
+    /// files, symbols, and the algorithms' symbols (see
+    /// `algorithm_vars::result_types`).
+    pub result_calls: Vec<(usize, String, String)>,
 }
 
 /// A record to write.
@@ -415,6 +423,18 @@ fn analyze_placed(
     let mut idl_args: Vec<(Range<usize>, String, Vec<String>)> = vec![];
     let mut idl_members: HashMap<String, String> = HashMap::new();
     let mut idl_refs: Vec<(Range<usize>, String, String)> = vec![];
+    // (And the terms fields are for, by the fields' symbols, and the terms'
+    // symbols, by their names, from the spec's definitions and references;
+    // see `KnownTypes::field_owners`.)
+    let mut owned: Vec<(String, String)> = vec![];
+    let mut term_syms: HashMap<String, String> = HashMap::new();
+    let field_type =
+        |t: Option<&str>| matches!(t.unwrap_or("dfn"), "dfn" | "attribute" | "dict-member");
+    let owner_of = |fors: &[String]| -> Option<String> {
+        fors.first()
+            .filter(|f| !f.is_empty() && !f.contains('/'))
+            .cloned()
+    };
     for dfn in &index.dfns {
         let Some(at) = locate(dfn.file.as_deref(), dfn.line, dfn.col) else {
             stats.unplaced += 1;
@@ -448,6 +468,18 @@ fn analyze_placed(
         } else {
             dfn.lt.clone()
         };
+        if field_type(dfn.dfn_type.as_deref())
+            && let Some(owner) = owner_of(&dfn.dfn_for)
+        {
+            owned.push((sym.clone(), owner));
+        }
+        if dfn.dfn_for.is_empty() || dfn.dfn_for.iter().any(|f| f == "/") {
+            for text in &texts {
+                term_syms
+                    .entry(text.to_lowercase())
+                    .or_insert_with(|| sym.clone());
+            }
+        }
         match dfn.dfn_type.as_deref() {
             Some("argument") if dfn.idl => {
                 idl_args.push((range.clone(), dfn.text.clone(), dfn.dfn_for.clone()));
@@ -564,6 +596,16 @@ fn analyze_placed(
         stats.links += 1;
         if link.idl {
             idl_refs.push((range.clone(), link.text.clone(), sym.clone()));
+        }
+        if field_type(link.link_type.as_deref())
+            && let Some(owner) = owner_of(&link.link_for)
+        {
+            owned.push((sym.clone(), owner));
+        }
+        if link.link_for.is_empty() || link.link_for.iter().any(|f| f == "/") {
+            term_syms
+                .entry(label.to_lowercase())
+                .or_insert_with(|| sym.clone());
         }
         pending.push(Pending {
             range,
@@ -733,6 +775,14 @@ fn analyze_placed(
         fields: field_types(src, true, &field_defs, &var_refs),
         ..KnownTypes::default()
     };
+    for (field, owner) in owned {
+        let owner_sym = term_syms.get(&owner.to_lowercase()).cloned();
+        known
+            .field_owners
+            .entry(field)
+            .or_insert((owner, owner_sym));
+    }
+    known.terms = term_syms;
     idl_refs.sort_by_key(|(range, _, _)| range.start);
     for (range, name, fors) in &idl_args {
         let Some(arg) = idl_argument(src, name, range.clone(), &idl_refs) else {
@@ -753,6 +803,13 @@ fn analyze_placed(
     stats.parameters = vars.signatures.values().map(|s| s.params.len()).sum();
     stats.undeclared = vars.undeclared;
     stats.signatures = exported_signatures(&vars, &algorithms, shortname);
+    for (sym, callee) in &vars.result_calls {
+        if let Some(record) = vars.records.iter().find(|r| r.def && &r.sym == sym)
+            && let Some((file, _)) = place(&record.range)
+        {
+            stats.result_calls.push((file, sym.clone(), callee.clone()));
+        }
+    }
     for call in &vars.calls {
         let Some((file, _)) = place(&call.range) else {
             continue;

@@ -139,6 +139,106 @@ pub fn idl_references(text: &str) -> Vec<(Range<usize>, String, IdlReference)> {
     references
 }
 
+/// An operation's (or constructor's) arguments in a block of WebIDL: what
+/// it's a member of, its name (a constructor's "constructor"), and its
+/// arguments.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IdlArguments {
+    pub parent: Option<String>,
+    pub name: String,
+    pub args: Vec<IdlArgument>,
+}
+
+/// An operation's argument: its name, its type's bytes in the block,
+/// whether it's optional, and its default's text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IdlArgument {
+    pub name: String,
+    pub type_range: Range<usize>,
+    pub optional: bool,
+    pub default: Option<String>,
+}
+
+/// The operations' (and constructors') arguments in `text`, a block of
+/// WebIDL, in order (ex: for steps which name an operation without its
+/// arguments, "The <dfn>subscribe()</dfn> method steps are", whose
+/// `options` is its IDL's `optional PushSubscriptionOptionsInit options =
+/// {}`).
+pub fn idl_arguments(text: &str) -> Vec<IdlArguments> {
+    let mut parser = Parser::new();
+    let language: tree_sitter::Language = tree_sitter_webidl::LANGUAGE.into();
+    if parser.set_language(&language).is_err() {
+        return vec![];
+    }
+    let Some(tree) = parser.parse(text, None) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    walk_arguments(tree.root_node(), text, None, &mut out);
+    out
+}
+
+fn walk_arguments(node: Node, text: &str, parent: Option<&str>, out: &mut Vec<IdlArguments>) {
+    let kind = node.kind();
+    if matches!(kind, "operation" | "constructor") {
+        let name = match node.child_by_field_name("name") {
+            Some(name) => unescape(&text[name.byte_range()]).to_string(),
+            None if kind == "constructor" => "constructor".to_string(),
+            None => return,
+        };
+        let mut cursor = node.walk();
+        let list = node
+            .named_children(&mut cursor)
+            .find(|child| child.kind() == "argument_list");
+        let mut args = vec![];
+        if let Some(list) = list {
+            let mut cursor = list.walk();
+            for arg in list
+                .named_children(&mut cursor)
+                .filter(|child| child.kind() == "argument")
+            {
+                let (Some(arg_name), Some(arg_type)) = (
+                    arg.child_by_field_name("name"),
+                    arg.child_by_field_name("type"),
+                ) else {
+                    continue;
+                };
+                let mut cursor = arg.walk();
+                let default = arg
+                    .named_children(&mut cursor)
+                    .find(|child| child.kind() == "const_value")
+                    .map(|value| text[value.byte_range()].to_string());
+                args.push(IdlArgument {
+                    name: unescape(&text[arg_name.byte_range()]).to_string(),
+                    type_range: arg_type.byte_range(),
+                    optional: keyword(arg, &["optional"]).is_some(),
+                    default,
+                });
+            }
+        }
+        out.push(IdlArguments {
+            parent: parent.map(str::to_string),
+            name,
+            args,
+        });
+        return;
+    }
+    let mut here = parent.map(str::to_string);
+    if let Some(idl_type) = idl_type(kind)
+        && !matches!(
+            idl_type,
+            "attribute" | "operation" | "constructor" | "const" | "field"
+        )
+        && let Some(name) = node.child_by_field_name("name")
+    {
+        here = Some(unescape(&text[name.byte_range()]).to_string());
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        walk_arguments(child, text, here.as_deref(), out);
+    }
+}
+
 /// An identifier without the underscore which escapes it, if it has one (ex:
 /// "object" for `_object`).
 fn unescape(identifier: &str) -> &str {

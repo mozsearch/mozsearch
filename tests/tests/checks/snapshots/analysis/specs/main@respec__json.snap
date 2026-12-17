@@ -648,7 +648,14 @@ input_file: inputs/analysis/specs/respec__json
     "implKind": "spec",
     "parentsym": "SPEC_examplerespec_dom@2Dgizmo",
     "rendered": "https://example.github.io/respec/#dom-gizmo-constructor",
-    "algorithm": true
+    "algorithm": true,
+    "params": [
+      {
+        "name": "name",
+        "type": "DOMString",
+        "sym": "SPECVAR_examplerespec_dom@2Dgizmo@2Dconstructor@@name"
+      }
+    ]
   },
   {
     "loc": "00042:15-21",
@@ -733,7 +740,46 @@ input_file: inputs/analysis/specs/respec__json
     "implKind": "spec",
     "parentsym": "SPEC_examplerespec_dom@2Dgizmo",
     "rendered": "https://example.github.io/respec/#dom-gizmo-poke",
-    "algorithm": true
+    "algorithm": true,
+    "params": [
+      {
+        "name": "options",
+        "type": "GizmoOptions",
+        "typesym": "SPEC_examplerespec_dom@2Dgizmooptions",
+        "default": "{}",
+        "optional": true,
+        "sym": "SPECVAR_examplerespec_dom@2Dgizmo@2Dpoke@@options"
+      }
+    ]
+  },
+  {
+    "loc": "00046:13-20",
+    "source": 1,
+    "syntax": "def",
+    "pretty": "parameter examplerespec poke()/options (GizmoOptions)",
+    "sym": "SPECVAR_examplerespec_dom@2Dgizmo@2Dpoke@@options"
+  },
+  {
+    "loc": "00046:13-20",
+    "target": 1,
+    "kind": "def",
+    "pretty": "examplerespec poke()/options (GizmoOptions)",
+    "sym": "SPECVAR_examplerespec_dom@2Dgizmo@2Dpoke@@options",
+    "context": "poke() step 1",
+    "contextsym": "SPEC_examplerespec_dom@2Dgizmo@2Dpoke"
+  },
+  {
+    "loc": "00046:13-20",
+    "structured": 1,
+    "pretty": "examplerespec poke()/options (GizmoOptions)",
+    "sym": "SPECVAR_examplerespec_dom@2Dgizmo@2Dpoke@@options",
+    "implKind": "spec",
+    "kind": "specParameter",
+    "parentsym": "SPEC_examplerespec_dom@2Dgizmo@2Dpoke",
+    "type": "GizmoOptions",
+    "typesym": "SPEC_examplerespec_dom@2Dgizmooptions",
+    "default": "{}",
+    "optional": true
   },
   {
     "loc": "00046:29-45",
@@ -749,6 +795,22 @@ input_file: inputs/analysis/specs/respec__json
     "pretty": "examplerespec GizmoOptions",
     "sym": "SPEC_examplerespec_dom@2Dgizmooptions",
     "context": "poke() step 1",
+    "contextsym": "SPEC_examplerespec_dom@2Dgizmo@2Dpoke"
+  },
+  {
+    "loc": "00047:12-19",
+    "source": 1,
+    "syntax": "use",
+    "pretty": "parameter examplerespec poke()/options (GizmoOptions)",
+    "sym": "SPECVAR_examplerespec_dom@2Dgizmo@2Dpoke@@options"
+  },
+  {
+    "loc": "00047:12-19",
+    "target": 1,
+    "kind": "use",
+    "pretty": "examplerespec poke()/options (GizmoOptions)",
+    "sym": "SPECVAR_examplerespec_dom@2Dgizmo@2Dpoke@@options",
+    "context": "poke() step 2",
     "contextsym": "SPEC_examplerespec_dom@2Dgizmo@2Dpoke"
   },
   {
