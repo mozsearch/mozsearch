@@ -3145,6 +3145,9 @@ struct AlgorithmSection {
     name: String,
     /// Its spec's shortname.
     shortname: String,
+    /// Its spec's style's attributes, for its article (see
+    /// `SpecEntry::style_attributes`).
+    style_attributes: String,
     /// Its anchor in its spec.
     anchor: Option<String>,
     def_path: String,
@@ -3332,6 +3335,7 @@ fn algorithm_section(
         sym: sym.to_string(),
         name,
         shortname: spec.shortname().to_string(),
+        style_attributes: spec.style_attributes(),
         anchor,
         def_path,
         def_line,
@@ -4430,8 +4434,8 @@ fn write_algorithm_section(
     let write_article = |writer: &mut dyn Write| {
         write!(
             writer,
-            r#"<article id="rendered-doc{}" class="rendered-doc rendered-spec sp-algorithm">"#,
-            suffix
+            r#"<article id="rendered-doc{}" class="rendered-doc rendered-spec sp-algorithm"{}>"#,
+            suffix, section.style_attributes
         )
         .unwrap();
         let mut pos = 0;
@@ -5695,8 +5699,9 @@ pub fn format_rendered(
     let page_lines = rendered_range_lines(&source, &range);
     write!(
         writer,
-        r#"<article id="rendered-doc" class="rendered-doc{}"{}>"#,
+        r#"<article id="rendered-doc" class="rendered-doc{}"{}{}>"#,
         if spec.is_some() { " rendered-spec" } else { "" },
+        spec.map(|spec| spec.style_attributes()).unwrap_or_default(),
         match pr_view {
             Some(_) => format!(
                 r#" data-rd-range="{}-{}""#,

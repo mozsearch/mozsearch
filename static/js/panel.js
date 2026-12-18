@@ -1029,6 +1029,11 @@ var Panel = new (class Panel {
       items.push(this.createHintsLens());
     }
 
+    // (Rendered specs; see mozsearch.css's `data-sp-style`.)
+    if (document.querySelector(".rendered-spec")) {
+      items.push(this.createSpecStyleLens());
+    }
+
     if (items.length > 0) {
       this.lensesList().append(...items);
     }
@@ -1131,6 +1136,57 @@ var Panel = new (class Panel {
 
     li.append(label, modes);
     return li;
+  }
+
+  /**
+   * A rendered spec's style lens: "Style", and beside it a button for each
+   * style (see mozsearch.css's `data-sp-style`): "spec", the default, each
+   * spec's own (its publisher's specs'), or one style for all, whose choice
+   * is its setting (which settings.js applies as pages load).
+   */
+  createSpecStyleLens() {
+    const li = document.createElement("li");
+    li.classList.add("lens", "lens-spec-style");
+
+    const label = document.createElement("span");
+    label.textContent = "Style";
+    label.title = "How specs' notes, examples and issues look: as on their own sites, or in one style";
+
+    const modes = document.createElement("span");
+    modes.className = "lens-modes";
+    modes.setAttribute("role", "group");
+    modes.setAttribute("aria-label", "Spec style");
+    this.specStyleButtons = SETTING_DEFS.specStyle.mode.choices.map(([mode, title]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = mode;
+      button.title = title;
+      button.dataset.mode = mode;
+      button.addEventListener("click", () => this.setSpecStyle(mode));
+      return button;
+    });
+    modes.append(...this.specStyleButtons);
+    this.updateSpecStyleButtons();
+
+    li.append(label, modes);
+    return li;
+  }
+
+  setSpecStyle(mode) {
+    if (mode == "spec") {
+      delete document.documentElement.dataset.spForce;
+    } else {
+      document.documentElement.dataset.spForce = mode;
+    }
+    Settings.__setValueFromIdSpace("spec-style--mode", mode);
+    this.updateSpecStyleButtons();
+  }
+
+  updateSpecStyleButtons() {
+    const mode = Settings.specStyle.mode;
+    for (const button of this.specStyleButtons) {
+      button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+    }
   }
 
   setHintsMode(mode) {

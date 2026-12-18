@@ -78,3 +78,9 @@ data-x=concept-widget>widget</span> (as the HTML parser's tokenizer's do).
  <dd>Reconsume in the <span>data state</span>.</dd>
 </dl>
 </div>
+
+<p class="note">The tokenizer reads a widget at a time.</p>
+
+<div class="example">
+<p>A widget is read in the data state.</p>
+</div>

@@ -87,6 +87,18 @@ pub enum SpecFormat {
     Respec,
 }
 
+impl SpecFormat {
+    /// Its name, as specs.toml's `format`s say it.
+    pub fn name(self) -> &'static str {
+        match self {
+            SpecFormat::Wattsi => "wattsi",
+            SpecFormat::Ecmarkup => "ecmarkup",
+            SpecFormat::Bikeshed => "bikeshed",
+            SpecFormat::Respec => "respec",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct SpecEntry {
     /// The spec's directory in the forest.
@@ -149,6 +161,39 @@ pub struct SpecEntry {
 impl SpecEntry {
     pub fn shortname(&self) -> &str {
         self.shortname.as_deref().unwrap_or(&self.name)
+    }
+
+    /// The style of its publisher's own specs, which its rendered view has
+    /// by default (see mozsearch.css's `data-sp-style`): the WHATWG's (the
+    /// HTML Standard's, Wattsi's, and Bikeshed's specs' on
+    /// `*.spec.whatwg.org`), TC39's (ecmarkup's), or else the W3C's (ReSpec's,
+    /// and the W3C's, the CSSWG's, the WICG's and others' Bikeshed specs').
+    pub fn style(&self) -> &'static str {
+        let host = self
+            .rendered
+            .as_deref()
+            .and_then(|url| url.split_once("://"))
+            .and_then(|(_, rest)| rest.split('/').next());
+        match self.format {
+            Some(SpecFormat::Wattsi) => "whatwg",
+            Some(SpecFormat::Ecmarkup) => "tc39",
+            Some(SpecFormat::Bikeshed) if host.is_some_and(|host| host.ends_with(".spec.whatwg.org")) => {
+                "whatwg"
+            }
+            _ => "w3c",
+        }
+    }
+
+    /// The attributes of its rendered view's article saying its style (see
+    /// `style`) and its format, which mozsearch.css's rules for its style
+    /// follow (ex: a ReSpec spec's notes' labels, which its sources don't
+    /// have).
+    pub fn style_attributes(&self) -> String {
+        format!(
+            r#" data-sp-style="{}" data-sp-format="{}""#,
+            self.style(),
+            self.format.map_or("", SpecFormat::name)
+        )
     }
 
     pub fn series(&self) -> &str {

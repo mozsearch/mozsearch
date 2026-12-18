@@ -188,6 +188,23 @@ const SETTING_DEFS = {
       introducedIn: 12,
     },
   },
+  specStyle: {
+    // How rendered specs' notes, examples and issues look (the "Style" lens;
+    // see panel.js's `createSpecStyleLens` and mozsearch.css's
+    // `data-sp-style`): as each spec's publisher's own specs have them, or
+    // in one style for all.
+    mode: {
+      default: "spec",
+      choices: [
+        ["spec", "Each spec's own: its publisher's style (the WHATWG's, the W3C's or TC39's)"],
+        ["whatwg", "The WHATWG's"],
+        ["w3c", "The W3C's (and ReSpec's, the CSSWG's and the WICG's)"],
+        ["tc39", "TC39's (ecmarkup's)"],
+        ["plain", "Plain: searchfox's own"],
+      ],
+      introducedIn: 13,
+    },
+  },
 };
 
 const QUALITY_ORDERING = [
@@ -260,7 +277,7 @@ const WIDGET_DEFS = {
  *   distracting and that they likely would want to actually process the new
  *   settings later on.
  */
-const SETTINGS_VERSION = 12;
+const SETTINGS_VERSION = 13;
 
 /**
  * Convert a "camelCaseString" to "camel-case-string".
@@ -852,6 +869,13 @@ const SettingsBinder = new (class SettingsBinder {
     });
   }
 })();
+
+// A rendered spec's style, if the "Style" lens forces one for all (see
+// mozsearch.css's `data-sp-force`): on the root, as this script is in the
+// head, so that the page doesn't render in its own style first.
+if (Settings.specStyle.mode != "spec") {
+  document.documentElement.dataset.spForce = Settings.specStyle.mode;
+}
 
 /**
  * The parts of pages' layout which depend on settings and remembered choices,

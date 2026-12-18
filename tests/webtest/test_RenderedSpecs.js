@@ -204,9 +204,12 @@ add_task(async function test_RenderedBikeshed() {
 // A box's self-link (Bikeshed's "¶" of an example, ex: fetch's before a
 // table or before its text) is beside the box, to its left, like a
 // heading's "§", rather than a block of its own or in its text; and a note
-// whose markup has its own label ("Note:") gets no other.
+// whose markup has its own label ("Note:") gets no other.  (In searchfox's
+// plain style, as the "Style" lens forces it; see test_RenderedSpecStyles
+// for the spec's own.)
 add_task(async function test_RenderedBikeshedBoxes() {
   await TestUtils.loadPath("/tests/rendered/specs/example.bs");
+  frame.contentDocument.documentElement.dataset.spForce = "plain";
   for (const id of ["job-states", "job-twice"]) {
     const box = doc().querySelector(`#${id}`);
     const link = box?.querySelector(":scope > .sp-self-link");
@@ -228,6 +231,72 @@ add_task(async function test_RenderedBikeshedBoxes() {
   const marked = notes.find(note => note.querySelector(".sp-marker"));
   is(label(marked), "none", "but not a note with its own");
   ok(marked.textContent.trim().startsWith("Note: A job"), `which says it once (${marked.textContent.trim()})`);
+  delete frame.contentDocument.documentElement.dataset.spForce;
+});
+
+// A rendered spec's style is its publisher's own specs' (see mozsearch.css's
+// `data-sp-style`): the WHATWG's for the Wattsi spec, the W3C's for the
+// Bikeshed spec (which isn't published on *.spec.whatwg.org) and the ReSpec
+// spec; and the "Style" lens forces one for all, which it remembers.
+add_task(async function test_RenderedSpecStyles() {
+  const before = elt => frame.contentWindow.getComputedStyle(elt, "::before");
+  const style = elt => frame.contentWindow.getComputedStyle(elt);
+
+  // The WHATWG's: a note's "Note" in a tab at its corner, on a green tint,
+  // and an example's "Example".
+  await TestUtils.loadPath(`${BASE}/gadgets.html`);
+  is(doc().dataset.spStyle, "whatwg", "The Wattsi spec's style is the WHATWG's");
+  const whatwgNote = [...doc().querySelectorAll("p.sp-note")].find(note => note.textContent.includes("a widget at a time"));
+  is(before(whatwgNote).content, '"Note"', "A note's label is its tab");
+  is(before(whatwgNote).position, "absolute", "at its corner");
+  is(style(whatwgNote).backgroundColor, "rgb(221, 255, 221)", "on its green tint");
+  const whatwgExample = [...doc().querySelectorAll("div.sp-example")].find(example => example.textContent.includes("data state"));
+  is(before(whatwgExample).content, '"Example"', "An example's is \"Example\"");
+
+  // The W3C's: a note's own label uppercase (and none for a Bikeshed note
+  // without one, as on its site), examples numbered, and a box's self-link
+  // in its top right corner.
+  await TestUtils.loadPath("/tests/rendered/specs/example.bs");
+  is(doc().dataset.spStyle, "w3c", "The Bikeshed spec's is the W3C's");
+  const notes = [...doc().querySelectorAll("p.sp-note")];
+  const marked = notes.find(note => note.querySelector(".sp-marker"));
+  is(style(marked.querySelector(".sp-marker")).textTransform, "uppercase", "A note's own label is uppercase");
+  is(before(notes.find(note => !note.querySelector(".sp-marker"))).content, "none",
+     "and a note without one has none");
+  const box = doc().querySelector("#job-states");
+  ok(before(box).content.startsWith('"Example " counter('), `Examples are numbered (${before(box).content})`);
+  const [link, boxRect] = [box.querySelector(":scope > .sp-self-link").getBoundingClientRect(), box.getBoundingClientRect()];
+  ok(link.right <= boxRect.right + 1 && link.left > boxRect.right - 50 && link.top < boxRect.top + 20,
+     "An example's self-link is in its top right corner");
+
+  // The ReSpec spec's: the W3C's, its notes labeled "Note" (as ReSpec's
+  // pages are, but not their sources).
+  await TestUtils.loadPath("/tests/rendered/specs/respec/index.html");
+  is(doc().dataset.spFormat, "respec", "The ReSpec spec's");
+  is(doc().dataset.spStyle, "w3c", "is the W3C's too");
+  const respecNote = [...doc().querySelectorAll(".sp-note")].find(note => note.textContent.includes("restarted"));
+  is(before(respecNote).content, '"Note"', "with its notes' labels");
+  ok(before(doc().querySelector("pre.sp-example")).content.startsWith('"Example " counter('),
+     "and its examples numbered");
+
+  // The lens: one style for all, remembered, until "spec" again.
+  const lens = () => frame.contentDocument.querySelector(".panel .lens-spec-style");
+  const pressed = () => lens().querySelector('.lens-modes button[aria-pressed="true"]')?.dataset.mode;
+  const mode = m => TestUtils.click(lens().querySelector(`.lens-modes button[data-mode="${m}"]`));
+  ok(lens(), "The panel has a Style lens");
+  is(pressed(), "spec", "of the spec's own by default");
+  mode("whatwg");
+  is(frame.contentDocument.documentElement.dataset.spForce, "whatwg", "which forces another");
+  is(before(respecNote).position, "absolute", "the WHATWG's tab");
+  await TestUtils.loadPath("/tests/rendered/specs/respec/index.html");
+  is(pressed(), "whatwg", "The style is remembered");
+  is(before([...doc().querySelectorAll(".sp-note")].find(note => note.textContent.includes("restarted"))).position,
+     "absolute", "and the page has it as it loads");
+  mode("plain");
+  is(before([...doc().querySelectorAll(".sp-note")].find(note => note.textContent.includes("restarted"))).content,
+     '"Note: "', "Plain is searchfox's own");
+  mode("spec");
+  ok(!("spForce" in frame.contentDocument.documentElement.dataset), "and \"spec\" the spec's own again");
 });
 
 add_task(async function test_RenderedBikeshedTypes() {

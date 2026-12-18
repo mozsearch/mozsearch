@@ -3147,38 +3147,374 @@ var[data-symbols].hovered {
   margin-right: 0.25em;
   opacity: 0.7;
 }
-.rendered-spec :is(.sp-note, .sp-example, .sp-warning, .sp-XXX, .sp-domintro, .sp-issue, .sp-advisement) {
-  margin: 0.75em 0;
-  padding: 0.1em 0.75em;
-  border-left: 4px solid var(--sp-box-color, #4e79a7);
-  background-color: color-mix(in srgb, var(--sp-box-color, #4e79a7) 8%, transparent);
+/* A rendered spec's style: its notes', examples' and issues' boxes, labels
+   and self-links as its publisher's own specs have them (its article's
+   `data-sp-style`, from its format and where it's published: "whatwg",
+   "w3c" or "tc39"; see format.rs's `spec_style`), unless the "Style" lens
+   forces one style for all (`data-sp-force` on the root: "whatwg", "w3c",
+   "tc39" or "plain", searchfox's own; see settings.js and panel.js's
+   `createSpecStyleLens`).  Each style's rules are scoped to the articles it
+   applies to, with their own colors (and dark ones), so that one's don't
+   leak into another's.  (asuth, 2026-12-18: "My natural assumption is that
+   we probably want each rendered spec to by default look most like you'd
+   see on the rendered page itself on the site ... we could offer a lens
+   that lets people pick/force a specific generating stylesheet with the
+   default option being the natural style of the spec".) */
+:root {
+  /* The WHATWG's (resources.whatwg.org's standard-shared-with-dev.css). */
+  --sp-whatwg-heading-text: #fff;
+  --sp-whatwg-note-text: green;
+  --sp-whatwg-note-bg: #dfd;
+  --sp-whatwg-example-text: #222;
+  --sp-whatwg-example-bg: #f7f7f7;
+  --sp-whatwg-example-heading-bg: #222;
+  --sp-whatwg-warning-text: #d50606;
+  --sp-whatwg-warning-bg: #ffffca;
+  --sp-whatwg-warning-heading-text: yellow;
+  --sp-whatwg-xxx-text: #d50606;
+  --sp-whatwg-xxx-bg: #fff;
+  /* The W3C's (www.w3.org/StyleSheets/TR/2021/base.css). */
+  --sp-w3c-note-border: #52e052;
+  --sp-w3c-note-bg: #e9fbe9;
+  --sp-w3c-note-heading: hsl(120, 70%, 22%);
+  --sp-w3c-example-border: #e0cb52;
+  --sp-w3c-example-bg: #fcfaee;
+  --sp-w3c-example-heading: #574b0f;
+  --sp-w3c-issue-border: #e05252;
+  --sp-w3c-issue-bg: #fbe9e9;
+  --sp-w3c-issue-heading: #831616;
+  --sp-w3c-advisement-border: orange;
+  --sp-w3c-advisement-bg: #fec;
+  --sp-w3c-advisement-heading: #b35f00;
+  --sp-w3c-warning-border: #f11;
+  --sp-w3c-warning-bg: #fbe9e9;
+  /* TC39's (ecmarkup.css). */
+  --sp-tc39-note-border: #52e052;
+  --sp-tc39-note-bg: #e9fbe9;
 }
-.rendered-spec p:is(.sp-note, .sp-example, .sp-warning, .sp-XXX, .sp-issue, .sp-advisement) {
-  padding: 0.4em 0.75em;
+@media (prefers-color-scheme: dark) {
+  :root {
+    --sp-whatwg-heading-text: var(--page-background);
+    --sp-whatwg-note-text: #8f8;
+    --sp-whatwg-note-bg: #020;
+    --sp-whatwg-example-text: #f7f7f7;
+    --sp-whatwg-example-bg: #222;
+    --sp-whatwg-example-heading-bg: #ccc;
+    --sp-whatwg-warning-text: #d22;
+    --sp-whatwg-warning-bg: #033;
+    --sp-whatwg-xxx-text: #d22;
+    --sp-whatwg-xxx-bg: #111;
+    --sp-w3c-note-border: hsl(120, 100%, 35%);
+    --sp-w3c-note-bg: rgb(255 255 255 / 5%);
+    --sp-w3c-note-heading: hsl(120, 70%, 70%);
+    --sp-w3c-example-border: hsl(50, 90%, 60%);
+    --sp-w3c-example-bg: rgb(255 255 255 / 5%);
+    --sp-w3c-example-heading: hsl(50, 70%, 70%);
+    --sp-w3c-issue-bg: rgb(255 255 255 / 5%);
+    --sp-w3c-issue-heading: hsl(0, 70%, 70%);
+    --sp-w3c-advisement-bg: #222218;
+    --sp-w3c-advisement-heading: #f84;
+    --sp-w3c-warning-border: red;
+    --sp-w3c-warning-bg: hsl(40 100% 20% / 95%);
+    --sp-tc39-note-border: #31a331;
+    --sp-tc39-note-bg: #1b2f1b;
+  }
 }
-.rendered-spec .sp-example {
-  --sp-box-color: #59a14f;
+
+/* Plain: searchfox's own, like the specs' own styles, but plainer: each
+   kind of box a tint and a border of its color, and a note's label. */
+:is(:root:not([data-sp-force]) .rendered-spec:is([data-sp-style="plain"], :not([data-sp-style])),
+    :root[data-sp-force="plain"] .rendered-spec) {
+  & :is(.sp-note, .sp-example, .sp-warning, .sp-XXX, .sp-domintro, .sp-issue, .sp-advisement) {
+    margin: 0.75em 0;
+    padding: 0.1em 0.75em;
+    border-left: 4px solid var(--sp-box-color, #4e79a7);
+    background-color: color-mix(in srgb, var(--sp-box-color, #4e79a7) 8%, transparent);
+  }
+  & p:is(.sp-note, .sp-example, .sp-warning, .sp-XXX, .sp-issue, .sp-advisement) {
+    padding: 0.4em 0.75em;
+  }
+  & .sp-example {
+    --sp-box-color: #59a14f;
+  }
+  & :is(.sp-warning, .sp-XXX, .sp-issue) {
+    --sp-box-color: #e15759;
+  }
+  & .sp-advisement {
+    --sp-box-color: #e8a33d;
+  }
+  & .sp-domintro {
+    --sp-box-color: #b07aa1;
+  }
+  /* (A note's label, but for a note whose markup has its own, ex: W3C
+     Bikeshed specs' `<span class="marker">Note:</span>`.  Its first block
+     is its first `<div>`, after its self-link, if it has one.) */
+  & .sp-note:not(:has(.sp-marker)) > .rd-block:first-of-type:not(:has(> p))::before,
+  & .sp-note:not(:has(.sp-marker)) > .rd-block:first-of-type > p::before,
+  & p.sp-note:not(:has(.sp-marker))::before {
+    content: "Note: ";
+    font-weight: bold;
+  }
+  & .sp-marker {
+    font-weight: bold;
+  }
+  & :is(.sp-emu-note, .sp-emu-example) {
+    margin: 0.75em 0;
+    padding: 0.1em 0.75em;
+    border-left: 4px solid var(--sp-box-color, #4e79a7);
+    background-color: color-mix(in srgb, var(--sp-box-color, #4e79a7) 8%, transparent);
+  }
+  & .sp-emu-example {
+    --sp-box-color: #59a14f;
+  }
+  & .sp-emu-note::before {
+    content: "Note";
+    font-weight: bold;
+  }
+  & .sp-emu-example::before {
+    content: "Example";
+    font-weight: bold;
+  }
 }
-.rendered-spec :is(.sp-warning, .sp-XXX, .sp-issue) {
-  --sp-box-color: #e15759;
+
+/* The WHATWG's: tinted boxes (a note's green, an example's gray, a
+   warning's yellow), with their labels in tabs at their top left corners
+   ("Note", "Example", "⚠ Warning!", "For web developers (non-normative)"),
+   and their self-links beside them, below their tabs. */
+:is(:root:not([data-sp-force]) .rendered-spec[data-sp-style="whatwg"],
+    :root[data-sp-force="whatwg"] .rendered-spec) {
+  & :is(.sp-note, .sp-example, .sp-warning, .sp-domintro, .sp-XXX, .sp-issue, .sp-advisement, .sp-critical, .sp-emu-note, .sp-emu-example) {
+    position: relative;
+    margin: 1.5em 0;
+    padding: 0.5em 1em;
+  }
+  & :is(.sp-note, .sp-example, .sp-warning, .sp-domintro, .sp-emu-note, .sp-emu-example):not(span) {
+    margin-top: 2em;
+    padding-top: 1em;
+    padding-bottom: 1em;
+  }
+  & span:is(.sp-note, .sp-warning, .sp-XXX) {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  & :is(.sp-note, .sp-example, .sp-warning, .sp-domintro, .sp-emu-note, .sp-emu-example):not(span)::before {
+    position: absolute;
+    top: -0.8em;
+    left: -0.8em;
+    padding: 0.15em 0.25em;
+    font-style: normal;
+    font-weight: normal;
+    line-height: 1.45;
+  }
+  & :is(.sp-note, .sp-domintro, .sp-emu-note) {
+    color: var(--sp-whatwg-note-text);
+    background: var(--sp-whatwg-note-bg);
+  }
+  & :is(.sp-note, .sp-emu-note) {
+    font-style: italic;
+  }
+  & :is(.sp-note, .sp-warning) :is(em, i, var, cite) {
+    font-style: normal;
+  }
+  & :is(.sp-note, .sp-domintro, .sp-emu-note):not(span)::before {
+    color: var(--sp-whatwg-heading-text);
+    background: var(--sp-whatwg-note-text);
+  }
+  & :is(.sp-note, .sp-emu-note):not(span)::before {
+    content: "Note";
+  }
+  /* (Which says what a note's own label would: Bikeshed's marker of a
+     "Note: ..." paragraph.) */
+  & .sp-note:not(span) .sp-marker {
+    display: none;
+  }
+  & dl.sp-domintro::before {
+    content: "For web developers (non-normative)";
+  }
+  & .sp-domintro dt {
+    color: var(--page-foreground, inherit);
+  }
+  & :is(.sp-example, .sp-emu-example) {
+    color: var(--sp-whatwg-example-text);
+    background: var(--sp-whatwg-example-bg);
+  }
+  & :is(.sp-example, .sp-emu-example):not(span)::before {
+    content: "Example";
+    color: var(--sp-whatwg-heading-text);
+    background: var(--sp-whatwg-example-heading-bg);
+  }
+  & .sp-warning {
+    color: var(--sp-whatwg-warning-text);
+    background: var(--sp-whatwg-warning-bg);
+    font-weight: bolder;
+    font-style: italic;
+  }
+  & .sp-warning:not(span)::before {
+    content: "\26A0 Warning!";
+    color: var(--sp-whatwg-warning-heading-text);
+    background: var(--sp-whatwg-warning-text);
+  }
+  /* (Bikeshed's issues, and the HTML Standard's XXXs.) */
+  & :is(.sp-XXX, .sp-issue, .sp-advisement, .sp-critical) {
+    color: var(--sp-whatwg-xxx-text);
+    background: var(--sp-whatwg-xxx-bg);
+    border: solid var(--sp-whatwg-xxx-text);
+  }
+  & :is(.sp-note, .sp-example, .sp-warning, .sp-domintro, .sp-XXX, .sp-issue, .sp-advisement, .sp-critical) > .rd-block:first-of-type > :first-child {
+    margin-top: 0;
+  }
+  & :is(.sp-note, .sp-example, .sp-warning, .sp-domintro, .sp-XXX, .sp-issue, .sp-advisement, .sp-critical) > .rd-block:last-child > :last-child {
+    margin-bottom: 0;
+  }
+  /* (Beside the box, but below its tab.) */
+  & :is(.sp-note, .sp-example, .sp-warning, .sp-domintro):not(span) > .sp-self-link {
+    top: 1em;
+  }
 }
-.rendered-spec .sp-advisement {
-  --sp-box-color: #e8a33d;
+
+/* The W3C's (and so ReSpec's, and the CSSWG's and WICG's Bikeshed specs'):
+   boxes with a thick colored left border and a tint (a note's green, an
+   example's yellow, an issue's red, an advisement's orange), their labels
+   uppercase in their colors: a note's from its markup ("Note:", Bikeshed's
+   marker, or ReSpec's "Note" heading, which its sources don't have),
+   examples and issues numbered ("Example 3", "Issue 2"), and their
+   self-links in their top right corners. */
+:is(:root:not([data-sp-force]) .rendered-spec[data-sp-style="w3c"],
+    :root[data-sp-force="w3c"] .rendered-spec) {
+  counter-reset: sp-example sp-issue;
+  /* (Each kind's colors, `--sp-w3c-border` and `--sp-w3c-bg`.) */
+  & :is(.sp-note, .sp-example, .sp-issue, .sp-advisement, .sp-warning, .sp-XXX, .sp-domintro, .sp-emu-note, .sp-emu-example):not(span) {
+    position: relative;
+    margin: 1em 0;
+    padding: 0.5em;
+    border: 1px solid var(--sp-w3c-border);
+    border-left: 0.5em solid var(--sp-w3c-border);
+    background: var(--sp-w3c-bg);
+  }
+  & span:is(.sp-note, .sp-issue, .sp-XXX) {
+    padding: 0.1em 0.5em 0.15em;
+    border-right: 1px solid var(--sp-w3c-border);
+    background: var(--sp-w3c-bg);
+  }
+  & :is(.sp-note, .sp-emu-note, .sp-domintro) {
+    --sp-w3c-border: var(--sp-w3c-note-border);
+    --sp-w3c-bg: var(--sp-w3c-note-bg);
+  }
+  & :is(.sp-example, .sp-emu-example) {
+    --sp-w3c-border: var(--sp-w3c-example-border);
+    --sp-w3c-bg: var(--sp-w3c-example-bg);
+    counter-increment: sp-example;
+  }
+  & :is(.sp-issue, .sp-XXX) {
+    --sp-w3c-border: var(--sp-w3c-issue-border);
+    --sp-w3c-bg: var(--sp-w3c-issue-bg);
+    counter-increment: sp-issue;
+  }
+  & .sp-advisement {
+    --sp-w3c-border: var(--sp-w3c-advisement-border);
+    --sp-w3c-bg: var(--sp-w3c-advisement-bg);
+  }
+  & .sp-advisement:not(span) {
+    border-style: none solid;
+  }
+  & .sp-warning {
+    --sp-w3c-border: var(--sp-w3c-warning-border);
+    --sp-w3c-bg: var(--sp-w3c-warning-bg);
+  }
+  & .sp-warning:not(span) {
+    border-width: 0.2em;
+  }
+  & :is(.sp-note, .sp-emu-note, .sp-domintro) .sp-marker,
+  & :is(.sp-note, .sp-emu-note, .sp-domintro)::before {
+    text-transform: uppercase;
+    padding-right: 1em;
+    color: var(--sp-w3c-note-heading);
+  }
+  /* (A note without its own label has none in a Bikeshed spec, as on its
+     site, but ReSpec's "Note" heading in a ReSpec spec (whose sources don't
+     have it), and in another publisher's spec this style is forced on.) */
+  &:is([data-sp-format="respec"], :root[data-sp-force] *) :is(.sp-note, .sp-emu-note):not(:has(.sp-marker))::before {
+    content: "Note";
+    display: block;
+  }
+  & :is(.sp-example, .sp-emu-example):not(.sp-no-marker)::before {
+    content: "Example " counter(sp-example);
+    display: block;
+    text-transform: uppercase;
+    color: var(--sp-w3c-example-heading);
+  }
+  & :is(.sp-issue, .sp-XXX):not(.sp-no-marker):not(span)::before {
+    content: "Issue " counter(sp-issue);
+    text-transform: uppercase;
+    padding-right: 1em;
+    color: var(--sp-w3c-issue-heading);
+  }
+  & :is(.sp-note, .sp-example, .sp-issue, .sp-advisement, .sp-warning, .sp-XXX) > .rd-block:first-of-type > :first-child {
+    margin-top: 0;
+  }
+  & :is(.sp-note, .sp-example, .sp-issue, .sp-advisement, .sp-warning, .sp-XXX) > .rd-block:last-child > :last-child {
+    margin-bottom: 0;
+  }
+  /* (In the box's top right corner.) */
+  & :is(.sp-note, .sp-example, .sp-issue, .sp-advisement, .sp-warning, .sp-XXX):not(span) > .sp-self-link {
+    right: 0;
+    width: 2em;
+    text-align: center;
+  }
 }
-.rendered-spec .sp-domintro {
-  --sp-box-color: #b07aa1;
-}
-/* (A note's label, but for a note whose markup has its own, ex: W3C
-   Bikeshed specs' `<span class="marker">Note:</span>`.  Its first block is
-   its first `<div>`, after its self-link, if it has one.) */
-.rendered-spec .sp-note:not(:has(.sp-marker)) > .rd-block:first-of-type:not(:has(> p))::before,
-.rendered-spec .sp-note:not(:has(.sp-marker)) > .rd-block:first-of-type > p::before,
-.rendered-spec p.sp-note:not(:has(.sp-marker))::before {
-  content: "Note: ";
-  font-weight: bold;
-}
-.rendered-spec .sp-marker {
-  font-weight: bold;
+
+/* TC39's (ecmarkup's): a note a row of its label ("NOTE") and its contents,
+   beside a thick green left border, on a green tint; an example indented,
+   without a box. */
+:is(:root:not([data-sp-force]) .rendered-spec[data-sp-style="tc39"],
+    :root[data-sp-force="tc39"] .rendered-spec) {
+  & :is(.sp-emu-note, .sp-note, .sp-warning, .sp-issue, .sp-XXX, .sp-advisement) {
+    margin: 1em 0;
+    padding: 10px 10px 10px 0;
+    border-left: 5px solid var(--sp-tc39-note-border);
+    background: var(--sp-tc39-note-bg);
+  }
+  & .sp-emu-note,
+  & div:is(.sp-note, .sp-warning, .sp-issue, .sp-XXX, .sp-advisement) {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 1em;
+  }
+  & :is(.sp-emu-note, div:is(.sp-note, .sp-warning, .sp-issue, .sp-XXX, .sp-advisement)) > * {
+    grid-column: 2;
+  }
+  & :is(.sp-emu-note, div:is(.sp-note, .sp-warning, .sp-issue, .sp-XXX, .sp-advisement))::before {
+    grid-column: 1;
+    grid-row: 1 / span 99;
+  }
+  & p:is(.sp-note, .sp-warning, .sp-issue, .sp-XXX, .sp-advisement) {
+    padding-left: 5px;
+  }
+  & :is(.sp-emu-note, .sp-note:not(:has(.sp-marker)))::before {
+    content: "Note";
+  }
+  & :is(.sp-warning, .sp-issue, .sp-XXX, .sp-advisement)::before {
+    content: "Editor's note";
+  }
+  & :is(.sp-warning, .sp-issue, .sp-XXX, .sp-advisement) {
+    border-left-color: #faa;
+  }
+  & :is(.sp-emu-note, .sp-note, .sp-warning, .sp-issue, .sp-XXX, .sp-advisement)::before,
+  & .sp-marker {
+    text-transform: uppercase;
+    padding-left: 5px;
+    padding-right: 1em;
+    white-space: nowrap;
+  }
+  & :is(.sp-emu-example, .sp-example) {
+    display: block;
+    margin: 1em 3em;
+  }
+  & :is(.sp-emu-example, .sp-example)::before {
+    content: "Example";
+    display: block;
+    font-weight: bold;
+  }
 }
 .rendered-spec pre {
   white-space: pre-wrap;
@@ -3239,23 +3575,6 @@ var[data-symbols].hovered {
   margin: 0.75em 0;
   white-space: pre-wrap;
   font-family: monospace;
-}
-.rendered-spec :is(.sp-emu-note, .sp-emu-example) {
-  margin: 0.75em 0;
-  padding: 0.1em 0.75em;
-  border-left: 4px solid var(--sp-box-color, #4e79a7);
-  background-color: color-mix(in srgb, var(--sp-box-color, #4e79a7) 8%, transparent);
-}
-.rendered-spec .sp-emu-example {
-  --sp-box-color: #59a14f;
-}
-.rendered-spec .sp-emu-note::before {
-  content: "Note";
-  font-weight: bold;
-}
-.rendered-spec .sp-emu-example::before {
-  content: "Example";
-  font-weight: bold;
 }
 .rendered-spec .sp-caption {
   font-weight: bold;
