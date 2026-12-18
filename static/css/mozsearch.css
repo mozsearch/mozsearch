@@ -2803,17 +2803,25 @@ var[data-symbols].hovered {
 .rendered-doc .rd-hash-target {
   background-color: var(--line-highlight-background);
 }
+/* (Extended into the margins between its block and the blocks around it, so
+   that the strips are continuous; see `RenderedBlocks.joinStrips` in
+   hyperblame.js.) */
 .rendered-doc .blame-strip {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: calc(-1 * var(--rd-strip-above, 0px));
+  bottom: calc(-1 * var(--rd-strip-below, 0px));
   left: var(--rd-strip-left, calc(-1 * var(--rd-gutter) + 8px));
   width: var(--rd-strip-width);
   height: auto;
 }
-/* Table rows' strips are in their first cells. */
+/* Table rows' strips are in their first cells, and over the borders between
+   the rows, which their extensions of less than a pixel don't reliably
+   cover. */
 .rendered-doc :is(td, th):has(> .blame-strip) {
   position: relative;
+}
+.rendered-doc :is(td, th) > .blame-strip {
+  bottom: calc(-1 * var(--rd-strip-below, 0px) - 1px);
 }
 .rendered-doc :is(h1, h2, h3, h4, h5, h6) {
   margin: 1.1em 0 0.4em;

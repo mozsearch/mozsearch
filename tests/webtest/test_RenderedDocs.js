@@ -143,6 +143,39 @@ add_task(async function test_RenderedLabels() {
   frame.contentWindow.ContextMenu.hide();
 });
 
+// The strips are continuous: the gaps between the blocks (their margins) are
+// the strips' around them (see hyperblame.js's `RenderedBlocks.joinStrips`),
+// and a hover there is of its block's nearest line.
+add_task(async function test_RenderedStripsJoined() {
+  await TestUtils.loadPath(PATH);
+  const strips = [...doc().querySelectorAll(".blame-strip")]
+    .map(strip => strip.getBoundingClientRect())
+    .filter(rect => rect.height)
+    .sort((a, b) => a.top - b.top);
+  let bottom = strips[0].bottom;
+  let gaps = 0;
+  for (const rect of strips.slice(1)) {
+    if (rect.top > bottom + 0.5) {
+      gaps++;
+    }
+    bottom = Math.max(bottom, rect.bottom);
+  }
+  ok(strips.length > 10, "The document has strips");
+  is(gaps, 0, "with no gaps between them");
+
+  const heading = [...doc().querySelectorAll("h2")].find(
+    h => h.parentElement.querySelector(":scope > .blame-strip"));
+  const strip = heading.parentElement.querySelector(":scope > .blame-strip");
+  const top = strip.getBoundingClientRect().top;
+  ok(top < heading.getBoundingClientRect().top - 5,
+     "A heading's strip reaches up into its top margin");
+  const popup = await showPopup(strip, top + 2);
+  const word = heading.textContent.trim().split(/\s+/)[0];
+  ok(replicaTokens(popup).includes(word),
+     `where its hover shows the heading's line (${word}: ${replicaTokens(popup).join(" ")})`);
+  frame.contentWindow.BlamePopup.triggerElement = null;
+});
+
 add_task(async function test_RenderedTip() {
   // The tip's hyperblame data is the static files.
   await TestUtils.loadPath("/searchfox/rendered/README.md");

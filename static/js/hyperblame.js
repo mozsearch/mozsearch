@@ -277,13 +277,17 @@ var RenderedBlocks = new (class RenderedBlocks {
   watch(root) {
     const strips = [...root.querySelectorAll(".blame-strip")];
     this.placeStrips(root, strips);
+    this.joinStrips(strips);
     let width = root.clientWidth;
     new ResizeObserver(() => {
       if (root.clientWidth != width) {
         width = root.clientWidth;
         this.placeStrips(root, strips);
+        this.joinStrips(strips);
       }
     }).observe(root);
+    // (A details element's toggle shows or hides its blocks.)
+    root.addEventListener("toggle", () => this.joinStrips(strips), true);
 
     for (const strip of strips) {
       strip.addEventListener("mouseenter", event => {
@@ -412,6 +416,115 @@ var RenderedBlocks = new (class RenderedBlocks {
         strip.style.setProperty("--rd-strip-left", `${lefts[i]}px`);
       }
     });
+  }
+
+  /**
+   * Make the strips continuous: extend them into the gaps between them, which
+   * the blocks' margins make (collapsed, with their containers'; see
+   * mozsearch.css's `.rendered-doc` rules), and whose whitespace would draw
+   * the eye.  The strip below a gap takes as much of it as its block's own
+   * top margin, and the strip above it the rest; but not a gap with some of
+   * the document's text shown in it without a strip (ex: an algorithm's
+   * steps shown in place; see algorithm-view.js), nor one too big to be
+   * margins (`MAX_JOINED_GAP`), but for what its markup makes (ex: an
+   * admonition's title).  Where a strip is extended, its hovers are of its
+   * block's nearest visual line (see `lineAt`).  (asuth, 2026-12-18: "the
+   * visual presence of the whitespace between the blame strip pieces visually
+   * draws the eye, which is not helpful.  I think we should try and make the
+   * blame strip visually continuous.")
+   */
+  joinStrips(strips) {
+    // (Their own extents first.)
+    for (const strip of strips) {
+      strip.style.removeProperty("--rd-strip-above");
+      strip.style.removeProperty("--rd-strip-below");
+    }
+    // (By their tops; hidden ones, ex: in a closed details element, have no
+    // extent.)
+    const items = strips
+      .map(strip => {
+        const rect = strip.getBoundingClientRect();
+        return { strip, top: rect.top, bottom: rect.bottom };
+      })
+      .filter(item => item.bottom > item.top)
+      .sort((a, b) => a.top - b.top);
+    const above = new Map();
+    const below = new Map();
+    // (The strip reaching the lowest so far: a nested block's is inside it.)
+    let last = null;
+    for (const item of items) {
+      const gap = last ? item.top - last.bottom : 0;
+      if (gap > 0.5 && gap <= RenderedBlocks.MAX_JOINED_GAP &&
+          this.onlyMarginsBetween(last.strip, item.strip)) {
+        const own = Math.min(gap, this.topMargin(item.strip));
+        above.set(item.strip, own);
+        below.set(last.strip, gap - own);
+      }
+      if (!last || item.bottom > last.bottom) {
+        last = item;
+      }
+    }
+    for (const [strip, px] of above) {
+      strip.style.setProperty("--rd-strip-above", `${px}px`);
+    }
+    for (const [strip, px] of below) {
+      strip.style.setProperty("--rd-strip-below", `${px}px`);
+    }
+  }
+
+  /**
+   * Whether none of the document's text (its runs, `[data-l]`) is shown
+   * between two strips' blocks, the `upper` one's before the `lower` one's:
+   * the elements after the upper block (outside it) up to the lower block
+   * are its ancestors, or else not shown, not in the flow (ex: positioned
+   * beside it), or without the document's text (ex: an admonition's title).
+   */
+  onlyMarginsBetween(upper, lower) {
+    const from = this.blockOf(upper);
+    const to = this.blockOf(lower);
+    if (from.contains(to) || to.contains(from)) {
+      return true;
+    }
+    let node = from;
+    for (let steps = 0; steps < 64; steps++) {
+      // (The next element after `node` and its descendants.)
+      while (node && !node.nextElementSibling) {
+        node = node.parentElement;
+      }
+      node = node?.nextElementSibling;
+      // (Into the lower block's ancestors, whose elements before it are
+      // between them.)
+      while (node && node !== to && node.contains(to)) {
+        node = node.firstElementChild;
+      }
+      if (!node || node === to) {
+        return node === to;
+      }
+      if ((node.matches("[data-l]") || node.querySelector("[data-l]")) &&
+          node.getBoundingClientRect().height > 0 &&
+          !["absolute", "fixed"].includes(getComputedStyle(node).position)) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The top margin of a strip's block's first element shown in the flow (the
+   * strip's next sibling, but positioned ones, ex: a self-link), or 0 for a
+   * table row's strip.
+   */
+  topMargin(strip) {
+    if (this.blockOf(strip).tagName == "TR") {
+      return 0;
+    }
+    for (let elt = strip.nextElementSibling; elt; elt = elt.nextElementSibling) {
+      const style = getComputedStyle(elt);
+      if (!["absolute", "fixed"].includes(style.position) && style.display != "none") {
+        return parseFloat(style.marginTop) || 0;
+      }
+    }
+    return 0;
   }
 
   /**
@@ -568,6 +681,11 @@ var RenderedBlocks = new (class RenderedBlocks {
 
   // The space above and below a visual line in its replica.
   static MARGIN = 2;
+
+  // The biggest gap between strips which `joinStrips` fills: margins' (on
+  // fetch.bs's rendered view, 2,525 gaps, all under 50px, mostly 5-10px), not
+  // a section's without blocks.
+  static MAX_JOINED_GAP = 64;
 
   /**
    * Fill `replica` with a copy of the visual line `index` of a layout: a
