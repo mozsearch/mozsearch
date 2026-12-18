@@ -467,11 +467,13 @@ const ROUTES: &[Route] = &[
         post: false,
     },
     // (Where the names a commit renamed are left as of a later commit, or
-    // only `name`'s, all of them; see `try_review::rename_leftovers_data`.)
+    // only `name`'s, all of them, first in the files of a stack's commits,
+    // `stack`, comma-separated, if given; see
+    // `try_review::rename_leftovers_data`.)
     Route {
         name: "rename-leftovers",
         takes_path: false,
-        params: &["commit", "at", "name"],
+        params: &["commit", "at", "name", "stack"],
         host: Host::PipelineServer,
         post: false,
     },
@@ -1285,11 +1287,19 @@ async fn route_body(
             {
                 return Err(bad(format!("Not a name: {:?}", name)));
             }
+            // (A stack is its commits' hashes.)
+            let stack = params.get("stack");
+            if let Some(stack) = stack
+                && (stack.len() > 4200 || !stack.chars().all(|c| c.is_ascii_hexdigit() || c == ','))
+            {
+                return Err(bad(format!("Not a stack's commits: {:?}", stack)));
+            }
             let leftovers = server
                 .rename_leftovers(
                     &commit_param(params)?,
                     &commit_param_named(params, "at")?,
                     name,
+                    stack,
                 )
                 .await
                 .map_err(error)?;

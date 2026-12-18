@@ -307,7 +307,7 @@ var TryReview = new (class TryReview {
   // can keep pending past the page's load, until its old position is
   // reached (which a page laid out differently since, ex: by its facets or
   // its view's columns, needn't be), and then re-apply at the page's next
-  // layout change: ex: a "Find them" button's results jumped the page pages
+  // layout change: ex: a leftovers button's results jumped the page pages
   // away (asuth, 2026-12-17: "after having reloaded the page and using that
   // anchor, when I click the button again, my page scrolling offset
   // suddenly jumps upwards by several pages into patch 6"; in the Before &
@@ -1480,12 +1480,12 @@ var TryReview = new (class TryReview {
     this.undoButton.disabled = !this.review.canUndo();
   }
 
-  // A renamed name's leftovers' button finding those a review didn't find
-  // in the files it looked at (see the tools' `leftovers_html`), if they're
-  // few (else it's a link to the `leftovers:` view, which lists them by
-  // directory and file): it asks the data API for all of them (its
-  // `rename-leftovers` route with the name, which greps the revision), on
-  // request, and lists those it didn't list, linked as its others are.
+  // A renamed name's leftovers' button listing those a review didn't find
+  // (see the tools' `leftovers_html`), if they're few (beside its link to the
+  // `leftovers:` query listing them all as search results): it asks the data
+  // API for all of them (its `rename-leftovers` route with the name, which
+  // greps the revision), on request, and lists those it didn't list, linked
+  // as its others are.
   addLeftoversFinding() {
     this.root.addEventListener("click", async event => {
       const button = event.target.closest(".tr-leftovers-find");
@@ -1521,7 +1521,7 @@ var TryReview = new (class TryReview {
         kept = keepPlace();
         const leftovers = (entries.find(([name]) => name == button.dataset.name) || [])[1];
         const places = (leftovers?.places || []).filter(place => !known.has(`${place.path}:${place.line || 0}`));
-        found.append(places.length ? "Found: " : "None found elsewhere.");
+        found.append(places.length ? "Found elsewhere: " : "None found elsewhere.");
         places.forEach((place, i) => {
           if (i) {
             found.append("; ");
@@ -1540,15 +1540,18 @@ var TryReview = new (class TryReview {
           }
           found.append(place.count > 1 ? `, ${place.count} instances)` : ")");
         });
+        if (places.length) {
+          found.append(".");
+        }
         if (leftovers && leftovers.found < leftovers.count) {
-          found.append(` (${leftovers.count - leftovers.found} still not found)`);
+          found.append(` And ${leftovers.count - leftovers.found} still not found.`);
         }
         button.remove();
       } catch (e) {
         kept = keepPlace();
         found.append(`Couldn't find them (${e.message}).`);
         button.disabled = false;
-        button.textContent = "Find them";
+        button.textContent = "List them here";
       }
       container?.append(" ", found);
       kept();

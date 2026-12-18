@@ -516,10 +516,18 @@ impl AbstractServer for LocalIndex {
         renamed_in: &str,
         at: &str,
         all_of: Option<&str>,
+        stack: Option<&str>,
     ) -> Result<Vec<(String, crate::hyperblame::leftovers::Leftovers)>> {
         let cfg = self.tree_config_loaded();
-        crate::try_review::rename_leftovers_data(&cfg, &self.tree_name, renamed_in, at, all_of)
-            .map_err(|message| bad_input(message.to_string()))
+        crate::try_review::rename_leftovers_data(
+            &cfg,
+            &self.tree_name,
+            renamed_in,
+            at,
+            all_of,
+            stack,
+        )
+        .map_err(|message| bad_input(message.to_string()))
     }
 
     async fn rev_diff(&self, rev: &str, path: &str) -> Result<Option<crate::format::RevDiff>> {

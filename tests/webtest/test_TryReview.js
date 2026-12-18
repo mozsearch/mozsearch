@@ -910,11 +910,28 @@ add_task(async function test_TryReviewRenameLeftovers() {
   ok(text.includes("1 left after this patch, none after its stack"),
      "with how many it left, and its stack (by the try push's own history)");
   const left = renames?.querySelector(".tr-leftovers");
-  ok(left?.textContent.startsWith("Left after this patch: user.cpp:9 (comment in trydelta::UseWidget)"),
+  ok(left?.textContent.startsWith("1 instance left after this patch. Found: user.cpp:9 (comment in trydelta::UseWidget)."),
      `and where (${left?.textContent})`);
-  ok(/^\/trydelta\/try\/hg\/0ddba11c0ffe\/source\/[0-9a-f]{40}\/user\.cpp#9$/.test(left?.querySelector("a")?.getAttribute("href") ?? ""),
-     `linked to its line as of the patch (${left?.querySelector("a")?.getAttribute("href")})`);
+  const query = left?.querySelector("a.tr-leftovers-query");
+  ok(/^\/trydelta\/query\/default\?q=leftovers%3AFrobTwice%20renamed-in%3A[0-9a-f]{40}%20left-at%3A[0-9a-f]{40}%20stack%3A[0-9a-f]{12}%2C[0-9a-f]{12}$/.test(query?.getAttribute("href") ?? ""),
+     `its count linked to the query listing them, with the stack's commits (${query?.getAttribute("href")})`);
+  const place = left?.querySelector("a:not(.tr-leftovers-query)");
+  ok(/^\/trydelta\/try\/hg\/0ddba11c0ffe\/source\/[0-9a-f]{40}\/user\.cpp#9$/.test(place?.getAttribute("href") ?? ""),
+     `linked to its line as of the patch (${place?.getAttribute("href")})`);
   ok(!doc().querySelector("#tr-patch-2 .tr-patch-evolutions ul"), "The second patch renames no symbols");
+
+  // (Its query lists them as search results, with a Stack facet of whether
+  // they're in files the stack touched: user.cpp, which its first patch
+  // changed.)
+  await TestUtils.loadPath(query.getAttribute("href"));
+  const note = doc().querySelector(".leftovers-note")?.textContent ?? "";
+  ok(note.includes("1 found, in 1 file (1 in files touched by the stack)"),
+     `The query's note says how many are in the stack's files (${note})`);
+  ok(doc().querySelector('a[href*="/user.cpp#9"]'), "Its results have the line");
+  const stack = doc().querySelector('.facet[data-facet="stack"]');
+  ok(stack?.querySelector('.facet-value[data-value="touched"]')?.textContent.includes("Files the stack touched"),
+     `Its Stack facet has them in the stack's files (${stack?.textContent})`);
+  ok(stack && !stack.querySelector('.facet-value[data-value="untouched"]'), "and none in others");
 });
 
 // (A patch's hunks which only rename can be hidden: 0ddba11c0ffe's first

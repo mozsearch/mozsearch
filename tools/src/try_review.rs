@@ -128,9 +128,9 @@ pub struct TokenEvolution {
 /// The most renamed names, and files, a patch's summary lists.
 const MAX_EVOLUTION_NAMES: usize = 8;
 
-/// The most of a name's leftovers which a review's "Find them" button finds
-/// and lists in the review (see `leftovers_html`): more, and it's a link to
-/// the `leftovers:` view, which lists them by directory and file.
+/// The most of a name's leftovers not found which a review's button finds and
+/// lists in the review (see `leftovers_html`), besides its link to the
+/// `leftovers:` query listing them all.
 const MAX_INLINE_LEFTOVERS: i64 = 24;
 
 /// A renamed name with more instances than this in the tree (right after its
@@ -789,19 +789,60 @@ fn source_at(repo: &git2::Repository, rev: &str, path: &str) -> Option<String> {
     String::from_utf8(blob.content().to_vec()).ok()
 }
 
+/// The most commits a stack whose files leftovers are looked in first may
+/// have (see `stack_files_of`).
+const MAX_STACK_COMMITS: usize = 100;
+
+/// The files the commits `revs` (a stack's, comma-separated) touched: their
+/// changes' paths, from their first parents (old and new paths, of renames),
+/// sorted, for looking in them first for a rename's leftovers (see
+/// `leftovers::LeftoverSearch::stack_files`).
+fn stack_files_of(
+    repo: &git2::Repository,
+    revs: &str,
+) -> std::result::Result<Vec<String>, &'static str> {
+    let mut paths = BTreeSet::new();
+    for rev in revs
+        .split(',')
+        .filter(|rev| !rev.is_empty())
+        .take(MAX_STACK_COMMITS)
+    {
+        let commit = repo
+            .revparse_single(rev)
+            .and_then(|object| object.peel_to_commit())
+            .map_err(|_| "Bad revision")?;
+        let tree = commit.tree().map_err(|_| "Bad revision")?;
+        let parent = commit.parent(0).ok().and_then(|parent| parent.tree().ok());
+        let diff = repo
+            .diff_tree_to_tree(parent.as_ref(), Some(&tree), None)
+            .map_err(|_| "Bad revision")?;
+        for delta in diff.deltas() {
+            for file in [delta.old_file(), delta.new_file()] {
+                if let Some(path) = file.path().and_then(|path| path.to_str()) {
+                    paths.insert(path.to_string());
+                }
+            }
+        }
+    }
+    Ok(paths.into_iter().collect())
+}
+
 /// Where the names the commit `renamed_in` renamed are left as of the commit
 /// `at` (see `leftovers::rename_leftovers`), by the tree's history, for a
-/// review's stack's earlier patches' renames after its last patch (see
-/// `add_stack_leftovers`); or only `all_of`'s, all of them, looking first in
-/// the files a grep of the revision finds it in (see
-/// `leftovers::all_name_leftovers`), for a review's button finding those it
-/// didn't (see `leftovers_html`).
+/// review's stack's patches' renames after its last patch (see
+/// `add_stack_leftovers`), looking first in all of the files of the stack's
+/// commits (`stack`, comma-separated), if it's given; or only `all_of`'s,
+/// all of them, looking first in the files a grep of the revision finds it
+/// in (see `leftovers::all_name_leftovers`), with which are in the stack's
+/// files, for a `leftovers:` query (see cmd_leftovers.rs) and a review's
+/// button finding those it didn't (see `leftovers_html`).
 pub fn rename_leftovers_data(
     cfg: &crate::file_format::config::Config,
     tree_name: &str,
     renamed_in: &str,
     at: &str,
     all_of: Option<&str>,
+    stack: Option<&str>,
 ) -> std::result::Result<Vec<(String, Leftovers)>, &'static str> {
     let tree_config = cfg.trees.get(tree_name).ok_or("Invalid tree")?;
     let git = tree_config.get_git()?;
@@ -816,6 +857,12 @@ pub fn rename_leftovers_data(
             .map_err(|_| "Bad revision")
     };
     let (renamed_in, at) = (resolve(renamed_in)?, resolve(at)?);
+    // (A stack whose commits aren't all the tree's is no stack: the
+    // leftovers are looked for as if it weren't given.)
+    let stack_files = match stack {
+        Some(revs) => stack_files_of(&git.repo, revs).unwrap_or_default(),
+        None => vec![],
+    };
     if let Some(name) = all_of {
         let git_path = tree_config.get_git_path()?.to_string();
         let grep = |name: &str| grep_files(&git_path, &at, name);
@@ -828,6 +875,7 @@ pub fn rename_leftovers_data(
             name,
             &source,
             &grep,
+            &stack_files,
         )
         .map(|leftovers| {
             vec![(
@@ -842,6 +890,7 @@ pub fn rename_leftovers_data(
         &renamed_in,
         &at,
         &|path| source_at(&git.repo, &at, path),
+        &stack_files,
     ))
 }
 
@@ -1038,17 +1087,20 @@ where
         .await
 }
 
-/// Where a stack's earlier patches' renamed names are left after its last
-/// patch (`TokenEvolution::after_stack`), by the server (see
+/// Where a stack's patches' renamed names are left after its last patch
+/// (`TokenEvolution::after_stack`), by the server (see
 /// `AbstractServer::rename_leftovers`): for each of those patches renaming
 /// names (`renamed`: their indices, and their commits, their rebased ones',
 /// if they have them, as their diffs are), as of the last patch's commit
-/// (`at`), concurrently, by their indices.  (A review computes them
-/// alongside its outline diffs, as they only need its commits' diffs: they
-/// were a tenth of bug 1416384's review's time, after them.)
+/// (`at`), looking first in all of the files of the stack's commits
+/// (`stack`, comma-separated; see `leftovers::LeftoverSearch::stack_files`),
+/// concurrently, by their indices.  (A review computes them alongside its
+/// outline diffs, as they only need its commits' diffs: they were a tenth of
+/// bug 1416384's review's time, after them.)
 async fn stack_leftovers(
     server: &(dyn AbstractServer + Send + Sync),
     at: Option<String>,
+    stack: String,
     renamed: Vec<(usize, String)>,
 ) -> Vec<(usize, Vec<(String, Leftovers)>)> {
     let Some(at) = at else {
@@ -1056,8 +1108,13 @@ async fn stack_leftovers(
     };
     let indices: Vec<usize> = renamed.iter().map(|(i, _)| *i).collect();
     let found = concurrently(server, renamed, |server, (_, renamed_in)| {
-        let at = at.clone();
-        async move { server.rename_leftovers(&renamed_in, &at, None).await.ok() }
+        let (at, stack) = (at.clone(), stack.clone());
+        async move {
+            server
+                .rename_leftovers(&renamed_in, &at, None, Some(&stack))
+                .await
+                .ok()
+        }
     })
     .await;
     indices
@@ -1067,14 +1124,11 @@ async fn stack_leftovers(
         .collect()
 }
 
-/// The stack's earlier patches' leftovers after its last patch (see
+/// The stack's patches' leftovers after its last patch (see
 /// `stack_leftovers`), on their renames.
 fn add_stack_leftovers(patches: &mut [ReviewPatch], found: Vec<(usize, Vec<(String, Leftovers)>)>) {
-    let Some((_, earlier)) = patches.split_last_mut() else {
-        return;
-    };
     for (i, leftovers) in found {
-        let Some(patch) = earlier.get_mut(i) else {
+        let Some(patch) = patches.get_mut(i) else {
             continue;
         };
         for evolution in patch.evolutions.iter_mut().filter(|e| !e.file) {
@@ -3746,17 +3800,17 @@ pub async fn review_view(
         .iter()
         .map(|(_, rev, path)| (rev.clone(), path.clone()))
         .collect();
-    // (And, alongside them, where the stack's earlier patches' renamed names
-    // are left after its last patch, which only needs the commits' diffs;
-    // see `stack_leftovers`.)
+    // (And, alongside them, where the stack's patches' renamed names are
+    // left after its last patch, first in all of the stack's files, which
+    // only needs the commits' diffs; see `stack_leftovers`.)
     let renamed: Vec<(usize, String)> = diffs
         .iter()
         .zip(&shown_revs)
         .enumerate()
-        .take(diffs.len().saturating_sub(1))
         .filter(|(_, (diff, _))| diff.evolutions.iter().any(|evolution| !evolution.file))
         .map(|(i, (_, shown))| (i, shown.clone()))
         .collect();
+    let stack = shown_revs.join(",");
     let (fetched, leftovers) = futures_util::future::join(
         concurrently(
             server,
@@ -3769,7 +3823,7 @@ pub async fn review_view(
                     .and_then(|value| serde_json::from_value::<OutlineDiff>(value).ok())
             },
         ),
-        stack_leftovers(server, shown_revs.last().cloned(), renamed),
+        stack_leftovers(server, shown_revs.last().cloned(), stack.clone(), renamed),
     )
     .await;
     for (key, outline) in keys.into_iter().zip(fetched) {
@@ -9123,6 +9177,14 @@ fn evolutions_html(tree: &str, view: &ReviewView, i: usize) -> String {
             ),
         };
     }
+    // (The stack's commits, whose files its renames' leftovers are looked
+    // for in first; see `leftovers_html`.)
+    let stack_revs: String = view
+        .patches
+        .iter()
+        .map(|patch| patch.shown.as_deref().unwrap_or(&patch.rev))
+        .collect::<Vec<_>>()
+        .join(",");
     let plural = |n: u32| if n == 1 { "" } else { "s" };
     let mut items = vec![];
     let mut listed: BTreeSet<&str> = BTreeSet::new();
@@ -9258,26 +9320,41 @@ fn evolutions_html(tree: &str, view: &ReviewView, i: usize) -> String {
         if !facts.is_empty() {
             item.push_str(&format!(" ({})", facts.join("; ")));
         }
-        // (Where they're left: after the stack, else after the patch, ex:
-        // where it left some which a later patch renamed.)
+        // (Where they're left: after the stack, first in all of its files
+        // (the last patch's, after itself), if any are, else after the patch,
+        // ex: where it left some which a later patch renamed.)
         let shown = |patch: &ReviewPatch| patch.shown.clone().unwrap_or_else(|| patch.rev.clone());
-        let places = match after_stack {
-            Some(leftovers) if !leftovers.places.is_empty() => Some((
+        let places = match evolution.after_stack.as_ref() {
+            Some(leftovers) if leftovers.count > 0 => Some((
                 leftovers,
-                "after its stack",
+                if i < last {
+                    "after its stack"
+                } else {
+                    "after this patch"
+                },
                 &view.patches[last].rev,
                 shown(&view.patches[last]),
             )),
             _ => after.map(|leftovers| (leftovers, "after this patch", &patch.rev, shown(patch))),
         };
         if let Some((leftovers, when, rev, at)) = places {
+            let renamed_in = shown(patch);
             item.push_str(&leftovers_html(
                 tree,
                 &view.push,
                 rev,
                 when,
+                match view.patches.len() {
+                    1 => "the patch",
+                    _ => "the stack",
+                },
                 leftovers,
-                Some((&evolution.from, &shown(patch), &at)),
+                Some(&LeftoversFind {
+                    name: &evolution.from,
+                    renamed_in: &renamed_in,
+                    at: &at,
+                    stack: &stack_revs,
+                }),
             ));
         }
         items.push(format!("<li>{}</li>", item));
@@ -9627,38 +9704,59 @@ fn renames_file_html(patch: &ReviewPatch, file: &ReviewFile, hunks: &[&ReviewHun
     format!(r#"<p class="tr-renames-file">{}</p>"#, html)
 }
 
-/// Where a renamed name is left (see `leftovers::Leftovers`), after a patch or
-/// its stack (`when`), as of its commit `rev` (whose code the web-server's
-/// `/try/.../source/` route goes to, as `hunk_lines_html`'s links): each line
-/// (its file's name and line, linked, with what its instances are, code or
-/// comments or strings, and the definition holding them), the first
-/// `MAX_LEFTOVER_PLACES` of them, and the others found collapsed after them
-/// (kept as the search found them, so that they needn't be found again);
-/// and how many weren't found in the files looked at, with a button finding
-/// them on request (`find`: the name, and the commits of the rename and of
-/// the leftovers as the server has them, for the data API's
-/// `rename-leftovers` route with its `name`; see try-review.js's
-/// `addLeftoversFinding`).  Nothing if none were found and none can be.
-/// (asuth, 2026-12-15: "Having an upsell query for that could be good but I
-/// don't know that we want to pay for that up front (although if we are
-/// already doing most of the work maybe we can do the clever cache
-/// pre-population thing to avoid the re-work when possible)".)
+/// What a review's leftovers' query and button ask for (see `leftovers_html`):
+/// the name, the commits of the rename and of the leftovers as the server has
+/// them, and the stack's commits, comma-separated (abbreviated, in the query).
+struct LeftoversFind<'a> {
+    name: &'a str,
+    renamed_in: &'a str,
+    at: &'a str,
+    stack: &'a str,
+}
+
+/// How long a stack's commits' hashes are in a `leftovers:` query's `stack:`
+/// (see `leftovers_html`): long enough to be unique, short enough for the
+/// query box.
+const STACK_HASH_LENGTH: usize = 12;
+
+/// Where a renamed name is left (`leftovers`, `when`: "after this patch" or
+/// "after its stack"), in the review's source listings of `rev` (which its
+/// `/try/.../source/` route goes to, as `hunk_lines_html`'s links): first how
+/// many instances, a link to the `leftovers:` query listing them all, as the
+/// query page lists results (`find`, with the stack's commits, for its Stack
+/// facet; see cmd_leftovers.rs), if the name isn't a common one; then, if the
+/// search looked in all of the files the stack (`whose`: "the stack", or "the
+/// patch", if it's the only one) touched (see `Leftovers::stack`), those in
+/// them, and how many are in files it didn't touch, including those found
+/// there (ex: a forward declaration in a header the stack didn't change,
+/// which the symdex found); else those found in the
+/// files looked at, and how many weren't.  Each place is its file's name and
+/// line, linked, with what its instances are, code or comments or strings,
+/// and the definition holding them: the first `MAX_LEFTOVER_PLACES` of a
+/// list, and its others collapsed after them.  And a button listing the
+/// others here, if they're few (see try-review.js's `addLeftoversFinding`).
+/// Nothing if none are left.  (asuth, 2026-12-17: ""Left after its stack:""
+/// could be more explicit ... might be more accurate as "Left after its stack
+/// in files touched by the stack:" and then the "and 154 not found in the
+/// files looked at" could be "and 154 in files not touched by the stack." ...
+/// it could also be good to provide the "Find them" query instead at the
+/// start of the prose.  Like "[NNN instances left after its stack](the query
+/// link).  In files touched by the stack: <the inline links...>.  And YYY in
+/// files not touched by the stack."".)
 fn leftovers_html(
     tree: &str,
     push: &str,
     rev: &str,
     when: &str,
+    whose: &str,
     leftovers: &Leftovers,
-    find: Option<(&str, &str, &str)>,
+    find: Option<&LeftoversFind>,
 ) -> String {
-    use crate::hyperblame::leftovers::MAX_LEFTOVER_PLACES;
-    let unfound = (leftovers.count - leftovers.found as i64).max(0);
-    // (A name with too many instances isn't looked for; see
-    // `leftovers::all_name_leftovers`.)
-    let findable = find.filter(|_| unfound > 0 && leftovers.count <= COMMON_NAME_INSTANCES);
-    if leftovers.places.is_empty() && findable.is_none() {
+    use crate::hyperblame::leftovers::{LeftoverPlace, MAX_LEFTOVER_PLACES};
+    if leftovers.count <= 0 {
         return String::new();
     }
+    let unfound = (leftovers.count - leftovers.found as i64).max(0);
     let stack = review_stack_path(push);
     let source = format!(
         "/{}/{}/source/{}/",
@@ -9666,7 +9764,7 @@ fn leftovers_html(
         escape(&stack),
         escape(rev)
     );
-    let place_html = |place: &crate::hyperblame::leftovers::LeftoverPlace| {
+    let place_html = |place: &LeftoverPlace| {
         let name = place.path.rsplit('/').next().unwrap_or(&place.path);
         let link = format!(
             "{}{}{}",
@@ -9696,66 +9794,137 @@ fn leftovers_html(
             about
         )
     };
-    let shown = leftovers.places.len().min(MAX_LEFTOVER_PLACES);
-    let (first, rest) = leftovers.places.split_at(shown);
-    let mut html = match first.is_empty() {
-        true => format!(r#"<div class="tr-leftovers">Left {}: none found"#, when),
-        false => format!(
-            r#"<div class="tr-leftovers">Left {}: {}"#,
-            when,
-            first.iter().map(place_html).collect::<Vec<_>>().join("; ")
-        ),
+    // (A list of places, ending its sentence: the first few, and the others
+    // collapsed, whose summary ends it.)
+    let list = |places: &[&LeftoverPlace]| {
+        let shown = places.len().min(MAX_LEFTOVER_PLACES);
+        let (first, rest) = places.split_at(shown);
+        let mut html = first
+            .iter()
+            .map(|place| place_html(place))
+            .collect::<Vec<_>>()
+            .join("; ");
+        match rest.is_empty() {
+            true => html.push('.'),
+            false => {
+                let instances: u32 = rest.iter().map(|place| place.count).sum();
+                html.push_str(&format!(
+                    r#"; <details class="tr-leftovers-more"><summary>and {} more in {} more place{}</summary>{}</details>"#,
+                    thousands(instances),
+                    thousands(rest.len() as u32),
+                    if rest.len() == 1 { "" } else { "s" },
+                    rest.iter()
+                        .map(|place| place_html(place))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ));
+            }
+        }
+        html
     };
-    if !rest.is_empty() {
-        let instances: u32 = rest.iter().map(|place| place.count).sum();
-        html.push_str(&format!(
-            r#"; <details class="tr-leftovers-more"><summary>and {} more in {} more place{}</summary>{}</details>"#,
-            thousands(instances),
-            thousands(rest.len() as u32),
-            if rest.len() == 1 { "" } else { "s" },
-            rest.iter().map(place_html).collect::<Vec<_>>().join("; ")
-        ));
+    let mut html = String::from(r#"<div class="tr-leftovers">"#);
+    // (How many, linked to the query listing them all; but a common name's,
+    // which aren't looked for; see `leftovers::all_name_leftovers`.)
+    let count = format!(
+        "{} instance{} left {}",
+        thousands(leftovers.count.min(u32::MAX as i64) as u32),
+        if leftovers.count == 1 { "" } else { "s" },
+        when
+    );
+    let findable = find.filter(|_| leftovers.count <= COMMON_NAME_INSTANCES);
+    match findable {
+        Some(find) => {
+            let mut query = format!(
+                "leftovers:{} renamed-in:{} left-at:{}",
+                find.name, find.renamed_in, find.at
+            );
+            if !find.stack.is_empty() {
+                let revs: Vec<&str> = find
+                    .stack
+                    .split(',')
+                    .map(|rev| rev.get(..STACK_HASH_LENGTH).unwrap_or(rev))
+                    .collect();
+                query.push_str(&format!(" stack:{}", revs.join(",")));
+            }
+            html.push_str(&format!(
+                r#"<a class="tr-leftovers-query" href="/{}/query/default?q={}">{}</a>."#,
+                escape(tree),
+                escape(&urlencoding::encode(&query)),
+                count
+            ));
+        }
+        None => html.push_str(&format!("{}.", count)),
     }
-    if unfound > 0 {
-        html.push_str(&format!(
-            "; {}{} not found in the files looked at",
-            match first.is_empty() {
-                true => "",
-                false => "and ",
-            },
-            thousands(unfound.min(u32::MAX as i64) as u32)
-        ));
+    let places: Vec<&LeftoverPlace> = leftovers.places.iter().collect();
+    // (If the search looked in any of the stack's files, in time.)
+    let stack_coverage = leftovers
+        .stack
+        .as_ref()
+        .filter(|coverage| coverage.searched > 0 || leftovers.stack_complete());
+    match stack_coverage {
+        Some(coverage) => {
+            let (in_stack, elsewhere): (Vec<&LeftoverPlace>, Vec<&LeftoverPlace>) =
+                places.iter().partition(|place| place.in_stack);
+            let in_stack_count: i64 = in_stack.iter().map(|place| i64::from(place.count)).sum();
+            let complete = leftovers.stack_complete();
+            let touched = match complete {
+                true => format!("files touched by {}", whose),
+                false => format!(
+                    "the first {} of the {} files touched by {}",
+                    thousands(coverage.searched),
+                    thousands(coverage.files),
+                    whose
+                ),
+            };
+            match in_stack.is_empty() {
+                true => html.push_str(&format!(" None in {}.", touched)),
+                false => html.push_str(&format!(" In {}: {}", touched, list(&in_stack))),
+            }
+            let others = leftovers.count - in_stack_count;
+            if others > 0 {
+                html.push_str(&format!(
+                    " And {} in {}",
+                    thousands(others.min(u32::MAX as i64) as u32),
+                    match complete {
+                        true => format!("files not touched by {}", whose),
+                        false => format!("its other files and files not touched by {}", whose),
+                    }
+                ));
+                match elsewhere.is_empty() {
+                    true => html.push('.'),
+                    false => html.push_str(&format!(", including {}", list(&elsewhere))),
+                }
+            }
+        }
+        // (Without the stack's files: those found in the files looked at.)
+        None => {
+            match places.is_empty() {
+                true if unfound > 0 => html.push_str(" None found in the files looked at."),
+                true => {}
+                false => html.push_str(&format!(" Found: {}", list(&places))),
+            }
+            if unfound > 0 && !places.is_empty() {
+                html.push_str(&format!(
+                    " And {} not found in the files looked at.",
+                    thousands(unfound.min(u32::MAX as i64) as u32)
+                ));
+            }
+        }
     }
-    // (Too many to list here, a link to the `leftovers:` view, which lists
-    // them by directory and file; asuth, 2026-12-17: "While I found the
-    // button's inline display useful when there were just a few answers, is
-    // that something we could provide a query for as a hyperlink like what
-    // we do for "299 in the tree now"?")
-    if let Some((name, renamed_in, at)) = findable.filter(|_| unfound > MAX_INLINE_LEFTOVERS) {
-        let query = format!(
-            "leftovers:{} renamed-in:{} left-at:{}",
-            name, renamed_in, at
-        );
-        html.push_str(&format!(
-            r#" <a class="tr-leftovers-query" href="/{}/query/default?q={}">Find them</a></div>"#,
-            escape(tree),
-            escape(&urlencoding::encode(&query)),
-        ));
-        return html;
-    }
-    if let Some((name, renamed_in, at)) = findable {
+    // (A few not found, listed here on request.)
+    if let Some(find) = findable.filter(|_| unfound > 0 && unfound <= MAX_INLINE_LEFTOVERS) {
         let known: Vec<String> = leftovers
             .places
             .iter()
             .map(|place| format!("{}:{}", place.path, place.line))
             .collect();
         html.push_str(&format!(
-            r#" <button type="button" class="tr-leftovers-find" data-url="/{tree}/api/v1/rename-leftovers?commit={renamed_in}&amp;at={at}&amp;name={name}" data-name="{raw_name}" data-source="{source}" data-known="{known}">Find them</button>"#,
+            r#" <button type="button" class="tr-leftovers-find" data-url="/{tree}/api/v1/rename-leftovers?commit={renamed_in}&amp;at={at}&amp;name={name}" data-name="{raw_name}" data-source="{source}" data-known="{known}">List them here</button>"#,
             tree = escape(tree),
-            renamed_in = escape(renamed_in),
-            at = escape(at),
-            name = escape(&urlencoding::encode(name)),
-            raw_name = escape(name),
+            renamed_in = escape(find.renamed_in),
+            at = escape(find.at),
+            name = escape(&urlencoding::encode(find.name)),
+            raw_name = escape(find.name),
             source = source,
             known = escape(&serde_json::to_string(&known).unwrap_or_default()),
         ));
@@ -12765,6 +12934,7 @@ Binary files img.png and img.png differ
             kind: "comment".to_string(),
             symbol: Some("XPCShellEnvironment::Init".to_string()),
             text: None,
+            in_stack: false,
         };
         let code = crate::hyperblame::leftovers::LeftoverPlace {
             path: "js/xpconnect/src/xpcprivate.h".to_string(),
@@ -12773,14 +12943,27 @@ Binary files img.png and img.png differ
             kind: "code".to_string(),
             symbol: None,
             text: None,
+            in_stack: false,
         };
         let leftovers = |places: Vec<crate::hyperblame::leftovers::LeftoverPlace>| Leftovers {
             count: places.len() as i64,
             found: places.len() as u32,
             places,
+            stack: None,
         };
         first.evolutions[0].after = Some(leftovers(vec![comment.clone(), code.clone()]));
-        first.evolutions[0].after_stack = Some(leftovers(vec![comment.clone()]));
+        // (After the stack, looked for in all of its files first, which have
+        // the comment.)
+        first.evolutions[0].after_stack = Some(Leftovers {
+            stack: Some(crate::hyperblame::leftovers::StackCoverage {
+                files: 2,
+                searched: 2,
+            }),
+            ..leftovers(vec![crate::hyperblame::leftovers::LeftoverPlace {
+                in_stack: true,
+                ..comment.clone()
+            }])
+        });
         let mut second = patch("bbbb", &[], 1, 1);
         second.evolutions = vec![TokenEvolution {
             from: "BackstagePass".to_string(),
@@ -12821,10 +13004,11 @@ Binary files img.png and img.png differ
             "{}",
             html
         );
-        // (Where: after the stack, as of its last patch.)
+        // (Where: after the stack, as of its last patch, linked to the query
+        // listing them, with the stack's commits.)
         assert!(
             html.contains(
-                r#"<div class="tr-leftovers">Left after its stack: <a href="/tests/try/hg/landed/source/bbbb/js/xpconnect/src/XPCShellImpl.cpp#120" title="js/xpconnect/src/XPCShellImpl.cpp">XPCShellImpl.cpp:120</a> (comment in <code>XPCShellEnvironment::Init</code>)</div>"#
+                r#"<div class="tr-leftovers"><a class="tr-leftovers-query" href="/tests/query/default?q=leftovers%3ABackstagePass%20renamed-in%3Aaaaa%20left-at%3Abbbb%20stack%3Aaaaa%2Cbbbb">1 instance left after its stack</a>. In files touched by the stack: <a href="/tests/try/hg/landed/source/bbbb/js/xpconnect/src/XPCShellImpl.cpp#120" title="js/xpconnect/src/XPCShellImpl.cpp">XPCShellImpl.cpp:120</a> (comment in <code>XPCShellEnvironment::Init</code>).</div>"#
             ),
             "{}",
             html
@@ -12874,7 +13058,12 @@ Binary files img.png and img.png differ
             "{}",
             html
         );
-        assert!(html.contains("Left after this patch: <a"), "{}", html);
+        // (Without its stack's leftovers, those found after it.)
+        assert!(
+            html.contains("1 instance left after this patch</a>. Found: <a"),
+            "{}",
+            html
+        );
         assert!(
             evolutions_html(
                 "tests",
@@ -12935,119 +13124,252 @@ Binary files img.png and img.png differ
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Where a renamed name is left: each line, what its instances are and
-    /// where, and how many more there are.
+    /// Where a renamed name is left: how many, linked to the query listing
+    /// them; those in the files the stack touched, and how many in others; or,
+    /// without the stack's files, those found and how many weren't; each
+    /// place's line, what its instances are and where.
     #[test]
     fn test_leftovers_html() {
+        use crate::hyperblame::leftovers::{LeftoverPlace, StackCoverage};
+        let place =
+            |path: &str, line: u32, count: u32, kind: &str, symbol: Option<&str>| LeftoverPlace {
+                path: path.to_string(),
+                line,
+                count,
+                kind: kind.to_string(),
+                symbol: symbol.map(str::to_string),
+                text: None,
+                in_stack: false,
+            };
+        let find = LeftoversFind {
+            name: "Old Name",
+            renamed_in: "aa11",
+            at: "bb22",
+            stack: "aa11aa11aa11aa11,bb22",
+        };
         let leftovers = Leftovers {
             count: 5,
             places: vec![
-                crate::hyperblame::leftovers::LeftoverPlace {
-                    path: "a/b.cpp".to_string(),
-                    line: 7,
-                    count: 2,
-                    kind: "string".to_string(),
-                    symbol: Some("ns::F".to_string()),
-                    text: None,
-                },
-                crate::hyperblame::leftovers::LeftoverPlace {
-                    path: "c.txt".to_string(),
-                    line: 0,
-                    count: 1,
-                    kind: "text".to_string(),
-                    symbol: None,
-                    text: None,
-                },
+                place("a/b.cpp", 7, 2, "string", Some("ns::F")),
+                place("c.txt", 0, 1, "text", None),
             ],
             found: 3,
+            stack: None,
         };
+        // (Without the stack's files: those found, and how many weren't, with
+        // a button listing them here.)
         assert_eq!(
-            leftovers_html("t", "bug/1", "r2", "after this patch", &leftovers, None),
-            r##"<div class="tr-leftovers">Left after this patch: <a href="/t/explore/bug/1/source/r2/a/b.cpp#7" title="a/b.cpp">b.cpp:7</a> (string in <code>ns::F</code>, 2 instances); <a href="/t/explore/bug/1/source/r2/c.txt" title="c.txt">c.txt</a> (text); and 2 not found in the files looked at</div>"##
+            leftovers_html(
+                "t",
+                "bug/1",
+                "r2",
+                "after this patch",
+                "the stack",
+                &leftovers,
+                None
+            ),
+            r##"<div class="tr-leftovers">5 instances left after this patch. Found: <a href="/t/explore/bug/1/source/r2/a/b.cpp#7" title="a/b.cpp">b.cpp:7</a> (string in <code>ns::F</code>, 2 instances); <a href="/t/explore/bug/1/source/r2/c.txt" title="c.txt">c.txt</a> (text). And 2 not found in the files looked at.</div>"##
         );
-        // (With a button finding the others, by the data API.)
         let html = leftovers_html(
             "t",
             "bug/1",
             "r2",
             "after this patch",
+            "the stack",
             &leftovers,
-            Some(("Old Name", "aa11", "bb22")),
+            Some(&find),
+        );
+        assert!(
+            html.starts_with(r#"<div class="tr-leftovers"><a class="tr-leftovers-query" href="/t/query/default?q=leftovers%3AOld%20Name%20renamed-in%3Aaa11%20left-at%3Abb22%20stack%3Aaa11aa11aa11%2Cbb22">5 instances left after this patch</a>. Found: "#),
+            "{}",
+            html
         );
         assert!(
             html.ends_with(&format!(
-                r#"and 2 not found in the files looked at <button type="button" class="tr-leftovers-find" data-url="/t/api/v1/rename-leftovers?commit=aa11&amp;at=bb22&amp;name=Old%20Name" data-name="Old Name" data-source="/t/explore/bug/1/source/r2/" data-known="{}">Find them</button></div>"#,
+                r#"And 2 not found in the files looked at. <button type="button" class="tr-leftovers-find" data-url="/t/api/v1/rename-leftovers?commit=aa11&amp;at=bb22&amp;name=Old%20Name" data-name="Old Name" data-source="/t/explore/bug/1/source/r2/" data-known="{}">List them here</button></div>"#,
                 escape(r#"["a/b.cpp:7","c.txt:0"]"#)
             )),
             "{}",
             html
         );
+
+        // (With all of the stack's files looked in: those in them, and how
+        // many in other files, with those found there.)
+        let stack = Leftovers {
+            count: 160,
+            places: vec![
+                LeftoverPlace {
+                    in_stack: true,
+                    ..place("a/b.cpp", 7, 2, "code", Some("ns::F"))
+                },
+                place("d/e.h", 3, 1, "code", Some("ns")),
+            ],
+            found: 3,
+            stack: Some(StackCoverage {
+                files: 40,
+                searched: 40,
+            }),
+        };
+        assert_eq!(
+            leftovers_html(
+                "t",
+                "bug/1",
+                "r2",
+                "after its stack",
+                "the stack",
+                &stack,
+                Some(&find)
+            ),
+            r##"<div class="tr-leftovers"><a class="tr-leftovers-query" href="/t/query/default?q=leftovers%3AOld%20Name%20renamed-in%3Aaa11%20left-at%3Abb22%20stack%3Aaa11aa11aa11%2Cbb22">160 instances left after its stack</a>. In files touched by the stack: <a href="/t/explore/bug/1/source/r2/a/b.cpp#7" title="a/b.cpp">b.cpp:7</a> (code in <code>ns::F</code>, 2 instances). And 158 in files not touched by the stack, including <a href="/t/explore/bug/1/source/r2/d/e.h#3" title="d/e.h">e.h:3</a> (code in <code>ns</code>).</div>"##
+        );
+        // (None in them; and a single patch's.)
+        let none = Leftovers {
+            places: vec![],
+            found: 0,
+            ..stack.clone()
+        };
+        assert!(
+            leftovers_html(
+                "t",
+                "bug/1",
+                "r2",
+                "after this patch",
+                "the patch",
+                &none,
+                None
+            )
+            .ends_with("160 instances left after this patch. None in files touched by the patch. And 160 in files not touched by the patch.</div>"),
+        );
+        // (None of them looked in, in time: as without them.)
+        let unsearched = Leftovers {
+            stack: Some(StackCoverage {
+                files: 40,
+                searched: 0,
+            }),
+            ..stack.clone()
+        };
+        assert!(
+            leftovers_html(
+                "t",
+                "bug/1",
+                "r2",
+                "after its stack",
+                "the stack",
+                &unsearched,
+                None
+            )
+            .contains("160 instances left after its stack. Found: "),
+        );
+        // (Not all of them looked in, in time.)
+        let partly = Leftovers {
+            stack: Some(StackCoverage {
+                files: 40,
+                searched: 25,
+            }),
+            ..stack.clone()
+        };
+        let html = leftovers_html(
+            "t",
+            "bug/1",
+            "r2",
+            "after its stack",
+            "the stack",
+            &partly,
+            None,
+        );
+        assert!(
+            html.contains(". In the first 25 of the 40 files touched by the stack: ")
+                && html.contains(
+                    "And 158 in its other files and files not touched by the stack, including "
+                ),
+            "{}",
+            html
+        );
+        // (All of them found: no button.)
+        let all = Leftovers {
+            count: 2,
+            places: vec![LeftoverPlace {
+                in_stack: true,
+                ..place("a/b.cpp", 7, 2, "code", None)
+            }],
+            found: 2,
+            stack: Some(StackCoverage {
+                files: 40,
+                searched: 3,
+            }),
+        };
+        let html = leftovers_html(
+            "t",
+            "bug/1",
+            "r2",
+            "after its stack",
+            "the stack",
+            &all,
+            Some(&find),
+        );
+        assert!(
+            html.ends_with(r#"In files touched by the stack: <a href="/t/explore/bug/1/source/r2/a/b.cpp#7" title="a/b.cpp">b.cpp:7</a> (code, 2 instances).</div>"#),
+            "{}",
+            html
+        );
+
         // (Past the first few found, the others found collapsed after them.)
         let many = Leftovers {
             count: 14,
             places: (1..=14)
-                .map(|line| crate::hyperblame::leftovers::LeftoverPlace {
-                    path: "d.cpp".to_string(),
-                    line,
-                    count: 1,
-                    kind: "code".to_string(),
-                    symbol: None,
-                    text: None,
-                })
+                .map(|line| place("d.cpp", line, 1, "code", None))
                 .collect(),
             found: 14,
+            stack: None,
         };
-        let html = leftovers_html("t", "bug/1", "r2", "after this patch", &many, None);
+        let html = leftovers_html(
+            "t",
+            "bug/1",
+            "r2",
+            "after this patch",
+            "the stack",
+            &many,
+            None,
+        );
         assert!(
             html.contains(r##"d.cpp:12</a> (code); <details class="tr-leftovers-more"><summary>and 2 more in 2 more places</summary><a href="/t/explore/bug/1/source/r2/d.cpp#13""##)
                 && !html.contains("not found"),
             "{}",
             html
         );
-        // (None found, nothing said.)
+        // (None found: how many, and the query.)
+        let unfound = Leftovers {
+            count: 306,
+            ..Default::default()
+        };
         assert_eq!(
             leftovers_html(
                 "t",
                 "bug/1",
                 "r2",
                 "after this patch",
-                &Leftovers {
-                    count: 3,
-                    ..Default::default()
-                },
-                None
+                "the stack",
+                &unfound,
+                Some(&LeftoversFind {
+                    name: "nsPIDOMWindow",
+                    stack: "",
+                    ..find
+                })
+            ),
+            r#"<div class="tr-leftovers"><a class="tr-leftovers-query" href="/t/query/default?q=leftovers%3AnsPIDOMWindow%20renamed-in%3Aaa11%20left-at%3Abb22">306 instances left after this patch</a>. None found in the files looked at.</div>"#
+        );
+        // (None left, nothing said.)
+        assert_eq!(
+            leftovers_html(
+                "t",
+                "bug/1",
+                "r2",
+                "after this patch",
+                "the stack",
+                &Leftovers::default(),
+                Some(&find)
             ),
             ""
-        );
-        // (But for a button finding them, if it can.)
-        assert!(
-            leftovers_html(
-                "t",
-                "bug/1",
-                "r2",
-                "after this patch",
-                &Leftovers {
-                    count: 3,
-                    ..Default::default()
-                },
-                Some(("A", "aa11", "bb22"))
-            )
-            .starts_with(r#"<div class="tr-leftovers">Left after this patch: none found; 3 not found in the files looked at <button"#)
-        );
-        // (Or, for too many to list here, a link to the `leftovers:` view.)
-        assert_eq!(
-            leftovers_html(
-                "t",
-                "bug/1",
-                "r2",
-                "after this patch",
-                &Leftovers {
-                    count: 306,
-                    ..Default::default()
-                },
-                Some(("nsPIDOMWindow", "aa11", "bb22"))
-            ),
-            r#"<div class="tr-leftovers">Left after this patch: none found; 306 not found in the files looked at <a class="tr-leftovers-query" href="/t/query/default?q=leftovers%3AnsPIDOMWindow%20renamed-in%3Aaa11%20left-at%3Abb22">Find them</a></div>"#
         );
     }
 

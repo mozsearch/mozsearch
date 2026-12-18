@@ -48,6 +48,12 @@ pub struct LeftoversArgs {
     /// no `--renamed-in`.
     #[clap(long, value_parser)]
     at: Option<String>,
+
+    /// The commits of the stack whose leftovers they are, comma-separated:
+    /// whether a file is one they touched is the results' "Stack" facet (see
+    /// `LeftoversNote::stack_files`).
+    #[clap(long, value_parser)]
+    stack: Option<String>,
 }
 
 #[derive(Debug)]
@@ -72,6 +78,14 @@ pub struct LeftoversNote {
     /// How many of them were found, and in how many files.
     pub found: u32,
     pub file_count: u32,
+    /// Whether the query names the stack whose leftovers they are, and how
+    /// many of those found are in the files it touched, which are
+    /// `stack_files` (for the results' "Stack" facet; see pipeline-server's
+    /// `results_file_facets`).
+    pub stack: bool,
+    pub in_stack: u32,
+    #[serde(skip)]
+    pub stack_files: std::collections::BTreeSet<Ustr>,
     /// Whether the tree's server has no histories.
     pub unsupported: bool,
 }
@@ -131,13 +145,16 @@ fn leftover_row(line: u32, text: &str, name: &str) -> (String, Vec<(u32, u32)>) 
 /// `LeftoversCommand`): `path_kind` gives a path's kind, and `path_kinds`
 /// the kinds' display order.  Places without a line (whose files' sources
 /// didn't tokenize as the history's tokens) are their path kinds' file
-/// name matches.
+/// name matches.  With `stack` (the query named the stack whose leftovers
+/// they are), whether each file is one it touched (see
+/// `LeftoverPlace::in_stack`).
 pub fn leftovers_results(
     name: &str,
     at: &str,
     leftovers: &Leftovers,
     path_kind: &dyn Fn(&str) -> Ustr,
     path_kinds: &[Ustr],
+    stack: bool,
 ) -> FlattenedResultsBundle {
     // (By path kind, then kind, then path.)
     type Files = BTreeMap<String, Vec<FlattenedLineSpan>>;
@@ -237,6 +254,22 @@ pub fn leftovers_results(
             count: leftovers.count,
             found: leftovers.found,
             file_count,
+            stack,
+            in_stack: leftovers
+                .places
+                .iter()
+                .filter(|place| place.in_stack)
+                .map(|place| place.count)
+                .sum(),
+            stack_files: match stack {
+                true => leftovers
+                    .places
+                    .iter()
+                    .filter(|place| place.in_stack)
+                    .map(|place| ustr(&place.path))
+                    .collect(),
+                false => Default::default(),
+            },
             ..Default::default()
         }),
     }
@@ -277,7 +310,11 @@ impl PipelineCommand for LeftoversCommand {
         let (Some(renamed_in), Some(at)) = (renamed_in, at) else {
             return Ok(PipelineValues::FlattenedResultsBundle(no_results(note)));
         };
-        let found = match server.rename_leftovers(&renamed_in, &at, Some(name)).await {
+        let stack = self.args.stack.as_deref().filter(|stack| !stack.is_empty());
+        let found = match server
+            .rename_leftovers(&renamed_in, &at, Some(name), stack)
+            .await
+        {
             Ok(found) => found,
             Err(ServerError::Unsupported) => {
                 note.unsupported = true;
@@ -297,7 +334,10 @@ impl PipelineCommand for LeftoversCommand {
             kind if kind.is_empty() => ustr("normal"),
             kind => kind,
         };
-        let mut results = leftovers_results(name, &at, leftovers, &path_kind, &kinds);
+        // (Whether its files are the stack's, if it's the tree's; see
+        // `Leftovers::stack`.)
+        let stack = stack.is_some() && leftovers.stack.is_some();
+        let mut results = leftovers_results(name, &at, leftovers, &path_kind, &kinds, stack);
         if let Some(results_note) = &mut results.leftovers {
             results_note.renamed_in = note.renamed_in;
         }
@@ -324,6 +364,7 @@ mod tests {
             kind: kind.to_string(),
             symbol: symbol.map(str::to_string),
             text: text.map(str::to_string),
+            in_stack: false,
         }
     }
 
@@ -375,6 +416,7 @@ mod tests {
                     Some("#include \"Foo.h\""),
                 ),
             ],
+            stack: None,
         };
         let path_kind = |path: &str| {
             ustr(if path.contains("/tests/") {
@@ -389,7 +431,23 @@ mod tests {
             &leftovers,
             &path_kind,
             &[ustr("normal"), ustr("test")],
+            false,
         );
+        // (A stack's: which of its files the results are in, for the Stack
+        // facet, and how many of them there are.)
+        let mut stacked = leftovers.clone();
+        stacked.places[1].in_stack = true;
+        stacked.places[3].in_stack = true;
+        let note = leftovers_results("Foo", "abc", &stacked, &path_kind, &[], true)
+            .leftovers
+            .unwrap();
+        assert!(note.stack);
+        assert_eq!(note.in_stack, 2);
+        assert_eq!(
+            note.stack_files.into_iter().collect::<Vec<_>>(),
+            vec![ustr("dom/base/a.cpp")]
+        );
+        assert!(results.leftovers.as_ref().unwrap().stack_files.is_empty());
         let shape: Vec<(String, Vec<String>, Vec<(String, Vec<(String, Vec<u32>)>)>)> = results
             .path_kind_results
             .iter()
@@ -512,6 +570,7 @@ mod tests {
                 place("dom/a.cpp", 3, "code", Some("ns::F"), Some("Foo* f;")),
                 place("dom/b.h", 1, "comment", None, Some("// Foo")),
             ],
+            stack: None,
         };
         let mut results = leftovers_results(
             "Foo",
@@ -519,6 +578,7 @@ mod tests {
             &leftovers,
             &|_| ustr("normal"),
             &[ustr("normal")],
+            false,
         );
         results.leftovers.as_mut().unwrap().renamed_in = "a".repeat(40);
         results.inline_contexts();

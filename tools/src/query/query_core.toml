@@ -1094,11 +1094,12 @@ args.positional = "$0"
 args.view = true
 
 # Where a name is left as of a revision (see cmd_leftovers.rs): all of its
-# instances there which can be found, each line with its text, by directory
-# and file, after the commit which renamed it (`renamed-in:`), or as of a
-# later revision (`left-at:`, ex: its stack's last patch); a review's renames
-# link to it when a name has too many leftovers to list there (see
-# try_review.rs's `leftovers_html`).
+# instances there which can be found, as the usual results, each line with
+# its text, after the commit which renamed it (`renamed-in:`), or as of a
+# later revision (`left-at:`, ex: its stack's last patch), with a "Stack"
+# facet of whether they're in the files the stack whose leftovers they are
+# touched (`stack:`); a review's renames link to it (see try_review.rs's
+# `leftovers_html`).
 [term.leftovers]
 [[term.leftovers.group.leftovers]]
 command = "leftovers"
@@ -1115,6 +1116,14 @@ args.renamed-in = "$0"
 command = "leftovers"
 amend = true
 args.at = "$0"
+
+# (The stack whose leftovers they are, its commits comma-separated, for the
+# results' "Stack" facet: the files it touched, or not.)
+[term.stack]
+[[term.stack.group.leftovers]]
+command = "leftovers"
+amend = true
+args.stack = "$0"
 
 # The tokens of the history's journals matching a pattern: `Foo*` those
 # starting with `Foo`, `*Foo` those ending with it, and `Foo` those containing

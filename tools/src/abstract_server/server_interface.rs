@@ -864,13 +864,15 @@ pub trait AbstractServer {
     }
 
     /// Where the names the commit `renamed_in` renamed are left as of the
-    /// commit `at`, by name, or only `all_of`'s, all of them (see
-    /// `try_review::rename_leftovers_data`).
+    /// commit `at`, by name, or only `all_of`'s, all of them, looking first in
+    /// the files of a stack's commits (`stack`, comma-separated), if given
+    /// (see `try_review::rename_leftovers_data`).
     async fn rename_leftovers(
         &self,
         _renamed_in: &str,
         _at: &str,
         _all_of: Option<&str>,
+        _stack: Option<&str>,
     ) -> Result<Vec<(String, crate::hyperblame::leftovers::Leftovers)>> {
         Err(ServerError::Unsupported)
     }

@@ -60,7 +60,9 @@ use ustr::{Ustr, UstrMap};
 /// history digests, if they have them, and "overview", the queried methods'
 /// override hierarchy and the queried classes' inheritance hierarchy (on at
 /// first), if the results have more of them than those, whose data is
-/// `overview` (or null; see `ResultsOverview` and query-overview.js).
+/// `overview` (or null; see `ResultsOverview` and query-overview.js).  And a
+/// stack's leftovers' "Stack" facet, first: whether their files are ones the
+/// stack touched (see `LeftoversNote::stack_files`).
 fn results_file_facets(
     server: &(dyn AbstractServer + Send + Sync),
     results: &mut FlattenedResultsBundle,
@@ -103,6 +105,49 @@ fn results_file_facets(
             }
         }
     };
+
+    // The "Stack" facet of a stack's leftovers' files: the files it touched,
+    // or not (what a review's renames' prose says of them; see try_review.rs's
+    // `leftovers_html`).
+    if let Some(note) = results.leftovers.as_ref().filter(|note| note.stack) {
+        let (touched, untouched): (Vec<&FacetFile>, Vec<&FacetFile>) = files
+            .iter()
+            .partition(|file| note.stack_files.contains(&Ustr::from(file.path.as_str())));
+        let value = |key: &str, name: &str, title: &str, count: usize| FacetValueView {
+            value: key.to_string(),
+            name: name.to_string(),
+            title: title.to_string(),
+            count: count as u32,
+            ..Default::default()
+        };
+        let values = vec![
+            value(
+                "touched",
+                "Files the stack touched",
+                "Leftovers in the files which the stack's patches changed",
+                touched.len(),
+            ),
+            value(
+                "untouched",
+                "Other files",
+                "Leftovers in files which the stack's patches didn't change",
+                untouched.len(),
+            ),
+        ]
+        .into_iter()
+        .filter(|value| value.count > 0)
+        .collect();
+        facets.insert(0, FacetView::new("stack", "Stack".to_string(), values));
+        for (key, files) in [("touched", touched), ("untouched", untouched)] {
+            add_file_values(
+                "stack",
+                files
+                    .into_iter()
+                    .map(|file| (file.path.clone(), vec![key.to_string()]))
+                    .collect(),
+            );
+        }
+    }
 
     // The "Last changed" facet of the results' lines (and file name matches,
     // which don't have history digests).

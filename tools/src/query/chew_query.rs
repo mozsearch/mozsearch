@@ -1087,7 +1087,7 @@ mod tests {
     #[test]
     fn test_leftovers() {
         let groups: serde_json::Value = serde_json::from_str(&values(
-            "leftovers:nsPIDOMWindow renamed-in:eb17a37caaff left-at:09ac05923076",
+            "leftovers:nsPIDOMWindow renamed-in:eb17a37caaff left-at:09ac05923076 stack:aa11,eb17a37caaff",
         ))
         .unwrap();
         let segment = &groups["leftovers"]["segments"][0];
@@ -1098,6 +1098,10 @@ mod tests {
             "eb17a37caaff"
         );
         assert_eq!(segment["args"]["named_args"]["at"][0], "09ac05923076");
+        assert_eq!(
+            segment["args"]["named_args"]["stack"][0],
+            "aa11,eb17a37caaff"
+        );
         assert!(groups.get("text-search").is_none());
     }
 

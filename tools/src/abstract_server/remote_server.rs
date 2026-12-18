@@ -1149,10 +1149,20 @@ impl AbstractServer for RemoteServer {
         renamed_in: &str,
         at: &str,
         all_of: Option<&str>,
+        stack: Option<&str>,
     ) -> Result<Vec<(String, crate::hyperblame::leftovers::Leftovers)>> {
         let mut params = vec![("commit", renamed_in), ("at", at)];
         if let Some(name) = all_of {
             params.push(("name", name));
+        }
+        if let Some(stack) = stack {
+            let mut with_stack = params.clone();
+            with_stack.push(("stack", stack));
+            // (A server older than `stack` refuses it: as if it weren't
+            // given, then.)
+            if let Ok(bytes) = self.api("rename-leftovers", None, &with_stack).await {
+                return parse(&bytes);
+            }
         }
         parse(&self.api("rename-leftovers", None, &params).await?)
     }

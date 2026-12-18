@@ -55,6 +55,10 @@ pub struct LeftoverPlace {
     /// trailing space), if it's known and asked for (see `with_line_texts`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// Whether its file is one the stack whose leftovers they are touched
+    /// (see `LeftoverSearch::stack_files`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_stack: bool,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -72,6 +76,31 @@ pub struct Leftovers {
     pub places: Vec<LeftoverPlace>,
     #[serde(default)]
     pub found: u32,
+    /// How many of the files a stack touched there are, and how many of them
+    /// were looked in (all of them first; see `LeftoverSearch::stack_files`),
+    /// if it was asked for: if all, the places in them are all of the
+    /// instances in them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<StackCoverage>,
+}
+
+/// How many of a stack's files a search for leftovers looked in (see
+/// `Leftovers::stack`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StackCoverage {
+    pub files: u32,
+    pub searched: u32,
+}
+
+impl Leftovers {
+    /// Whether the places in the stack's files (`LeftoverPlace::in_stack`)
+    /// are all of the instances in them: all of the stack's files were looked
+    /// in, or all of the instances found.
+    pub fn stack_complete(&self) -> bool {
+        self.stack.as_ref().is_some_and(|stack| {
+            stack.searched >= stack.files || i64::from(self.found) >= self.count
+        })
+    }
 }
 
 /// The most of a commit's renamed names `rename_leftovers` looks for (a
@@ -97,13 +126,57 @@ const MAX_LEFTOVER_COUNT: i64 = 200;
 
 /// How far `name_leftovers` looks: for how long, in how many files, for at
 /// most how many instances, and the files to look in first (ex: those a
-/// grep of the revision found the name in; see `all_name_leftovers`).
+/// grep of the revision found the name in; see `all_name_leftovers`).  And
+/// the files a stack touched (`stack_files`, see `stack_files_of`), which it
+/// looks in before any others, all of them (beyond `max_files`, and even for
+/// more instances than `max_count`, then in only them), saying how many it
+/// did (`Leftovers::stack`), and which places are in them
+/// (`LeftoverPlace::in_stack`).  And the files known to have none of the
+/// names being looked for (`absent`), which it skips.
 #[derive(Clone, Debug)]
 pub struct LeftoverSearch {
     pub time_budget: std::time::Duration,
     pub max_files: usize,
     pub max_count: i64,
     pub first_files: Vec<String>,
+    pub stack_files: Vec<String>,
+    pub absent: AbsentBlobs,
+}
+
+/// The token files known to have none of the names a commit renamed
+/// (`names`), by their blobs, so that the searches for its names' leftovers
+/// (see `rename_leftovers`) read each of those once, rather than once per
+/// name: most of the files looked in (ex: a stack's) have none of them.
+#[derive(Clone, Debug, Default)]
+pub struct AbsentBlobs {
+    names: Vec<String>,
+    blobs: std::rc::Rc<std::cell::RefCell<std::collections::HashSet<Oid>>>,
+}
+
+impl AbsentBlobs {
+    pub fn of(names: Vec<String>) -> AbsentBlobs {
+        AbsentBlobs {
+            names,
+            ..Default::default()
+        }
+    }
+
+    fn has(&self, blob: Oid) -> bool {
+        self.blobs.borrow().contains(&blob)
+    }
+
+    /// Notes the blob `blob` (whose contents are `contents`) if it has none
+    /// of the names.
+    fn note(&self, blob: Oid, contents: &str) {
+        if !self.names.is_empty()
+            && !self
+                .names
+                .iter()
+                .any(|name| contents.contains(name.as_str()))
+        {
+            self.blobs.borrow_mut().insert(blob);
+        }
+    }
 }
 
 impl Default for LeftoverSearch {
@@ -115,9 +188,20 @@ impl Default for LeftoverSearch {
             max_files: MAX_LEFTOVER_FILES,
             max_count: MAX_LEFTOVER_COUNT,
             first_files: vec![],
+            stack_files: vec![],
+            absent: AbsentBlobs::default(),
         }
     }
 }
+
+/// How long `rename_leftovers` looks for a commit's names' leftovers in a
+/// stack's files and their likeliest others, at most, all of them (see
+/// `LeftoverSearch::stack_files`): longer than a commit's alone, as all of
+/// the stack's files are looked in, most of which don't have the names
+/// (which is quick to tell, once for all of them; see `AbsentBlobs`); but
+/// at least `MIN_NAME_TIME_BUDGET` for each name.
+const STACK_LEFTOVERS_TIME_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
+const MIN_NAME_TIME_BUDGET: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// How long `all_name_leftovers` looks, at most, how many files, and how
 /// many instances it looks for, at most (a common name's are mostly other
@@ -132,8 +216,9 @@ const MAX_ALL_LEFTOVER_COUNT: i64 = 2000;
 /// could be good but I don't know that we want to pay for that up front"):
 /// first in the files `grep` finds the name in as of `at` (the files
 /// containing it as a word), then in a review's, for as long as
-/// `ALL_LEFTOVERS_TIME_BUDGET`.  None if the history doesn't have the name's
-/// count then.
+/// `ALL_LEFTOVERS_TIME_BUDGET`; with which are in the files a stack touched
+/// (`stack_files`; see `LeftoverPlace::in_stack`).  None if the history
+/// doesn't have the name's count then.
 pub fn all_name_leftovers(
     history: &TreeHistory,
     renamed_in: &str,
@@ -141,6 +226,7 @@ pub fn all_name_leftovers(
     name: &str,
     source: &dyn Fn(&str) -> Option<String>,
     grep: &dyn Fn(&str) -> Vec<String>,
+    stack_files: &[String],
 ) -> Option<Leftovers> {
     let count = token_count_at(history, name, at)?;
     let search = LeftoverSearch {
@@ -148,6 +234,8 @@ pub fn all_name_leftovers(
         max_files: MAX_ALL_LEFTOVER_FILES,
         max_count: MAX_ALL_LEFTOVER_COUNT,
         first_files: grep(name),
+        stack_files: stack_files.to_vec(),
+        absent: AbsentBlobs::default(),
     };
     Some(
         name_leftovers(history, renamed_in, at, name, count, source, &search).unwrap_or(
@@ -193,37 +281,54 @@ pub fn with_line_texts(
 /// renamed (see `explore::commit_renames`), as of the commit `at` (itself, or
 /// a later one, ex: its stack's last patch), by name; `source` gives a file's
 /// source as of `at`, for its instances' lines.  A name without a count then
-/// (see `token_count_at`) has none.
+/// (see `token_count_at`) has none.  If `stack_files` are given (the files of
+/// the stack whose leftovers they are), all of those are looked in first
+/// (see `LeftoverSearch::stack_files`).
 pub fn rename_leftovers(
     history: &TreeHistory,
     renamed_in: &str,
     at: &str,
     source: &dyn Fn(&str) -> Option<String>,
+    stack_files: &[String],
 ) -> Vec<(String, Leftovers)> {
     let Some(renames) = commit_renames(history, renamed_in) else {
         return vec![];
     };
-    renames
+    let names: Vec<String> = renames
         .names
         .iter()
         .take(MAX_RENAMED_NAMES)
-        .filter_map(|(name, _, _)| {
+        .map(|(name, _, _)| name.clone())
+        .collect();
+    let search = LeftoverSearch {
+        stack_files: stack_files.to_vec(),
+        absent: AbsentBlobs::of(names.clone()),
+        ..Default::default()
+    };
+    // (A stack's search's time is all of the names', each taking what's
+    // left of it, if at least a little.)
+    let deadline = std::time::Instant::now() + STACK_LEFTOVERS_TIME_BUDGET;
+    names
+        .iter()
+        .filter_map(|name| {
             let count = token_count_at(history, name, at)?;
+            let search = match stack_files.is_empty() {
+                true => search.clone(),
+                false => LeftoverSearch {
+                    time_budget: deadline
+                        .saturating_duration_since(std::time::Instant::now())
+                        .max(MIN_NAME_TIME_BUDGET),
+                    ..search.clone()
+                },
+            };
             Some((
                 name.clone(),
-                name_leftovers(
-                    history,
-                    renamed_in,
-                    at,
-                    name,
-                    count,
-                    source,
-                    &LeftoverSearch::default(),
-                )
-                .unwrap_or(Leftovers {
-                    count,
-                    ..Default::default()
-                }),
+                name_leftovers(history, renamed_in, at, name, count, source, &search).unwrap_or(
+                    Leftovers {
+                        count,
+                        ..Default::default()
+                    },
+                ),
             ))
         })
         .collect()
@@ -234,7 +339,9 @@ pub fn rename_leftovers(
 /// `search`'s first files): the symdex's files of the symbols `renamed_in`
 /// renamed from names with it, then `renamed_in`'s files whose tokens named
 /// by it it changed, then its other files, then those of the next commits
-/// which changed them (see `token_revs_after`), as far as `search` says.
+/// which changed them (see `token_revs_after`), as far as `search` says;
+/// before them all, `search`'s stack files, all of them (and only them, for
+/// more instances than `search.max_count`; see `LeftoverSearch`).
 /// All of the lines found (rather than a review's first few, which it
 /// shows, with the others behind a button: as it found them, it keeps them).
 pub fn name_leftovers(
@@ -250,7 +357,16 @@ pub fn name_leftovers(
         count,
         ..Default::default()
     };
-    if count <= 0 || count > search.max_count {
+    let stack_set: BTreeSet<&str> = search.stack_files.iter().map(String::as_str).collect();
+    if !stack_set.is_empty() {
+        leftovers.stack = Some(StackCoverage {
+            files: stack_set.len() as u32,
+            searched: 0,
+        });
+    }
+    // (Too many instances for a search, but for one of the stack's files.)
+    let only_stack = count > search.max_count;
+    if count <= 0 || (only_stack && stack_set.is_empty()) {
         return Some(leftovers);
     }
     let deadline = std::time::Instant::now() + search.time_budget;
@@ -270,15 +386,21 @@ pub fn name_leftovers(
         String::from_utf8(blob.content().to_vec()).ok()
     };
 
-    // (The files to look in, in order, each once.)
+    // (The files to look in, in order, each once: the stack's first.)
     let mut files: Vec<String> = vec![];
     let mut seen: BTreeSet<String> = BTreeSet::new();
-    for path in &search.first_files {
+    for path in &stack_set {
+        if seen.insert(path.to_string()) {
+            files.push(path.to_string());
+        }
+    }
+    let stack_count = files.len();
+    for path in search.first_files.iter().filter(|_| !only_stack) {
         if seen.insert(path.clone()) {
             files.push(path.clone());
         }
     }
-    for (path, file) in &summary.file_deltas {
+    for (path, file) in summary.file_deltas.iter().filter(|_| !only_stack) {
         for (pretty, symbol) in &file.delta.symbol_group.symbol_deltas {
             let renamed = symbol.change == ChangeKind::Removed && symbol.evolved_into.is_some();
             if !renamed
@@ -315,7 +437,7 @@ pub fn name_leftovers(
                 .values()
                 .any(|symbol| symbol.token_changes.contains_key(name))
         });
-    for path in changed.into_iter().chain(others) {
+    for path in changed.into_iter().chain(others).filter(|_| !only_stack) {
         if seen.insert(path.clone()) {
             files.push(path.clone());
         }
@@ -323,7 +445,8 @@ pub fn name_leftovers(
     // (Then the files whose instances of the name the next commits which
     // changed them changed, the next first: the likeliest to have had them
     // left, ex: a later patch renaming those the rename missed.)
-    for later in token_revs_after(history, name, renamed_in, &summary.iso_date, LATER_COMMITS) {
+    let later_commits = if only_stack { 0 } else { LATER_COMMITS };
+    for later in token_revs_after(history, name, renamed_in, &summary.iso_date, later_commits) {
         if std::time::Instant::now() > deadline {
             break;
         }
@@ -343,14 +466,40 @@ pub fn name_leftovers(
         }
     }
 
-    for path in files.iter().take(search.max_files) {
+    for (i, path) in files
+        .iter()
+        .enumerate()
+        .take(stack_count + search.max_files)
+    {
         if i64::from(leftovers.found) >= count || std::time::Instant::now() > deadline {
             break;
         }
-        let Some(contents) = read(&format!("files/{}", path)) else {
+        // (How many of the stack's files it looked in.)
+        if let Some(stack) = leftovers.stack.as_mut()
+            && i < stack_count
+        {
+            stack.searched = i as u32 + 1;
+        }
+        // (Skipping files known to have none of the names, and noting those
+        // which don't; see `AbsentBlobs`.)
+        let Some(blob) = syntax_tree
+            .get_path(Path::new(&format!("files/{}", path)))
+            .ok()
+            .map(|entry| entry.id())
+        else {
+            continue;
+        };
+        if search.absent.has(blob) {
+            continue;
+        }
+        let Some(blob_object) = history.syntax.find_blob(blob).ok() else {
+            continue;
+        };
+        let Ok(contents) = std::str::from_utf8(blob_object.content()) else {
             continue;
         };
         if !contents.contains(name) {
+            search.absent.note(blob, contents);
             continue;
         }
         let namespace = file_namespace(&history.syntax, &syntax_tree, path);
@@ -408,6 +557,7 @@ pub fn name_leftovers(
                     kind: kind.to_string(),
                     symbol,
                     text: None,
+                    in_stack: stack_set.contains(path.as_str()),
                 }),
             }
         }
@@ -661,7 +811,7 @@ mod tests {
             p if p == other_path => Some(other.to_string()),
             _ => None,
         };
-        let leftovers = rename_leftovers(&history, &at, &at, &source);
+        let leftovers = rename_leftovers(&history, &at, &at, &source, &[]);
         assert_eq!(
             leftovers,
             vec![(
@@ -678,6 +828,7 @@ mod tests {
                             // its namespace.)
                             symbol: Some("xpc".to_string()),
                             text: None,
+                            in_stack: false,
                         },
                         LeftoverPlace {
                             path: shell_path.to_string(),
@@ -686,6 +837,7 @@ mod tests {
                             kind: "comment".to_string(),
                             symbol: Some("XPCShellEnvironment::Init".to_string()),
                             text: None,
+                            in_stack: false,
                         },
                         // (In a file the rename didn't change, which the next
                         // commit renaming the name changed.)
@@ -696,24 +848,89 @@ mod tests {
                             kind: "comment".to_string(),
                             symbol: None,
                             text: None,
+                            in_stack: false,
                         },
                     ],
                     found: 3,
+                    stack: None,
                 }
             )]
         );
         // (Without the sources, no lines.)
-        let leftovers = rename_leftovers(&history, &at, &at, &|_| None);
+        let leftovers = rename_leftovers(&history, &at, &at, &|_| None, &[]);
         assert!(leftovers[0].1.places.iter().all(|place| place.line == 0));
         // (Nor as of a commit the history doesn't have.)
-        assert!(rename_leftovers(&history, &at, &"6".repeat(40), &source).is_empty());
+        assert!(rename_leftovers(&history, &at, &"6".repeat(40), &source, &[]).is_empty());
+
+        // (Looking first in all of a stack's files, ex: one it removed: which
+        // places are in them, and how many of them it looked in.)
+        let stack_files = vec!["gone.cpp".to_string(), shell_path.to_string()];
+        let stacked = rename_leftovers(&history, &at, &at, &source, &stack_files);
+        let leftovers = &stacked[0].1;
+        assert_eq!(
+            leftovers.stack,
+            Some(StackCoverage {
+                files: 2,
+                searched: 2
+            })
+        );
+        assert!(leftovers.stack_complete());
+        assert_eq!(leftovers.found, 3);
+        let in_stack: Vec<&str> = leftovers
+            .places
+            .iter()
+            .filter(|place| place.in_stack)
+            .map(|place| place.path.as_str())
+            .collect();
+        assert_eq!(in_stack, vec![shell_path]);
+        // (Too many instances to look for, but in the stack's files: only
+        // those, all of them.)
+        let only = name_leftovers(
+            &history,
+            &at,
+            &at,
+            "BackstagePass",
+            3,
+            &source,
+            &LeftoverSearch {
+                max_count: 1,
+                stack_files: stack_files.clone(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!((only.found, only.places.len()), (1, 1));
+        assert!(only.places[0].in_stack && only.stack_complete());
+        // (Without them, none.)
+        let none = name_leftovers(
+            &history,
+            &at,
+            &at,
+            "BackstagePass",
+            3,
+            &source,
+            &LeftoverSearch {
+                max_count: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(none.places.is_empty() && none.stack.is_none() && !none.stack_complete());
 
         // (On request, all of them, first in the files a grep found the name
         // in: the file the rename didn't change first.)
-        let all = all_name_leftovers(&history, &at, &at, "BackstagePass", &source, &|name| {
-            assert_eq!(name, "BackstagePass");
-            vec![other_path.to_string()]
-        })
+        let all = all_name_leftovers(
+            &history,
+            &at,
+            &at,
+            "BackstagePass",
+            &source,
+            &|name| {
+                assert_eq!(name, "BackstagePass");
+                vec![other_path.to_string()]
+            },
+            &[],
+        )
         .unwrap();
         assert_eq!((all.count, all.found), (3, 3));
         assert_eq!(all.places[0].path, other_path);

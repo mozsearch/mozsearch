@@ -1,7 +1,9 @@
 {%- comment -%}
   The note above a `leftovers:` query's results (see cmd_leftovers.rs): where
   a name is left as of a revision, how many of its instances the history says
-  there are then, and how many were found; or why there are no results.
+  there are then, and how many were found (and how many of those in files
+  touched by the stack whose leftovers they are, if the query names it); or
+  why there are no results.
 {%- endcomment -%}
 <div class="token-history-note leftovers-note">
 {%- if note.unsupported %}
@@ -15,7 +17,7 @@
 the history doesn't say how many instances of it there are then.
 {%- else %}
 {{ note.count | escape }} instance{% if note.count != 1 %}s{% endif %} by the history,
-{% if note.found == 0 %}none found{% else %}{{ note.found | escape }} found, in {{ note.file_count | escape }} file{% if note.file_count != 1 %}s{% endif %}{% endif %}{% if note.found < note.count %}; the others aren't in the files looked at (those a grep of the revision finds the name in as a word, then those of the commit which renamed it){% endif %}.
+{% if note.found == 0 %}none found{% else %}{{ note.found | escape }} found, in {{ note.file_count | escape }} file{% if note.file_count != 1 %}s{% endif %}{% if note.stack %} ({{ note.in_stack | escape }} in files touched by the stack){% endif %}{% endif %}{% if note.found < note.count %}; the others aren't in the files looked at ({% if note.stack %}those touched by the stack, then {% endif %}those a grep of the revision finds the name in as a word, then those of the commit which renamed it){% endif %}.
 {%- endunless %}
 <a href="/{{ tree }}/query/default?q=token-history:{{ note.name | url_encode }}%20case:sensitive">Its history</a>.</p>
 {%- endif %}
