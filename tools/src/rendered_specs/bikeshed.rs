@@ -791,6 +791,63 @@ mod tests {
         );
     }
 
+    /// A box's self-link (Bikeshed's "¶" of an example, ex: fetch's, before a
+    /// table or before its text) is the box's own, outside its blocks: not a
+    /// block of its own, nor in a block's text; a paragraph's stays in it.
+    #[test]
+    fn test_self_links() {
+        let source = "<div class=example id=table-example>\n<table><tr><td>A</table>\n</div>\n\n<div class=example id=text-example>\nSome text.\n</div>\n\n<p class=example id=p-example>More text.\n";
+        let output = r###"<!doctype html><html><head><title>Example</title></head><body>
+<div bs-pos="1" class="example" id="table-example"><a class="self-link" href="#table-example"></a>
+<table bs-pos="2"><tbody><tr bs-pos="2"><td>A</td></tr></tbody></table>
+</div>
+<div bs-pos="5" class="example" id="text-example"><a class="self-link" href="#text-example"></a>
+Some text.
+</div>
+<p bs-pos="9" class="example" id="p-example"><a class="self-link" href="#p-example"></a>More text.</p>
+</body></html>"###;
+        let config: SpecsConfig = toml::from_str(
+            r#"
+            [[spec]]
+            name = "example"
+            format = "bikeshed"
+            rendered = "https://example.org/"
+            "#,
+        )
+        .unwrap();
+        let rendered = render(
+            output,
+            source,
+            "example/index.bs",
+            &config.specs[0],
+            &config,
+            &TestLinks,
+        )
+        .unwrap();
+        let html = &rendered.rendered.html;
+        assert!(
+            html.contains(r##"<div id="table-example" class="sp-example"><a href="#table-example" class="sp-self-link"></a><table>"##),
+            "{}",
+            html
+        );
+        assert!(
+            html.contains(r##"<div id="text-example" class="sp-example"><a href="#text-example" class="sp-self-link"></a><div class="rd-block">"##),
+            "{}",
+            html
+        );
+        assert!(
+            html.contains(r##"<p id="p-example" class="sp-example"><a href="#p-example" class="sp-self-link"></a>"##),
+            "{}",
+            html
+        );
+        // (No block of the self-link alone.)
+        assert!(
+            !html.contains(r#"<div class="rd-block"><a "#) && !html.contains(r#"[0]<a "#),
+            "{}",
+            html
+        );
+    }
+
     /// Text which Bikeshed's typography changed (ex: web-locks' "This is
     /// known as the lock's [=waiting promise=]", whose run before the link
     /// had no position, so the blame popup found only the link's line), or

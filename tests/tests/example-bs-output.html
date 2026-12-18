@@ -2188,7 +2188,7 @@ var[data-var-color="6"] { --var-vg: #FFBCF2; }
    <p data-fill-with="logo"></p>
    <h1 class="no-ref p-name" id="title">Example</h1>
    <h2 class="heading no-num no-ref no-toc settled" id="profile-and-date"><span class="content">,
-    <time class="dt-updated" datetime="2026-12-17">17 December 2026</time></span></h2>
+    <time class="dt-updated" datetime="2026-12-18">18 December 2026</time></span></h2>
    <div data-fill-with="spec-metadata">
     <dl></dl>
    </div>
@@ -2196,7 +2196,7 @@ var[data-var-color="6"] { --var-vg: #FFBCF2; }
    <p class="copyright" data-fill-with="copyright"><a href="http://creativecommons.org/publicdomain/zero/1.0/" rel="license"><img alt="CC0" height="15" src="https://licensebuttons.net/p/zero/1.0/80x15.png" width="80"></a>
 To the extent possible under law, the editors have waived all copyright
 and related or neighboring rights to this work.
-In addition, as of 17 December 2026,
+In addition, as of 18 December 2026,
 the editors have made this specification available under the
 <a href="https://www.openwebfoundation.org/the-agreements/the-owf-1-0-agreements-granted-claims/owfa-1-0" rel="license">Open Web Foundation Agreement Version 1.0</a>,
 which is available at https://www.openwebfoundation.org/the-agreements/the-owf-1-0-agreements-granted-claims/owfa-1-0.
@@ -2350,6 +2350,28 @@ The <dfn bs-pos="87" class="dfn-paneled idl-code" data-dfn-for="JobScheduler" da
       <p bs-pos="90">Let <var bs-pos="90">same</var> be <var bs-pos="90">job</var>.</p>
     </ol>
    </div>
+   <p bs-pos="93" class="note" role="note">A scheduled job runs once.
+
+</p>
+   <p bs-pos="95" class="note" role="note"><span bs-pos="95" class="marker">Note:</span> A job’s gadget isn’t copied.</p>
+   <div bs-pos="97" class="example" id="job-states">
+    <a class="self-link" href="#job-states"></a>
+
+    <table bs-pos="98">
+     <tbody>
+      <tr bs-pos="99">
+       <th bs-pos="99">State
+       <th bs-pos="99">Meaning
+
+      <tr bs-pos="100">
+       <td bs-pos="100">queued
+       <td bs-pos="100">Not yet run.
+
+    </table>
+   </div>
+   <div bs-pos="104" class="example" id="job-twice"><a class="self-link" href="#job-twice"></a>
+Scheduling a job twice runs it once.
+</div>
   </main>
   <div data-fill-with="conformance">
    <h2 class="heading no-num no-ref settled" id="conformance"><span class="content">

@@ -201,6 +201,35 @@ add_task(async function test_RenderedBikeshed() {
   ok(doc().querySelector('span[data-l="3"]'), "Its text says where it is in its file");
 });
 
+// A box's self-link (Bikeshed's "¶" of an example, ex: fetch's before a
+// table or before its text) is beside the box, to its left, like a
+// heading's "§", rather than a block of its own or in its text; and a note
+// whose markup has its own label ("Note:") gets no other.
+add_task(async function test_RenderedBikeshedBoxes() {
+  await TestUtils.loadPath("/tests/rendered/specs/example.bs");
+  for (const id of ["job-states", "job-twice"]) {
+    const box = doc().querySelector(`#${id}`);
+    const link = box?.querySelector(":scope > .sp-self-link");
+    ok(link, `${id}'s self-link is its own`);
+    const [linkRect, boxRect] = [link.getBoundingClientRect(), box.getBoundingClientRect()];
+    ok(linkRect.right <= boxRect.left + 1 && linkRect.top >= boxRect.top - 1 && linkRect.top < boxRect.top + 20,
+       `and beside its top, to its left (${Math.round(linkRect.left)}-${Math.round(linkRect.right)}, box at ${Math.round(boxRect.left)})`);
+  }
+  ok(![...doc().querySelectorAll(".rd-block")].some(block => block.textContent.trim() == "" &&
+                                                       block.querySelector(".sp-self-link")),
+     "No block is a self-link alone");
+  is(doc().querySelector("#job-twice .rd-block")?.textContent.trim(), "Scheduling a job twice runs it once.",
+     "The example's text is its own");
+
+  const notes = [...doc().querySelectorAll("p.sp-note")];
+  const label = note => getComputedStyle(note, "::before").content;
+  is(label(notes.find(note => note.textContent.includes("runs once"))), '"Note: "',
+     "A note gets a label");
+  const marked = notes.find(note => note.querySelector(".sp-marker"));
+  is(label(marked), "none", "but not a note with its own");
+  ok(marked.textContent.trim().startsWith("Note: A job"), `which says it once (${marked.textContent.trim()})`);
+});
+
 add_task(async function test_RenderedBikeshedTypes() {
   // The Bikeshed spec's Jobs section (tests/tests/files/specs/example.bs):
   // Create Job's "Input" and "Output" definition lists (the Service Workers

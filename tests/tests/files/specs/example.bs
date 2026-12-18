@@ -89,3 +89,18 @@ The <dfn method for=JobScheduler>schedule(|gadget|)</dfn> method steps are:
 1. Let |job| be the result of running [=Create Job=] with |gadget| and false.
 1. Let |same| be |job|.
 </div>
+
+<p class=note>A scheduled job runs once.
+
+Note: A job's gadget isn't copied.
+
+<div class=example id=job-states>
+<table>
+<tr><th>State<th>Meaning
+<tr><td>queued<td>Not yet run.
+</table>
+</div>
+
+<div class=example id=job-twice>
+Scheduling a job twice runs it once.
+</div>

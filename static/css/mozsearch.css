@@ -3095,10 +3095,13 @@ var[data-symbols].hovered {
 }
 /* A rendered spec's self-links, as Bikeshed's, the HTML standard's and
    ReSpec's specs show them (asuth, 2026-12-15): a heading's "§" in the
-   gutter, left of it (between its block's blame strip and its text), and
-   others' (ex: an issue's) "¶" before their text, faint until their element
-   is hovered.  A click follows one; a right-click shows searchfox's menu for
-   a heading's symbol (see context-menu.js). */
+   gutter, left of it (between its block's blame strip and its text), and a
+   box's or an item's (ex: an example's, an issue's, an IDL block's) "¶"
+   beside it, to its left, likewise, rather than in its text (the renderer
+   keeps a box's out of its blocks; see `HtmlRenderer::children`), but an
+   inline element's in it, faint until their element is hovered.  A click
+   follows one; a right-click shows searchfox's menu for a heading's symbol
+   (see context-menu.js). */
 .rendered-spec .sp-self-link {
   color: inherit;
   text-decoration: none;
@@ -3123,6 +3126,18 @@ var[data-symbols].hovered {
   content: "§";
   font-size: 15px;
   font-weight: normal;
+}
+.rendered-spec :is(div, p, pre, li, dt, dd):has(> .sp-self-link) {
+  position: relative;
+}
+.rendered-spec :is(div, p, pre, li, dt, dd) > .sp-self-link {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 3px);
+  font-size: 15px;
+  font-style: normal;
+  font-weight: normal;
+  line-height: 1.55;
 }
 .rendered-spec :hover > .sp-self-link,
 .rendered-spec .sp-self-link:focus-visible {
@@ -3153,10 +3168,16 @@ var[data-symbols].hovered {
 .rendered-spec .sp-domintro {
   --sp-box-color: #b07aa1;
 }
-.rendered-spec .sp-note > .rd-block:first-child:not(:has(> p))::before,
-.rendered-spec .sp-note > .rd-block:first-child > p::before,
-.rendered-spec p.sp-note::before {
+/* (A note's label, but for a note whose markup has its own, ex: W3C
+   Bikeshed specs' `<span class="marker">Note:</span>`.  Its first block is
+   its first `<div>`, after its self-link, if it has one.) */
+.rendered-spec .sp-note:not(:has(.sp-marker)) > .rd-block:first-of-type:not(:has(> p))::before,
+.rendered-spec .sp-note:not(:has(.sp-marker)) > .rd-block:first-of-type > p::before,
+.rendered-spec p.sp-note:not(:has(.sp-marker))::before {
   content: "Note: ";
+  font-weight: bold;
+}
+.rendered-spec .sp-marker {
   font-weight: bold;
 }
 .rendered-spec pre {

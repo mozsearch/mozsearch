@@ -560,6 +560,16 @@ impl<'s, 'd> HtmlRenderer<'s, 'd> {
         self.doc.name(node).map(role)
     }
 
+    /// Whether a node is a self-link (Bikeshed's `<a class="self-link">`, ex:
+    /// an example's or an issue's "¶").
+    fn is_self_link(&self, node: usize) -> bool {
+        self.doc.name(node) == Some("a")
+            && self
+                .doc
+                .attr(node, "class")
+                .is_some_and(|class| class.split_whitespace().any(|class| class == "self-link"))
+    }
+
     /// Whether a node is a block, or contains blocks.
     fn is_flow(&self, hooks: &dyn Hooks, node: usize) -> bool {
         hooks.is_flow(node)
@@ -630,7 +640,27 @@ impl<'s, 'd> HtmlRenderer<'s, 'd> {
                 }
                 j += 1;
             }
-            if let (Some(first), Some(last)) = (first, last) {
+            if let (Some(mut first), Some(last)) = (first, last) {
+                // (A container's self-link leading its run, ex: an example's
+                // "¶" before its table or its text, is the container's own,
+                // outside any block, rather than a block of its own or in its
+                // text, so that the page's styles place it beside the
+                // container, as specs' own styles do; see mozsearch.css's
+                // `.sp-self-link`.)
+                while first <= last && self.is_self_link(kids[first]) {
+                    self.node(hooks, kids[first]);
+                    first += 1;
+                    while first <= last
+                        && !(self.in_range(hooks, kids[first])
+                            && self.is_inline_content(hooks, kids[first]))
+                    {
+                        first += 1;
+                    }
+                }
+                if first > last {
+                    i = j;
+                    continue;
+                }
                 let range =
                     self.doc.nodes[kids[first]].range.start..self.doc.nodes[kids[last]].range.end;
                 let opened = self.open_node_block(hooks, node, range, "");
