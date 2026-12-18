@@ -5415,9 +5415,11 @@ pub fn format_rendered(
         "{} - mozsearch",
         rendered.title.as_deref().unwrap_or(filename)
     );
+    // (Its revision's line under the search box, the tip's too, as a source
+    // listing's, which file-timeline.js makes the file's timeline.)
     let header = blame::commit_header(&commit)?;
-    let revision = page_rev.as_deref().map(|rev| RevisionData {
-        rev,
+    let revision = Some(RevisionData {
+        rev: &commit_id,
         desc: &header,
         date: git_time_to_chrono(commit.time()),
     });

@@ -152,6 +152,13 @@ add_task(async function test_RenderedTip() {
   const popup = await showPopup(strip, strip.getBoundingClientRect().top + 2);
   ok(replicaTokens(popup).length, "The popup shows tokens");
   frame.contentWindow.BlamePopup.triggerElement = null;
+  // (And the tip's revision line, the file's timeline, as its source
+  // listing's.)
+  ok(/^\/searchfox\/commit\/[0-9a-f]{40}$/.test(
+       frame.contentDocument.querySelector("#rev-id a")?.getAttribute("href") ?? ""),
+     "The tip's view says which revision it's of");
+  ok(frame.contentDocument.querySelector("#revision button.file-timeline"),
+     "with the file's timeline");
 });
 
 // A document's source listing and its rendered view link to each other by

@@ -1,13 +1,14 @@
 /**
- * The file timeline: under the search box, in place of the indexed commit's
- * description (which its tooltip keeps), an ambient view of the file's
- * history, from its token-centric blame's commits (BLAME_INFO's: those of its
- * tokens and of the removals they bear the scars of), a tick for each by its
- * time, and a mark for the page's revision.  Clicking it shows those commits,
- * newest first (their headers from the file's commits.json), on a bigger
- * timeline, each tick and item highlighting the other on hover (the nearest
- * tick's), and in a band above the ticks, Firefox's version cuts, for a tree
- * with them (its pages/milestones.json, from its config/milestone.txt; see
+ * The file timeline: under the search box of a file's source listing or
+ * rendered view (ex: a spec's page, whose file is its source), in place of the
+ * page's commit's description (which its tooltip keeps), an ambient view of the
+ * file's history, from its token-centric blame's commits (BLAME_INFO's: those
+ * of its tokens and of the removals they bear the scars of), a tick for each by
+ * its time, and a mark for the page's revision.  Clicking it shows those
+ * commits, newest first (their headers from the file's commits.json), on a
+ * bigger timeline, each tick and item highlighting the other on hover (the
+ * nearest tick's), and in a band above the ticks, Firefox's version cuts, for a
+ * tree with them (its pages/milestones.json, from its config/milestone.txt; see
  * milestone-cuts.py), labeled as they fit, the nearest one's date on hover.
  * Its "since" (a commit or a cut) is the page's baseline: the blame strip
  * highlights the changes since it, and the outline (see outline.js) compares
@@ -139,6 +140,17 @@ var FileTimeline = new (class FileTimeline {
     return match ? match[1] : "";
   }
 
+  /**
+   * The path of the file whose timeline it is: the page's (its `#data`'s),
+   * which a rendered view's is its source's (ex: a spec's page's, its whole
+   * source's), for the timeline's links; else the source listing's.  (Not
+   * `path`, whose emptiness on other pages keeps the outline to source
+   * listings; see outline.js.)
+   */
+  filePath() {
+    return document.getElementById("data")?.dataset.path || this.path();
+  }
+
   /** The page's revision (a revision's page's, or the indexed one). */
   pageRev() {
     return document.location.pathname.match(/^\/[^\/]+\/rev\/([0-9a-f]{7,40})\//i)?.[1] ??
@@ -149,7 +161,7 @@ var FileTimeline = new (class FileTimeline {
    * The page of the file's outline diff from `from` (see outline.js) to the
    * page's revision, or of the file at `path`.
    */
-  outlineDiffURL(from, to = this.pageRev(), path = this.path()) {
+  outlineDiffURL(from, to = this.pageRev(), path = this.filePath()) {
     const tree = document.getElementById("data")?.dataset.tree;
     return `/${tree}/outline-diff/${encodeURIComponent(from)}/${to}/${path}`;
   }
@@ -161,7 +173,7 @@ var FileTimeline = new (class FileTimeline {
    */
   commitPath(index) {
     const path = this.info.commitPaths?.[index];
-    return path === undefined ? this.path() : this.info.paths[path];
+    return path === undefined ? this.filePath() : this.info.paths[path];
   }
 
   /**
@@ -458,7 +470,7 @@ var FileTimeline = new (class FileTimeline {
       const parent = headers[commit.index]?.parent ?? `${commit.rev}^`;
       const extras = document.createElement("span");
       extras.className = "file-timeline-extras";
-      if (path != this.path()) {
+      if (path != this.filePath()) {
         const where = document.createElement("span");
         where.className = "file-timeline-path";
         where.textContent = `in ${path}`;

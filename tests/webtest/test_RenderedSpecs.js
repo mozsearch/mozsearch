@@ -57,6 +57,29 @@ add_task(async function test_RenderedSpecPage() {
      "The panel links to the page's first line in the source listing");
 });
 
+// A spec's page has its source's timeline under the search box, as its
+// source listing does (see file-timeline.js), in place of its revision's
+// description, whose commits link to the source (not the page) then.  (The
+// specpr tree's spec, as the tests tree has no history.)
+add_task(async function test_RenderedSpecTimeline() {
+  await TestUtils.loadPath("/specpr/rendered/gizmo/source");
+  const page = frame.contentDocument;
+  ok(page.querySelector("#rev-id")?.textContent.startsWith("Showing "),
+     "The page says which revision it's of");
+  const timeline = page.querySelector("#revision button.file-timeline");
+  ok(timeline, "The revision line has the source's timeline");
+  ok(!page.querySelector("#rev-desc"), "instead of the revision's description");
+  is(frame.contentWindow.FileTimeline.filePath(), "gizmo/source", "It's the source's");
+  TestUtils.click(timeline);
+  const popup = page.querySelector(".file-timeline-popup");
+  await waitForCondition(() => popup?.querySelectorAll(".file-timeline-commits li").length > 0,
+                         "Clicking it lists the source's commits");
+  const file = [...popup.querySelectorAll(".file-timeline-extras a")].find(a => a.textContent == "file");
+  ok(/^\/specpr\/rev\/[0-9a-f]{40}\/gizmo\/source$/.test(file?.getAttribute("href") ?? ""),
+     `whose links are to the source then (${file?.getAttribute("href")})`);
+  TestUtils.click(popup.querySelector(".lens-popup-close"));
+});
+
 add_task(async function test_RenderedSpecLinks() {
   // Anchors and lines go to their pages.
   await TestUtils.loadPath(`${BASE}/anchor/assemble`);
